@@ -1,0 +1,9 @@
+[package]
+name = "rustaco-core"
+description = "Pure-Rust text model and editing core with Monaco-compatible coordinates"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]

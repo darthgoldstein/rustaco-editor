@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = ["crates/rustaco-core", "crates/rustaco-wasm"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/darthgoldstein/rustaco-editor"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1

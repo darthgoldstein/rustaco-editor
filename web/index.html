@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Rustaco editor demo</title>
+  <style>
+    html, body { height: 100%; margin: 0; }
+    body { display: flex; flex-direction: column; background: #1e1e1e; color: #d4d4d4; font-family: system-ui, sans-serif; }
+    header { display: flex; align-items: center; gap: 12px; padding: 8px 12px; background: #252526; font-size: 13px; }
+    header strong { color: #fff; }
+    header button { background: #0e639c; color: #fff; border: 0; border-radius: 3px; padding: 4px 10px; cursor: pointer; }
+    #status { margin-left: auto; font-family: ui-monospace, Menlo, Consolas, monospace; opacity: .75; }
+    #editor { flex: 1; min-height: 0; padding: 8px 0 8px 12px; box-sizing: border-box; }
+    .rustaco-editor { height: 100%; color: #d4d4d4; background: #1e1e1e; }
+    .rustaco-line { padding-left: 4px; }
+  </style>
+</head>
+<body>
+  <header>
+    <strong>Rustaco</strong>
+    <button id="undo" type="button">Undo</button>
+    <button id="redo" type="button">Redo</button>
+    <span id="status">loading WebAssembly…</span>
+  </header>
+  <div id="editor"></div>
+
+  <script type="module">
+    import { ready, monaco } from './rustaco.js';
+
+    const SAMPLE = [
+      '// Type here. Click to place the cursor, drag to select.',
+      '// Ctrl/Cmd+Z undoes, Ctrl/Cmd+Y redoes, Ctrl/Cmd+A selects all.',
+      'fn main() {',
+      '    let greeting = "héllo, 世界 😀";',
+      '    for i in 0..3 {',
+      '        println!("{greeting} {i}");',
+      '    }',
+      '}',
+    ].join('\n');
+
+    await ready();
+
+    const editor = monaco.editor.create(document.getElementById('editor'), {
+      value: SAMPLE,
+      fontSize: 14,
+      lineHeight: 20,
+      tabSize: 4,
+    });
+    window.editor = editor;
+
+    const status = document.getElementById('status');
+    const updateStatus = () => {
+      const p = editor.getPosition();
+      const model = editor.getModel();
+      status.textContent =
+        `Ln ${p.lineNumber}, Col ${p.column} · ${model.getLineCount()} lines · v${model.getVersionId()}`;
+    };
+
+    editor.onDidChangeModelContent(updateStatus);
+    editor.onDidChangeCursorPosition(updateStatus);
+    updateStatus();
+
+    document.getElementById('undo').addEventListener('click', () => editor.undo());
+    document.getElementById('redo').addEventListener('click', () => editor.redo());
+    editor.focus();
+  </script>
+</body>
+</html>

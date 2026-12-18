@@ -1,0 +1,14 @@
+{
+  "name": "rustaco-editor",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A Rust/WebAssembly code editor core with a Monaco-shaped JavaScript API",
+  "license": "MIT",
+  "scripts": {
+    "build:wasm": "./scripts/build-wasm.sh",
+    "test:rust": "cargo test --workspace",
+    "test:js": "node --test tests/js/bindings.test.cjs",
+    "test": "npm run test:rust && npm run build:wasm && npm run test:js",
+    "serve": "python3 -m http.server 8080 --directory web"
+  }
+}
