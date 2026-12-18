@@ -232,6 +232,13 @@ export class StandaloneEditor {
   #cursorSelectionEmitter = new Emitter();
   #disposed = false;
   #listenerCleanup = [];
+  // Virtualization: only lines #first..#last (1-based, inclusive) are in the DOM.
+  #first = 0;
+  #last = -1;
+  #scrollPending = false;
+  #resizeObserver = null;
+  static OVERSCAN = 30;
+  static SCROLL_MARGIN = 6;
 
   constructor(container, options = {}) {
     if (!initPromise) {
@@ -398,8 +405,7 @@ export class StandaloneEditor {
     this.#options = { ...this.#options, ...options };
     this.#core.setReadOnly(!!this.#options.readOnly);
     this.#applyOptions();
-    this.#render();
-    this.#renderSelections();
+    this.#syncWindow(true);
   }
 
   getOption(name) {
@@ -407,7 +413,7 @@ export class StandaloneEditor {
   }
 
   layout() {
-    this.#renderSelections();
+    this.#syncWindow(true);
   }
 
   focus() {
@@ -423,11 +429,22 @@ export class StandaloneEditor {
   }
 
   revealPosition(position) {
+    this.#assertAlive();
+    const lh = this.#options.lineHeight;
+    const viewH = this.#scroller.clientHeight;
+    const lineTop = (position.lineNumber - 1) * lh;
+    const s = this.#scroller;
+    if (lineTop < s.scrollTop) s.scrollTop = lineTop;
+    else if (lineTop + lh > s.scrollTop + viewH) s.scrollTop = lineTop + lh - viewH;
+
+    // Bring the window up to date, then correct horizontal scroll from the caret.
+    this.#syncWindow();
     const caret = this.#caretBox(position.lineNumber, position.column);
-    if (!caret) return;
-    const box = this.#scroller.getBoundingClientRect();
-    if (caret.top < box.top) this.#scroller.scrollTop -= box.top - caret.top;
-    else if (caret.bottom > box.bottom) this.#scroller.scrollTop += caret.bottom - box.bottom;
+    if (caret) {
+      const box = s.getBoundingClientRect();
+      if (caret.left < box.left) s.scrollLeft -= box.left - caret.left;
+      else if (caret.right > box.right) s.scrollLeft += caret.right - box.right;
+    }
   }
 
   revealLine(lineNumber) {
@@ -435,9 +452,11 @@ export class StandaloneEditor {
   }
 
   revealLineInCenter(lineNumber) {
-    const el = this.#lineEls[lineNumber - 1];
-    if (!el) return;
-    el.scrollIntoView({ block: 'center', inline: 'nearest' });
+    this.#assertAlive();
+    const lh = this.#options.lineHeight;
+    const viewH = this.#scroller.clientHeight;
+    this.#scroller.scrollTop = Math.max(0, (lineNumber - 1) * lh - (viewH - lh) / 2);
+    this.#syncWindow();
   }
 
   // -- Events -----------------------------------------------------------------
@@ -458,6 +477,7 @@ export class StandaloneEditor {
     if (this.#disposed) return;
     this.#disposed = true;
     for (const cleanup of this.#listenerCleanup) cleanup();
+    this.#resizeObserver?.disconnect();
     this.#contentEmitter.clear();
     this.#cursorPositionEmitter.clear();
     this.#cursorSelectionEmitter.clear();
@@ -486,11 +506,13 @@ export class StandaloneEditor {
 
     const content = document.createElement('div');
     content.className = 'rustaco-content';
-    content.style.cssText = 'position:relative;min-width:100%;min-height:100%;';
+    content.style.cssText = 'position:relative;min-width:100%;';
 
+    // Height is set in #render() to the full document height; this element holds
+    // only the rendered window, offset by its top.
     const lines = document.createElement('div');
     lines.className = 'rustaco-lines';
-    lines.style.cssText = 'position:relative;white-space:pre;';
+    lines.style.cssText = 'position:absolute;left:0;right:0;top:0;white-space:pre;';
 
     const overlay = document.createElement('div');
     overlay.className = 'rustaco-overlay';
@@ -559,6 +581,18 @@ export class StandaloneEditor {
     listen(window, 'mousemove', onMove);
     listen(window, 'mouseup', onUp);
 
+    // Scroll and resize update the rendered window. Scroll is coalesced to one frame.
+    listen(this.#scroller, 'scroll', () => {
+      if (this.#scrollPending) return;
+      this.#scrollPending = true;
+      requestAnimationFrame(() => {
+        this.#scrollPending = false;
+        this.#syncWindow();
+      });
+    });
+    this.#resizeObserver = new ResizeObserver(() => this.#syncWindow(true));
+    this.#resizeObserver.observe(this.#scroller);
+
     listen(this.#input, 'keydown', (e) => this.#onKeyDown(e));
     listen(this.#input, 'input', (e) => this.#onInput(e));
     listen(this.#input, 'copy', (e) => this.#onCopy(e));
@@ -568,21 +602,67 @@ export class StandaloneEditor {
 
   // -- Rendering --------------------------------------------------------------
 
+  /** Rebuilds the DOM for the current window of lines and sizes the scroll height. */
   #render() {
+    if (this.#disposed) return;
     const count = this.#core.getLineCount();
+    const lh = this.#options.lineHeight;
+    const { first, last } = this.#windowFor(count, this.#scroller.scrollTop);
+
+    this.#content.style.height = `${count * lh}px`;
+    this.#linesEl.style.top = `${(first - 1) * lh}px`;
+
     const frag = document.createDocumentFragment();
     this.#lineEls = [];
-    for (let n = 1; n <= count; n++) {
+    for (let n = first; n <= last; n++) {
       const el = document.createElement('div');
       el.className = 'rustaco-line';
       el.dataset.line = String(n);
-      el.style.height = `${this.#options.lineHeight}px`;
+      el.style.height = `${lh}px`;
       const text = this.#core.getLineContent(n);
       if (text) el.append(document.createTextNode(text));
       frag.append(el);
       this.#lineEls.push(el);
     }
     this.#linesEl.replaceChildren(frag);
+    this.#first = first;
+    this.#last = last;
+  }
+
+  /** The line range to render for a given scrollTop, including overscan. */
+  #windowFor(count, scrollTop) {
+    const lh = this.#options.lineHeight;
+    const viewport = this.#scroller.clientHeight || 600;
+    const O = StandaloneEditor.OVERSCAN;
+    const first = Math.max(1, Math.floor(scrollTop / lh) + 1 - O);
+    const last = Math.min(count, Math.ceil((scrollTop + viewport) / lh) + O);
+    return { first: Math.min(first, count), last: Math.max(last, Math.min(first, count)) };
+  }
+
+  /**
+   * Re-renders the window if the visible lines are close to its edge, and
+   * redraws the overlay. Called on scroll, resize and reveal.
+   */
+  #syncWindow(force = false) {
+    if (this.#disposed) return;
+    const count = this.#core.getLineCount();
+    const lh = this.#options.lineHeight;
+    const top = this.#scroller.scrollTop;
+    const visFirst = Math.floor(top / lh) + 1;
+    const visLast = Math.ceil((top + (this.#scroller.clientHeight || 600)) / lh);
+    const M = StandaloneEditor.SCROLL_MARGIN;
+    const covered =
+      (this.#first === 1 || this.#first <= visFirst - M) &&
+      (this.#last === count || this.#last >= visLast + M);
+    if (force || !covered || this.#lineEls.length === 0) this.#render();
+    this.#renderSelections();
+  }
+
+  /** Element for a 1-based line if it is in the rendered window, else null. */
+  #lineEl(lineNumber) {
+    return lineNumber >= this.#first && lineNumber <= this.#last
+      ? this.#lineEls[lineNumber - this.#first]
+      : null;
   }
 
   #renderSelections() {
@@ -593,7 +673,10 @@ export class StandaloneEditor {
 
     for (const s of this.#core.getSelections()) {
       if (!(s.startLineNumber === s.endLineNumber && s.startColumn === s.endColumn)) {
-        for (let ln = s.startLineNumber; ln <= s.endLineNumber; ln++) {
+        // Only lines in the rendered window can be measured; the rest are skipped.
+        const visFrom = Math.max(s.startLineNumber, this.#first);
+        const visTo = Math.min(s.endLineNumber, this.#last);
+        for (let ln = visFrom; ln <= visTo; ln++) {
           const from = ln === s.startLineNumber ? s.startColumn : 1;
           const maxCol = this.#core.getLineMaxColumn(ln);
           const to = ln === s.endLineNumber ? s.endColumn : maxCol;
@@ -623,13 +706,13 @@ export class StandaloneEditor {
   }
 
   #lineBox(lineNumber) {
-    const el = this.#lineEls[lineNumber - 1];
+    const el = this.#lineEl(lineNumber);
     return el ? el.getBoundingClientRect() : null;
   }
 
   /** Viewport box of the caret at a 1-based line and UTF-16 column. */
   #caretBox(lineNumber, column) {
-    const el = this.#lineEls[lineNumber - 1];
+    const el = this.#lineEl(lineNumber);
     if (!el) return null;
     const line = el.getBoundingClientRect();
     const node = el.firstChild;
@@ -645,7 +728,7 @@ export class StandaloneEditor {
   }
 
   #selectionBoxes(lineNumber, fromCol, toCol, continuesToNextLine) {
-    const el = this.#lineEls[lineNumber - 1];
+    const el = this.#lineEl(lineNumber);
     if (!el) return [];
     const node = el.firstChild;
     const line = el.getBoundingClientRect();
@@ -807,15 +890,15 @@ export class StandaloneEditor {
       return new Position(lineNumber, offset === 0 ? 1 : this.#core.getLineMaxColumn(lineNumber));
     }
 
-    // Outside any line (for example below the last one): clamp by y.
+    // Outside any rendered line (below the last line, or in a line not yet
+    // rendered): compute the line from y directly, so this is O(1) in document size.
     const count = this.#core.getLineCount();
-    for (let n = 1; n <= count; n++) {
-      const box = this.#lineBox(n);
-      if (box && y < box.bottom) {
-        return new Position(n, x > box.right ? this.#core.getLineMaxColumn(n) : 1);
-      }
-    }
-    return new Position(count, this.#core.getLineMaxColumn(count));
+    const lh = this.#options.lineHeight;
+    const contentTop = this.#content.getBoundingClientRect().top;
+    const n = Math.min(count, Math.max(1, Math.floor((y - contentTop) / lh) + 1));
+    const box = this.#lineBox(n);
+    if (!box) return new Position(n, 1);
+    return new Position(n, x > box.right ? this.#core.getLineMaxColumn(n) : 1);
   }
 
   /** Returns the [startColumn, endColumn] of the word around a position. */
