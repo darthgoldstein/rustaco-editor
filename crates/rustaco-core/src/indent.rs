@@ -100,7 +100,7 @@ fn shift_indent(
 
 /// Monaco's `trackSelection` stickiness when no `trackPreviousOnEmpty` is given: an empty selection at the end
 /// of its line grows only when typing before it, and any other empty selection grows only when typing after.
-fn tracked_stickiness(model: &TextModel, selection: Selection) -> Stickiness {
+pub(crate) fn tracked_stickiness(model: &TextModel, selection: Selection) -> Stickiness {
     if selection.is_empty() {
         let start = selection.range().start;
         if Some(start.column) == model.line_max_column(start.line) {
@@ -247,6 +247,7 @@ pub(crate) fn shift_command(
         edits,
         after,
         tracked_ops: use_last_edit,
+        force_move: false,
     }
 }
 

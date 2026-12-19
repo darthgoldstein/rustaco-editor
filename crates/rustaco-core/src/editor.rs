@@ -7,6 +7,7 @@ use crate::indent;
 use crate::model::{
     map_through, units, units_to_string, ContentChange, Edit, EditError, HistoryResult, TextModel,
 };
+use crate::paste;
 use crate::position::{Position, Range, Selection};
 use crate::tracking::TrackedRange;
 
@@ -265,13 +266,22 @@ impl Editor {
             .model
             .push_edits_with_ends(&edits, coalesce, &before, may_reduce)?;
         // Each applied change moves the tracked selections, in the order the buffer applied them.
-        for change in &changes {
+        // Each change carries the `forceMoveMarkers` flag of the edit it came from. Edits added by the trim
+        // step have no flag.
+        let force_moves: Vec<bool> = kept
+            .iter()
+            .map(|(cursor, _)| plans[*cursor].as_ref().is_some_and(|p| p.force_move))
+            .collect();
+        let sources = self.model.applied_sources().to_vec();
+        debug_assert_eq!(sources.len(), changes.len());
+        for (change, source) in changes.iter().zip(sources) {
+            let force = force_moves.get(source).copied().unwrap_or(false);
             for t in tracked.iter_mut().flatten() {
                 t.accept_replace(
                     change.range_offset,
                     change.range_length,
                     change.text.len(),
-                    false,
+                    force,
                 );
             }
         }
@@ -279,16 +289,18 @@ impl Editor {
         let mut after = before.clone();
         let mut placed = vec![false; before.len()];
         for (k, (cursor, edit)) in kept.iter().enumerate() {
-            // The first operation of a cursor decides its state, as `inverseEditOperations[0]` does.
-            if placed[*cursor] {
-                continue;
-            }
-            placed[*cursor] = true;
             let plan = plans[*cursor]
                 .as_ref()
                 .expect("a kept operation belongs to a command");
+            // The first operation of a cursor decides its state, as `inverseEditOperations[0]` does. The last
+            // one decides it for `LastOpEnd`, so that case keeps overwriting.
+            let last_op = matches!(plan.after, After::LastOpEnd);
+            if placed[*cursor] && !last_op {
+                continue;
+            }
+            placed[*cursor] = true;
             after[*cursor] = match plan.after {
-                After::LastEdit => {
+                After::LastEdit | After::LastOpEnd => {
                     let end = ends[k].unwrap_or_else(|| map_through(edit.range.end, &changes));
                     Selection::caret(end)
                 }
@@ -331,6 +343,31 @@ impl Editor {
         self.ensure_writable()?;
         let plans = indent::outdent_plans(&self.model, &self.config, &self.cursors.selections());
         self.execute_between_undo_stops(plans)
+    }
+
+    /// Monaco's `paste` (`Cursor.paste`): the text is pasted at each cursor, with undo stops before and after.
+    /// `multicursor_text` is one text per cursor, as the clipboard may carry, and `is_block` marks a block copy.
+    pub fn paste(
+        &mut self,
+        text: &[u16],
+        paste_on_new_line: bool,
+        multicursor_text: &[Vec<u16>],
+        is_block: bool,
+    ) -> Result<Vec<ContentChange>, EditError> {
+        self.ensure_writable()?;
+        let plans = paste::paste_plans(
+            &self.model,
+            &self.config,
+            &self.cursors.selections(),
+            text,
+            paste_on_new_line,
+            multicursor_text,
+            is_block,
+        );
+        let changes = self.execute_between_undo_stops(plans)?;
+        // The paste's operation type is `Other`, which Monaco records for the next keystroke.
+        self.prev_op = edit_ops::OpType::Other;
+        Ok(changes)
     }
 
     /// Runs a command with an undo stop before and after it, as Monaco's `Tab` and `Outdent` do. The stops

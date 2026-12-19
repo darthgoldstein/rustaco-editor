@@ -44,6 +44,10 @@
         } else if (step.do === 'type') {
           // A keyboard type, which Monaco handles one code point at a time.
           editor.trigger('keyboard', 'type', { text: step.text });
+        } else if (step.do === 'paste') {
+          editor.trigger('keyboard', 'paste', {
+            text: step.text, pasteOnNewLine: !!step.pasteOnNewLine, multicursorText: step.multicursorText || null, isBlock: !!step.isBlock,
+          });
         } else if (step.do === 'delete') {
           editor.trigger('keyboard', step.dir === 'left' ? 'deleteLeft' : 'deleteRight', null);
         } else {
@@ -54,7 +58,8 @@
         threw = true;
       }
       const label = step.do === 'cmd' ? step.id + (step.select ? ' (select)' : '')
-        : step.do === 'type' ? `type ${JSON.stringify(step.text)}` : step.do === 'delete' ? `delete ${step.dir}` : 'select';
+        : step.do === 'type' ? `type ${JSON.stringify(step.text)}` : step.do === 'paste' ? `paste ${JSON.stringify(step.text)}`
+          : step.do === 'delete' ? `delete ${step.dir}` : 'select';
       steps.push({ step: label, threw, selections: selectionsOf(editor), value: editor.getValue() });
     }
     editor.dispose();

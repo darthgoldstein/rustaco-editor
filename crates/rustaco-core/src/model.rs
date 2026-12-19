@@ -138,6 +138,9 @@ pub struct TextModel {
     /// Monaco's `_trimAutoWhitespaceLines`: lines that the last edit left whitespace-only, which the next
     /// pushed edit may trim. `None` when there are none.
     trim_auto_whitespace_lines: Option<Vec<usize>>,
+    /// For each change of the last applied batch, the `sort_index` of the edit it came from, in the order the
+    /// changes were applied. The executor uses it to find each edit's `forceMoveMarkers` flag.
+    applied_sources: Vec<usize>,
 }
 
 impl Default for TextModel {
@@ -159,6 +162,7 @@ impl TextModel {
             redo_stack: Vec::new(),
             break_coalescing: true,
             trim_auto_whitespace_lines: None,
+            applied_sources: Vec::new(),
         }
     }
 
@@ -168,6 +172,11 @@ impl TextModel {
 
     pub fn version_id(&self) -> u64 {
         self.version_id
+    }
+
+    /// The `sort_index` of the edit behind each change of the last applied batch (see `applied_sources`).
+    pub(crate) fn applied_sources(&self) -> &[usize] {
+        &self.applied_sources
     }
 
     pub fn line_count(&self) -> usize {
@@ -413,7 +422,8 @@ impl TextModel {
         }
         // editStack.js orders the recorded changes by old position; the sort is stable.
         text_changes.sort_by_key(|c| c.old_position);
-        let changes = self.do_apply(&ops);
+        let (changes, sources) = self.do_apply(&ops);
+        self.applied_sources = sources;
         self.record(text_changes, before_eol, coalesce, cursor_before);
         self.redo_stack.clear();
         self.version_id += 1;
@@ -636,7 +646,7 @@ impl TextModel {
 
     /// Monaco's `_doApplyEdits`: operations are applied from the bottom up, and each one that does
     /// anything yields a content change. Empty operations are skipped.
-    fn do_apply(&mut self, ops: &[Op]) -> Vec<ContentChange> {
+    fn do_apply(&mut self, ops: &[Op]) -> (Vec<ContentChange>, Vec<usize>) {
         let mut order: Vec<&Op> = ops.iter().collect();
         order.sort_by(|a, b| {
             b.range
@@ -646,6 +656,7 @@ impl TextModel {
                 .then(b.sort_index.cmp(&a.sort_index))
         });
         let mut changes = Vec::with_capacity(order.len());
+        let mut sources = Vec::with_capacity(order.len());
         for op in order {
             if op.range.start == op.range.end && op.text.is_empty() {
                 continue;
@@ -662,8 +673,9 @@ impl TextModel {
                 text: op.text.clone(),
                 inserted_end: end_after(op.range.start, &op.text),
             });
+            sources.push(op.sort_index);
         }
-        changes
+        (changes, sources)
     }
 
     /// Replaces the whole document. This clears undo and redo history, as Monaco's `setValue` does.
@@ -780,7 +792,7 @@ impl TextModel {
             .prepare_ops(edits)
             .expect("history edits do not overlap");
         let ops = self.reduce(ops);
-        let mut changes = self.do_apply(&ops);
+        let (mut changes, _) = self.do_apply(&ops);
         if self.eol() != eol {
             let end = self.end_position();
             let old_length = self.offset_at(end);

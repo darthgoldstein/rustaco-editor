@@ -91,6 +91,13 @@ function randomCase(seed) {
     } else if (roll < 0.78) {
       const id = MOVES[Math.floor(r() * MOVES.length)];
       steps.push({ do: 'cmd', id, select: r() < 0.35 });
+    } else if (roll < 0.84) {
+      const n = 1 + Math.floor(r() * 4);
+      let text = '';
+      for (let j = 0; j < n; j++) text += TYPED[Math.floor(r() * TYPED.length)];
+      const step = { do: 'paste', text, pasteOnNewLine: r() < 0.25, isBlock: r() < 0.25 };
+      if (r() < 0.2) step.multicursorText = [TOKENS[Math.floor(r() * TOKENS.length)], 'q'];
+      steps.push(step);
     } else {
       const id = OTHERS[Math.floor(r() * OTHERS.length)];
       steps.push({ do: 'cmd', id, select: false });
@@ -332,7 +339,98 @@ const historyCases = [
   },
 ];
 
-const cursorCases = [...fixed, ...typingCases, ...indentCases, ...historyCases];
+const pasteCases = [
+  {
+    name: 'paste at a caret, and the caret follows the text',
+    initial: 'abc\ndef',
+    steps: [{ do: 'select', selections: [[1, 2, 1, 2]] }, { do: 'paste', text: 'XY' }, { do: 'type', text: 'z' }],
+  },
+  {
+    name: 'paste over a selection replaces it',
+    initial: 'one two three',
+    steps: [{ do: 'select', selections: [[1, 5, 1, 8]] }, { do: 'paste', text: 'Q' }],
+  },
+  {
+    name: 'paste several lines, and undo removes them',
+    initial: 'start\nend',
+    steps: [{ do: 'select', selections: [[1, 3, 1, 3]] }, { do: 'paste', text: 'a\nbb\nccc' },
+      { do: 'cmd', id: 'undo' }, { do: 'cmd', id: 'redo' }],
+  },
+  {
+    name: 'paste with a CRLF text',
+    initial: 'x y',
+    steps: [{ do: 'select', selections: [[1, 2, 1, 2]] }, { do: 'paste', text: 'a\r\nb' }],
+  },
+  {
+    name: 'spread paste gives each cursor one line',
+    initial: 'one\ntwo\nthree',
+    steps: [{ do: 'select', selections: [[1, 4, 1, 4], [2, 4, 2, 4], [3, 6, 3, 6]] },
+      { do: 'paste', text: 'A\nB\nC' }],
+  },
+  {
+    name: 'spread paste ignores one trailing line break',
+    initial: 'one\ntwo',
+    steps: [{ do: 'select', selections: [[1, 4, 1, 4], [2, 4, 2, 4]] }, { do: 'paste', text: 'A\nB\n' }],
+  },
+  {
+    name: 'paste whose line count differs from the cursor count goes to every cursor',
+    initial: 'one\ntwo\nthree',
+    steps: [{ do: 'select', selections: [[1, 4, 1, 4], [2, 4, 2, 4], [3, 6, 3, 6]] }, { do: 'paste', text: 'x\ny' }],
+  },
+  {
+    name: 'multi-cursor clipboard text is used per cursor',
+    initial: 'one\ntwo',
+    steps: [{ do: 'select', selections: [[1, 4, 1, 4], [2, 4, 2, 4]] },
+      { do: 'paste', text: 'ignored', multicursorText: ['P', 'Q'] }],
+  },
+  {
+    name: 'paste on a new line goes to the start of the line, and the caret follows the text',
+    initial: 'alpha\nbeta\ngamma',
+    steps: [{ do: 'select', selections: [[2, 3, 2, 3]] }, { do: 'paste', text: 'line\n', pasteOnNewLine: true }],
+  },
+  {
+    name: 'paste on a new line is not used for a selection',
+    initial: 'alpha\nbeta',
+    steps: [{ do: 'select', selections: [[2, 1, 2, 3]] }, { do: 'paste', text: 'z\n', pasteOnNewLine: true }],
+  },
+  {
+    name: 'paste on a new line is not used when the text does not end in one line break',
+    initial: 'alpha\nbeta',
+    steps: [{ do: 'select', selections: [[2, 3, 2, 3]] }, { do: 'paste', text: 'a\nb', pasteOnNewLine: true }],
+  },
+  {
+    name: 'block paste puts each line on the line below',
+    initial: 'aaaa\nbbbb\ncccc',
+    steps: [{ do: 'select', selections: [[1, 3, 1, 3]] }, { do: 'paste', text: 'X\nYY\nZ', isBlock: true }],
+  },
+  {
+    name: 'block paste past the end of the document appends lines',
+    initial: 'one\ntwo',
+    steps: [{ do: 'select', selections: [[1, 2, 1, 2]] }, { do: 'paste', text: 'a\nb\nc\nd', isBlock: true }],
+  },
+  {
+    name: 'block paste pads a short line to the block width',
+    initial: 'ab\nc\nlonger line',
+    steps: [{ do: 'select', selections: [[1, 2, 1, 2]] }, { do: 'paste', text: 'XXXX\ny', isBlock: true }],
+  },
+  {
+    name: 'block paste past a short line pads the gap',
+    initial: 'a\n\nmore',
+    steps: [{ do: 'select', selections: [[1, 4, 1, 4]] }, { do: 'paste', text: 'P\nQ', isBlock: true }],
+  },
+  {
+    name: 'block paste with tab characters keeps visible columns',
+    initial: '\tabc\nxy\n\t\tzz',
+    steps: [{ do: 'select', selections: [[1, 3, 1, 3]] }, { do: 'paste', text: 'DD\nE', isBlock: true }],
+  },
+  {
+    name: 'block paste is ignored by several cursors and pastes per cursor',
+    initial: 'one\ntwo',
+    steps: [{ do: 'select', selections: [[1, 2, 1, 2], [2, 2, 2, 2]] }, { do: 'paste', text: 'a\nb', isBlock: true }],
+  },
+];
+
+const cursorCases = [...fixed, ...typingCases, ...indentCases, ...historyCases, ...pasteCases];
 function randomCursorCases(seed, count) {
   const out = [];
   for (let i = 0; i < count; i++) out.push(randomCase(seed + i));

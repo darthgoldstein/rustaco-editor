@@ -9,6 +9,7 @@ mod edit_ops;
 mod editor;
 mod indent;
 mod model;
+mod paste;
 mod piece_tree;
 mod position;
 mod text_change;

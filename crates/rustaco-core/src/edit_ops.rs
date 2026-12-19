@@ -87,6 +87,8 @@ pub(crate) fn should_push_between(prev: OpType, op: OpType) -> bool {
 pub(crate) enum After {
     /// The caret goes to the end of the command's first inserted text (`inverseEditOperations[0]`).
     LastEdit,
+    /// The caret goes to the end of the command's last inserted text, as `ColumnSelectionPasteCommand` places it.
+    LastOpEnd,
     /// The selection is tracked from `selection` through the whole batch. When `stays_put`, its start column is
     /// kept if an edit at the start of the selection inserted text after it (`_selectionStartColumnStaysPut`).
     Tracked {
@@ -104,15 +106,20 @@ pub(crate) struct CommandPlan {
     /// Whether the command adds tracked edit operations. A batch with one is not reduced
     /// (`PieceTreeTextBuffer.applyEdits` checks `_isTracked`).
     pub tracked_ops: bool,
+    /// Monaco's `forceMoveMarkers` for this command's edits: a tracked range at an insertion point moves past
+    /// the inserted text (`ReplaceCommandThatPreservesSelection`).
+    pub force_move: bool,
 }
 
 impl CommandPlan {
-    /// A `ReplaceCommand`: one edit, with the caret at its end.
+    /// A `ReplaceCommand`: one edit, with the caret at its end. `ReplaceCommand.getEditOperations` uses
+    /// `addTrackedEditOperation`, so the batch is tracked and is not reduced.
     pub fn replace(edit: Edit) -> Self {
         Self {
             edits: vec![edit],
             after: After::LastEdit,
-            tracked_ops: false,
+            tracked_ops: true,
+            force_move: false,
         }
     }
 }

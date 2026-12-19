@@ -32,6 +32,9 @@ pub struct CursorConfig {
     pub use_tab_stops: bool,
     pub multi_cursor_merge_overlapping: bool,
     pub multi_cursor_limit: usize,
+    /// Monaco's `multiCursorPaste` set to `spread`: a paste whose line count matches the cursor count is split
+    /// over the cursors, and a block paste is spread over a single cursor.
+    pub multi_cursor_paste_spread: bool,
 }
 
 impl Default for CursorConfig {
@@ -44,6 +47,7 @@ impl Default for CursorConfig {
             use_tab_stops: true,
             multi_cursor_merge_overlapping: true,
             multi_cursor_limit: 10_000,
+            multi_cursor_paste_spread: true,
         }
     }
 }

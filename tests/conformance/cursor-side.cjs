@@ -19,6 +19,8 @@ function runCursorCase(c) {
         })));
       } else if (step.do === 'type') {
         e.typeKeyboard(step.text);
+      } else if (step.do === 'paste') {
+        e.paste(step.text, !!step.pasteOnNewLine, step.multicursorText || null, !!step.isBlock);
       } else if (step.do === 'delete') {
         if (step.dir === 'left') e.deleteLeft();
         else e.deleteRight();
@@ -29,7 +31,8 @@ function runCursorCase(c) {
       threw = true;
     }
     const label = step.do === 'cmd' ? step.id + (step.select ? ' (select)' : '')
-      : step.do === 'type' ? `type ${JSON.stringify(step.text)}` : step.do === 'delete' ? `delete ${step.dir}` : 'select';
+      : step.do === 'type' ? `type ${JSON.stringify(step.text)}` : step.do === 'paste' ? `paste ${JSON.stringify(step.text)}`
+        : step.do === 'delete' ? `delete ${step.dir}` : 'select';
     steps.push({ step: label, threw, selections: selectionsOf(e), value: e.getValue() });
   }
   return { name: c.name, initial, steps };

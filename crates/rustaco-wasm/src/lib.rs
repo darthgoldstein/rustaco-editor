@@ -346,6 +346,31 @@ impl RustacoEditor {
         changes_to_js(changes)
     }
 
+    /// Monaco's `paste`. `multicursorText` is an array of strings, one per cursor, or null.
+    #[wasm_bindgen(js_name = paste)]
+    pub fn paste(
+        &mut self,
+        text: JsString,
+        paste_on_new_line: bool,
+        multicursor_text: JsValue,
+        is_block: bool,
+    ) -> Result<JsValue, JsValue> {
+        let texts: Vec<Vec<u16>> = if multicursor_text.is_null() || multicursor_text.is_undefined()
+        {
+            Vec::new()
+        } else {
+            Array::from(&multicursor_text)
+                .iter()
+                .map(|v| js_units(&JsString::from(v)))
+                .collect()
+        };
+        let changes = self
+            .inner
+            .paste(&js_units(&text), paste_on_new_line, &texts, is_block)
+            .map_err(edit_error)?;
+        changes_to_js(changes)
+    }
+
     /// Monaco's Tab command, which returns the content changes.
     #[wasm_bindgen(js_name = tab)]
     pub fn tab(&mut self) -> Result<JsValue, JsValue> {
