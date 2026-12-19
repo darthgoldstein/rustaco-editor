@@ -109,8 +109,18 @@ values, EOL, lines, offsets, positions, every `getValueInRange` pair over valid 
 changes of every step. The probe is exhaustive for each document: every offset, and every position including
 invalid ones.
 
-Current result: **339 of 339 cases match.** The cases are 39 hand-written cases and 300 seeded random cases
-(seed 20240601). Every register item is closed. The hand-written cases added in milestone 2 cover batches of
+Current result: **339 of 339 value cases match** (`node tests/conformance/run.cjs`), and **3,013 of 3,013
+cursor cases match** (`node tests/conformance/cursor-run.cjs`, `CURSOR_COUNT=3000`). The value cases are 39
+hand-written cases and 300 seeded random cases (seed 20240601).
+
+Cursor cases (`cursor-cases.cjs`, `cursor-page.html`, `cursor-side.cjs`) use a real `monaco.editor` instance as
+the oracle. Each step runs `editor.trigger` with a Monaco command id, or `setSelections`, and the recorded
+result is `getSelections()` as anchor and active position, in cursor order. The cases cover every
+`cursorXxx` and `cursorXxxSelect` move in slice A, `selectAll`, `cancelSelection`, `removeSecondaryCursors`,
+`insertCursorAbove` and `insertCursorBelow`, with 1 to 3 cursors, merges (overlapping, touching collapsed,
+touching non-empty), direction after a merge, CRLF documents, tabs, surrogate pairs, and full-width
+characters. Random cases contain 960 multi-cursor steps and 401 cursor-count drops from merging, measured over
+the 400-case seed. Every register item is closed. The hand-written cases added in milestone 2 cover batches of
 1,100 operations (the `_reduceOperations` path, insertions and touching replacements), a document beyond one
 chunk with an insert that crosses the chunk size, and lone surrogates at line ends, between units, in
 `setValue`, and in undo and redo.
@@ -120,8 +130,10 @@ both sides share. Columns use the edges and midpoint of each line, so one very l
 work. Cases this large are checked less exhaustively than small ones, and the sample is recorded here so that
 the limit is visible.
 
-Not yet covered by the harness: cursor and selection state after undo or redo, and typing coalescing. Both
-depend on cursor behaviour, which is milestone 3. The harness calls `pushStackElement` after every step, so
+Not yet covered by the harness: cursor and selection state after undo or redo, and typing coalescing. The
+cursor state after typing and deleting is still the earlier approximation in `editor.rs` (the caret moves to
+the end of each edit); Monaco's `cursorTypeOperations.js` and `cursorDeleteOperations.js` are not ported yet,
+so those results are not one-to-one. These belong to milestone 3, slice C. The harness calls `pushStackElement` after every step, so
 the merging of consecutive edits is also not exercised against Monaco yet.
 
 Piece-tree consistency has a separate randomised Rust test, `crates/rustaco-core/tests/piece_tree_stress.rs`,
@@ -160,6 +172,18 @@ divergences.
    and the `_reduceOperations` path for 1,000 or more operations.
 3. **Cursors and selections.** Multi-cursor, column selection, word and line movement, every `CursorMove`
    command. Gates: cursor cases identical, including selection state after each operation.
+   **Status: slice A gates met** for the commands listed in section 6 (3,013 cursor cases match). Slices B
+   and C are open:
+   - Slice B: word movement (`cursorWordOperations.js`, word separators), `cursorWordLeft/Right` and their
+     select forms, and word-based selection kinds.
+   - Slice C: typing, deletion and enter (`cursorTypeOperations.js`, `cursorTypeEditOperations.js`,
+     `cursorDeleteOperations.js`), column selection (`cursorColumnSelection.js`), and page moves.
+   - Deferred by a named decision, each needing its own port before milestone 3 can close: grapheme
+     clusters (`GraphemeIterator` in `common/core/` and `base/common/strings.js`, which decide
+     `nextCharLength`, `prevCharLength` and visible-column widths for combining marks, ZWJ sequences and
+     variation selectors), wrapped-line moves (`_moveUpByViewLines` and the view model, needed when
+     `wordWrap` is on), folded-line moves, sticky tab stops, and viewport moves. Cases avoid these
+     characters and options until they are ported, so the gates above say exactly what is verified.
 4. **Models and API.** Models, decorations, markers, model events, and the declarations of `editor.api.d.ts`
    that belong to models. Gates: API coverage for these declarations, zero divergences.
 5. **Tokenisation and themes.** Monarch ported. Gates: token output identical for every bundled language
@@ -192,7 +216,12 @@ is a judgement about scope, not a measured estimate. Each milestone gate records
   by majority of line breaks, re-detected by `setValue`; the single-CR builder quirk; `getPositionAt`
   inside a CRLF pair (D-1).
 - A virtualised browser layer with a hidden textarea for input. Browser e2e checks pass.
-- The conformance suite described in section 6: 339 of 339 cases matching.
+- The conformance suite described in section 6: 339 of 339 value cases and 3,013 of 3,013 cursor cases matching.
+- Cursors (milestone 3, slice A): `cursor.rs` ports `SingleCursorState`, `CursorCollection` (`setStates`,
+  `normalize`, merge rules, `lastAddedCursorIndex`, the multi-cursor limit), the left, right, up, down, line
+  and buffer moves with leftover visible columns, `CursorColumns` for tabs, full-width characters and
+  surrogate pairs, select and collapse forms, select all, cancel selection, remove secondary cursors, and
+  add cursor above and below.
 - Benchmarks in `bench/`, which measure performance and are not part of parity.
 
 Deliberate differences in `piece_tree.rs`, each of which does not change any result:
@@ -207,8 +236,8 @@ Deliberate differences in `piece_tree.rs`, each of which does not change any res
 
 ## 10. Next step
 
-Milestone 3: cursors and selections. Milestone 2's cursor and coalescing gates are not met yet: the harness
-does not compare cursor state after undo or redo, and does not test typing coalescing. Those tests need
-the cursor port, so they belong to milestone 3. Before that, two small items for milestone 2: add harness cases
-for `pushEditOperations` runs without `pushStackElement` (the merging path), and record the milestone 0
-ported/pinned split.
+Milestone 3, slice B: word movement (`cursorWordOperations.js`), then slice C: typing, deletion and enter
+(`cursorTypeOperations.js`, `cursorDeleteOperations.js`) and column selection, with a harness that compares
+cursor state after typing, deleting and undo/redo. Slice C replaces the approximate cursor placement that
+edits use today. Two small items for milestone 2 remain: harness cases for `pushEditOperations` runs without
+`pushStackElement` (the merging path), and the milestone 0 ported/pinned split.

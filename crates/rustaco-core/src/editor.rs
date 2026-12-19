@@ -1,29 +1,23 @@
-//! Editor state: a text model plus its selections, with the commands a
-//! code editor issues (typing, deleting, cursor movement, undo/redo).
+//! Editor state: a text model plus its cursors, with the commands a code editor issues (typing,
+//! deleting, cursor movement, undo/redo).
 
+use crate::cursor::{run_command, CursorConfig, CursorState, Cursors};
 use crate::model::{
     map_through, units, units_to_string, ContentChange, Edit, EditError, HistoryResult, TextModel,
 };
-use crate::position::{Position, Range, Selection};
+use crate::position::{Range, Selection};
 
-/// Cursor movement commands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Movement {
-    Left,
-    Right,
-    Up,
-    Down,
-    LineStart,
-    LineEnd,
-    DocumentStart,
-    DocumentEnd,
-}
+pub use crate::cursor::Command;
+
+/// Cursor movement commands. Same as `cursor::Command`, which covers every command ported so far.
+pub type Movement = Command;
 
 #[derive(Debug, Clone)]
 pub struct Editor {
     model: TextModel,
-    /// Never empty. Index 0 is the primary selection.
-    selections: Vec<Selection>,
+    /// Never empty. Index 0 is the primary cursor.
+    cursors: Cursors,
+    config: CursorConfig,
     read_only: bool,
 }
 
@@ -36,7 +30,8 @@ impl Editor {
     pub fn new_units(text: &[u16]) -> Self {
         Self {
             model: TextModel::new_units(text),
-            selections: vec![Selection::caret(Position::new(1, 1))],
+            cursors: Cursors::default(),
+            config: CursorConfig::default(),
             read_only: false,
         }
     }
@@ -54,12 +49,18 @@ impl Editor {
         self.model.value_units()
     }
 
-    pub fn selections(&self) -> &[Selection] {
-        &self.selections
+    /// One selection per cursor, in cursor order. Index 0 is the primary cursor.
+    pub fn selections(&self) -> Vec<Selection> {
+        self.cursors.selections()
     }
 
     pub fn primary_selection(&self) -> Selection {
-        self.selections[0]
+        self.cursors.primary().selection()
+    }
+
+    /// The full cursor states, including the leftover visible columns that vertical moves use.
+    pub fn cursor_states(&self) -> &[CursorState] {
+        self.cursors.states()
     }
 
     pub fn read_only(&self) -> bool {
@@ -78,21 +79,22 @@ impl Editor {
 
     /// `set_value` for UTF-16 code units.
     pub fn set_value_units(&mut self, text: &[u16]) -> ContentChange {
-        self.selections = vec![Selection::caret(Position::new(1, 1))];
+        self.cursors = Cursors::default();
         self.model.set_value_units(text)
     }
 
     /// Sets selections, validating each one against the document.
     /// An empty list leaves a single caret at the start of the document.
     pub fn set_selections(&mut self, selections: &[Selection]) {
-        let validated: Vec<Selection> = selections
+        if selections.is_empty() {
+            self.cursors = Cursors::default();
+            return;
+        }
+        let states: Vec<CursorState> = selections
             .iter()
-            .map(|s| Selection {
-                anchor: self.model.validate_position(s.anchor),
-                active: self.model.validate_position(s.active),
-            })
+            .map(|s| CursorState::from_selection(*s))
             .collect();
-        self.selections = normalize_selections(validated);
+        self.cursors.set_states(&self.model, &self.config, &states);
     }
 
     /// Replaces the text at each selection with `text`. Multi-cursor aware.
@@ -105,7 +107,8 @@ impl Editor {
     /// `type_text` for UTF-16 code units, which keeps lone surrogates intact.
     pub fn type_units(&mut self, text: &[u16]) -> Result<Vec<ContentChange>, EditError> {
         let edits: Vec<Edit> = self
-            .selections
+            .cursors
+            .selections()
             .iter()
             .map(|s| Edit {
                 range: s.range(),
@@ -121,7 +124,8 @@ impl Editor {
     /// Deletes the selected text, or the character before each caret.
     pub fn delete_left(&mut self) -> Result<Vec<ContentChange>, EditError> {
         let edits: Vec<Edit> = self
-            .selections
+            .cursors
+            .selections()
             .iter()
             .filter_map(|s| {
                 let range = if s.is_empty() {
@@ -142,7 +146,8 @@ impl Editor {
     /// Deletes the selected text, or the character after each caret.
     pub fn delete_right(&mut self) -> Result<Vec<ContentChange>, EditError> {
         let edits: Vec<Edit> = self
-            .selections
+            .cursors
+            .selections()
             .iter()
             .filter_map(|s| {
                 let range = if s.is_empty() {
@@ -169,93 +174,68 @@ impl Editor {
         coalesce: bool,
     ) -> Result<Vec<ContentChange>, EditError> {
         self.ensure_writable()?;
-        let before = self.selections.clone();
+        let before = self.cursors.selections();
         let changes = self.model.apply_edits(edits, coalesce, &before)?;
-        let next = match select_after {
-            Some(sels) => {
-                let validated = sels
-                    .iter()
-                    .map(|s| Selection {
-                        anchor: self.model.validate_position(s.anchor),
-                        active: self.model.validate_position(s.active),
-                    })
-                    .collect();
-                normalize_selections(validated)
-            }
-            None => normalize_selections(
-                before
+        match select_after {
+            Some(sels) => self.set_selections(&sels),
+            None => {
+                let mapped: Vec<Selection> = before
                     .iter()
                     .map(|s| Selection {
                         anchor: map_through(s.anchor, &changes),
                         active: map_through(s.active, &changes),
                     })
-                    .collect(),
-            ),
-        };
-        self.selections = next;
-        self.model.set_cursor_after(&self.selections);
+                    .collect();
+                self.set_selections(&mapped);
+            }
+        }
+        self.model.set_cursor_after(&self.cursors.selections());
         Ok(changes)
+    }
+
+    /// Runs a cursor command on every cursor, as Monaco's core navigation commands do: an undo stop is
+    /// pushed first, then the new states are set and normalized.
+    pub fn run_cursor_command(&mut self, command: Command, select: bool) {
+        self.model.push_stack_element();
+        let states = run_command(&self.model, &self.config, &self.cursors, command, select);
+        self.cursors.set_states(&self.model, &self.config, &states);
     }
 
     /// Moves every cursor. With `select`, the anchor stays put and the active end moves.
     pub fn move_cursor(&mut self, movement: Movement, select: bool) {
-        let model = &self.model;
-        let next: Vec<Selection> = self
-            .selections
-            .iter()
-            .map(|s| {
-                let s = Selection {
-                    anchor: model.validate_position(s.anchor),
-                    active: model.validate_position(s.active),
-                };
-                let target = match movement {
-                    Movement::Left if !select && !s.is_empty() => s.range().start,
-                    Movement::Right if !select && !s.is_empty() => s.range().end,
-                    Movement::Left => model.position_left(s.active),
-                    Movement::Right => model.position_right(s.active),
-                    Movement::Up => {
-                        if s.active.line > 1 {
-                            let line = s.active.line - 1;
-                            let max = model.line_max_column(line).unwrap();
-                            Position::new(line, s.active.column.min(max))
-                        } else {
-                            Position::new(1, 1)
-                        }
-                    }
-                    Movement::Down => {
-                        if s.active.line < model.line_count() {
-                            let line = s.active.line + 1;
-                            let max = model.line_max_column(line).unwrap();
-                            Position::new(line, s.active.column.min(max))
-                        } else {
-                            model.end_position()
-                        }
-                    }
-                    Movement::LineStart => Position::new(s.active.line, 1),
-                    Movement::LineEnd => {
-                        Position::new(s.active.line, model.line_max_column(s.active.line).unwrap())
-                    }
-                    Movement::DocumentStart => Position::new(1, 1),
-                    Movement::DocumentEnd => model.end_position(),
-                };
-                if select {
-                    Selection {
-                        anchor: s.anchor,
-                        active: target,
-                    }
-                } else {
-                    Selection::caret(target)
-                }
-            })
-            .collect();
-        self.selections = normalize_selections(next);
+        self.run_cursor_command(movement, select);
     }
 
+    /// `editor.action.selectAll`: one cursor covering the whole document.
     pub fn select_all(&mut self) {
-        self.selections = vec![Selection {
-            anchor: Position::new(1, 1),
-            active: self.model.end_position(),
-        }];
+        let states = run_command(
+            &self.model,
+            &self.config,
+            &self.cursors,
+            Command::SelectAll,
+            false,
+        );
+        self.cursors.set_states(&self.model, &self.config, &states);
+    }
+
+    /// `cancelSelection`: collapses the primary cursor's selection, and keeps only the primary cursor.
+    pub fn cancel_selection(&mut self) {
+        self.run_cursor_command(Command::CancelSelection, false);
+    }
+
+    /// `removeSecondaryCursors`.
+    pub fn remove_secondary_cursors(&mut self) {
+        self.run_cursor_command(Command::RemoveSecondaryCursors, false);
+    }
+
+    /// `editor.action.insertCursorAbove`, using logical lines.
+    pub fn add_cursor_above(&mut self) {
+        self.run_cursor_command(Command::AddCursorAbove, false);
+    }
+
+    /// `editor.action.insertCursorBelow`, using logical lines.
+    pub fn add_cursor_below(&mut self) {
+        self.run_cursor_command(Command::AddCursorBelow, false);
     }
 
     pub fn undo(&mut self) -> Option<Vec<ContentChange>> {
@@ -264,7 +244,7 @@ impl Editor {
             changes,
             selections,
         } = self.model.undo()?;
-        self.selections = normalize_selections(selections);
+        self.set_selections(&selections);
         Some(changes)
     }
 
@@ -274,7 +254,7 @@ impl Editor {
             changes,
             selections,
         } = self.model.redo()?;
-        self.selections = normalize_selections(selections);
+        self.set_selections(&selections);
         Some(changes)
     }
 
@@ -297,28 +277,14 @@ impl Editor {
         coalesce: bool,
     ) -> Result<Vec<ContentChange>, EditError> {
         self.ensure_writable()?;
-        let before = self.selections.clone();
+        let before = self.cursors.selections();
         let changes = self.model.apply_edits(edits, coalesce, &before)?;
-        let carets = before
+        let carets: Vec<Selection> = before
             .iter()
             .map(|s| Selection::caret(map_through(s.range().end, &changes)))
             .collect();
-        self.selections = normalize_selections(carets);
-        self.model.set_cursor_after(&self.selections);
+        self.set_selections(&carets);
+        self.model.set_cursor_after(&self.cursors.selections());
         Ok(changes)
     }
-}
-
-/// Drops duplicate selections, keeping the first occurrence so the primary stays primary.
-fn normalize_selections(selections: Vec<Selection>) -> Vec<Selection> {
-    let mut out: Vec<Selection> = Vec::with_capacity(selections.len());
-    for s in selections {
-        if !out.contains(&s) {
-            out.push(s);
-        }
-    }
-    if out.is_empty() {
-        out.push(Selection::caret(Position::new(1, 1)));
-    }
-    out
 }

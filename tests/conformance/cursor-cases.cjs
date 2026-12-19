@@ -1,0 +1,175 @@
+// Cursor conformance cases. Each case is a document, then steps that either set selections or run a
+// cursor command by its Monaco command id. Selections are [anchorLine, anchorColumn, activeLine, activeColumn].
+//
+// Documents avoid grapheme clusters (combining marks, ZWJ sequences, variation selectors): Monaco's
+// GraphemeIterator groups them, and that grouping is not yet ported. Surrogate pairs, full-width
+// characters, emoji and tabs are included.
+
+const MOVES = ['cursorLeft', 'cursorRight', 'cursorUp', 'cursorDown', 'cursorHome', 'cursorLineStart',
+  'cursorEnd', 'cursorLineEnd', 'cursorTop', 'cursorBottom'];
+const OTHERS = ['editor.action.selectAll', 'cancelSelection', 'removeSecondaryCursors',
+  'editor.action.insertCursorAbove', 'editor.action.insertCursorBelow'];
+
+// Small deterministic PRNG (mulberry32), so every run generates the same cases.
+function rng(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const TOKENS = ['a', 'b', 'xyz', ' ', '  ', '\t', '\t\t', 'é', '中', '文字', '😀', 'a😀b', '中a', '    '];
+
+function randomDocument(r) {
+  const lineCount = 1 + Math.floor(r() * 8);
+  const eol = r() < 0.2 ? '\r\n' : '\n';
+  const lines = [];
+  for (let i = 0; i < lineCount; i++) {
+    const n = Math.floor(r() * 6);
+    let s = '';
+    for (let j = 0; j < n; j++) s += TOKENS[Math.floor(r() * TOKENS.length)];
+    lines.push(s);
+  }
+  return lines.join(eol);
+}
+
+// Line and column of every valid position, for picking selections from a document.
+function validPositions(text) {
+  const lines = text.split(/\r\n|\n/);
+  const out = [];
+  lines.forEach((l, i) => {
+    for (let c = 1; c <= l.length + 1; c++) {
+      // Do not start a selection inside a surrogate pair: that is a validation case, covered elsewhere.
+      if (c > 1 && c <= l.length && /[\uD800-\uDBFF]/.test(l[c - 2])) continue;
+      out.push([i + 1, c]);
+    }
+  });
+  return out;
+}
+
+function randomSelections(r, text) {
+  const positions = validPositions(text);
+  const n = 1 + Math.floor(r() * 3);
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const a = positions[Math.floor(r() * positions.length)];
+    const b = r() < 0.5 ? a : positions[Math.floor(r() * positions.length)];
+    out.push([a[0], a[1], b[0], b[1]]);
+  }
+  return out;
+}
+
+function randomCase(seed) {
+  const r = rng(seed);
+  const initial = randomDocument(r);
+  const steps = [];
+  if (r() < 0.6) steps.push({ do: 'select', selections: randomSelections(r, initial) });
+  const count = 1 + Math.floor(r() * 25);
+  for (let i = 0; i < count; i++) {
+    const roll = r();
+    if (roll < 0.08) {
+      steps.push({ do: 'select', selections: randomSelections(r, initial) });
+    } else if (roll < 0.78) {
+      const id = MOVES[Math.floor(r() * MOVES.length)];
+      steps.push({ do: 'cmd', id, select: r() < 0.35 });
+    } else {
+      const id = OTHERS[Math.floor(r() * OTHERS.length)];
+      steps.push({ do: 'cmd', id, select: false });
+    }
+  }
+  return { name: `random cursor ${seed}`, initial, steps };
+}
+
+const fixed = [
+  {
+    name: 'left and right cross lines',
+    initial: 'abc\ndef',
+    steps: [{ do: 'select', selections: [[1, 4, 1, 4]] }, { do: 'cmd', id: 'cursorRight' },
+      { do: 'cmd', id: 'cursorLeft' }, { do: 'cmd', id: 'cursorLeft' }, { do: 'cmd', id: 'cursorLeft', select: true }],
+  },
+  {
+    name: 'up keeps the leftover column across a short line',
+    initial: 'abcdef\nx\nabcdef',
+    steps: [{ do: 'select', selections: [[3, 5, 3, 5]] }, { do: 'cmd', id: 'cursorUp' },
+      { do: 'cmd', id: 'cursorUp' }, { do: 'cmd', id: 'cursorDown' }, { do: 'cmd', id: 'cursorDown' }],
+  },
+  {
+    name: 'smart home toggles between first non-blank and column one',
+    initial: '    indented\n\t\ttab\n   ',
+    steps: [{ do: 'select', selections: [[1, 9, 1, 9]] }, { do: 'cmd', id: 'cursorHome' },
+      { do: 'cmd', id: 'cursorHome' }, { do: 'cmd', id: 'cursorDown' }, { do: 'cmd', id: 'cursorHome' },
+      { do: 'cmd', id: 'cursorDown' }, { do: 'cmd', id: 'cursorHome', select: true }],
+  },
+  {
+    name: 'tab stops for vertical moves',
+    initial: '\tab\nabcdefgh\n\tz',
+    steps: [{ do: 'select', selections: [[1, 3, 1, 3]] }, { do: 'cmd', id: 'cursorDown' },
+      { do: 'cmd', id: 'cursorDown' }, { do: 'cmd', id: 'cursorUp' }],
+  },
+  {
+    name: 'surrogate pairs and full-width characters move as one unit',
+    initial: '😀中a\n😀b',
+    steps: [{ do: 'select', selections: [[1, 1, 1, 1]] }, { do: 'cmd', id: 'cursorRight' },
+      { do: 'cmd', id: 'cursorRight' }, { do: 'cmd', id: 'cursorRight' }, { do: 'cmd', id: 'cursorDown' },
+      { do: 'cmd', id: 'cursorRight' }, { do: 'cmd', id: 'cursorUp' }],
+  },
+  {
+    name: 'select all, then cancel, then remove secondary cursors',
+    initial: 'one\ntwo\nthree',
+    steps: [{ do: 'cmd', id: 'editor.action.selectAll' }, { do: 'cmd', id: 'cancelSelection' },
+      { do: 'select', selections: [[1, 1, 1, 1], [2, 2, 2, 2]] }, { do: 'cmd', id: 'removeSecondaryCursors' }],
+  },
+  {
+    name: 'add cursor below and then move all cursors',
+    initial: 'abcdef\nab\nabcdef\n',
+    steps: [{ do: 'select', selections: [[1, 5, 1, 5]] }, { do: 'cmd', id: 'editor.action.insertCursorBelow' },
+      { do: 'cmd', id: 'editor.action.insertCursorBelow' }, { do: 'cmd', id: 'cursorRight', select: true },
+      { do: 'cmd', id: 'cursorUp' }],
+  },
+  {
+    name: 'overlapping selections merge',
+    initial: 'abcdefgh',
+    steps: [{ do: 'select', selections: [[1, 1, 1, 4], [1, 3, 1, 6], [1, 8, 1, 8]] }],
+  },
+  {
+    name: 'touching collapsed cursors merge',
+    initial: 'abcdef',
+    steps: [{ do: 'select', selections: [[1, 2, 1, 2], [1, 2, 1, 2], [1, 4, 1, 4]] }],
+  },
+  {
+    name: 'touching non-empty selections do not merge',
+    initial: 'abcdef',
+    steps: [{ do: 'select', selections: [[1, 1, 1, 3], [1, 3, 1, 5]] }],
+  },
+  {
+    name: 'selection direction survives a merge when the last added cursor loses',
+    initial: 'abcdefgh',
+    steps: [{ do: 'select', selections: [[1, 2, 1, 5]] }, { do: 'cmd', id: 'editor.action.insertCursorBelow' },
+      { do: 'select', selections: [[1, 6, 1, 3], [1, 5, 1, 7]] }],
+  },
+  {
+    name: 'bottom and top with select',
+    initial: 'ab\ncd\nef',
+    steps: [{ do: 'select', selections: [[2, 2, 2, 2]] }, { do: 'cmd', id: 'cursorBottom', select: true },
+      { do: 'cmd', id: 'cursorTop', select: true }],
+  },
+  {
+    name: 'line end and line start',
+    initial: '  ab  \n\ncd',
+    steps: [{ do: 'select', selections: [[1, 3, 1, 3]] }, { do: 'cmd', id: 'cursorLineEnd' },
+      { do: 'cmd', id: 'cursorLineStart' }, { do: 'cmd', id: 'cursorEnd', select: true }],
+  },
+];
+
+const cursorCases = fixed;
+function randomCursorCases(seed, count) {
+  const out = [];
+  for (let i = 0; i < count; i++) out.push(randomCase(seed + i));
+  return out;
+}
+
+module.exports = { cursorCases, randomCursorCases };

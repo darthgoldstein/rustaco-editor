@@ -7,7 +7,7 @@
 //! (see `web/rustaco.js`) owns event dispatch and rendering.
 
 use js_sys::{Array, JsString, Object, Reflect};
-use rustaco_core::{ContentChange, Edit, EditError, Editor, Movement, Position, Range, Selection};
+use rustaco_core::{Command, ContentChange, Edit, EditError, Editor, Position, Range, Selection};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -190,17 +190,29 @@ fn is_nullish(v: &JsValue) -> bool {
     v.is_undefined() || v.is_null()
 }
 
-fn parse_movement(name: &str) -> Result<Movement, JsValue> {
-    Ok(match name {
-        "left" => Movement::Left,
-        "right" => Movement::Right,
-        "up" => Movement::Up,
-        "down" => Movement::Down,
-        "lineStart" => Movement::LineStart,
-        "lineEnd" => Movement::LineEnd,
-        "documentStart" => Movement::DocumentStart,
-        "documentEnd" => Movement::DocumentEnd,
-        other => return Err(JsValue::from_str(&format!("unknown movement: {other}"))),
+/// Maps a Monaco command id (as passed to `editor.trigger`) to a cursor command.
+fn parse_command(id: &str) -> Result<Command, JsValue> {
+    Ok(match id {
+        "cursorLeft" => Command::Left,
+        "cursorRight" => Command::Right,
+        "cursorUp" => Command::Up,
+        "cursorDown" => Command::Down,
+        "cursorHome" => Command::Home,
+        "cursorLineStart" => Command::LineStart,
+        "cursorEnd" => Command::End,
+        "cursorLineEnd" => Command::LineEnd,
+        "cursorTop" => Command::Top,
+        "cursorBottom" => Command::Bottom,
+        "editor.action.selectAll" => Command::SelectAll,
+        "cancelSelection" => Command::CancelSelection,
+        "removeSecondaryCursors" => Command::RemoveSecondaryCursors,
+        "editor.action.insertCursorAbove" => Command::AddCursorAbove,
+        "editor.action.insertCursorBelow" => Command::AddCursorBelow,
+        other => {
+            return Err(JsValue::from_str(&format!(
+                "unknown cursor command: {other}"
+            )))
+        }
     })
 }
 
@@ -334,17 +346,12 @@ impl RustacoEditor {
         changes_to_js(changes)
     }
 
-    /// `movement` is one of `left`, `right`, `up`, `down`, `lineStart`,
-    /// `lineEnd`, `documentStart`, `documentEnd`.
-    #[wasm_bindgen(js_name = moveCursor)]
-    pub fn move_cursor(&mut self, movement: &str, select: bool) -> Result<(), JsValue> {
-        self.inner.move_cursor(parse_movement(movement)?, select);
+    /// Runs a cursor command by its Monaco command id, such as `cursorLeft` or
+    /// `editor.action.insertCursorBelow`. `select` selects the `...Select` form of a move.
+    #[wasm_bindgen(js_name = runCursorCommand)]
+    pub fn run_cursor_command(&mut self, id: &str, select: bool) -> Result<(), JsValue> {
+        self.inner.run_cursor_command(parse_command(id)?, select);
         Ok(())
-    }
-
-    #[wasm_bindgen(js_name = selectAll)]
-    pub fn select_all(&mut self) {
-        self.inner.select_all();
     }
 
     /// Applies Monaco-style edit operations `{ range, text }`.

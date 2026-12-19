@@ -4,12 +4,14 @@
 //! columns count UTF-16 code units, so positions produced here can be handed
 //! to Monaco-shaped APIs without translation.
 
+mod cursor;
 mod editor;
 mod model;
 mod piece_tree;
 mod position;
 mod text_change;
 
+pub use cursor::{Command, CursorConfig, CursorState, Cursors, SelectionStartKind};
 pub use editor::{Editor, Movement};
 pub use model::{
     units, units_to_string, ContentChange, Edit, EditError, Eol, HistoryResult, TextModel,

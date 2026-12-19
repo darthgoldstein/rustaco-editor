@@ -112,14 +112,22 @@ function selectionInput(sel) {
   };
 }
 
+// Monaco command ids for the keys that move the cursor.
 const MOVEMENT_BY_KEY = {
-  ArrowLeft: 'left',
-  ArrowRight: 'right',
-  ArrowUp: 'up',
-  ArrowDown: 'down',
-  Home: 'lineStart',
-  End: 'lineEnd',
+  ArrowLeft: 'cursorLeft',
+  ArrowRight: 'cursorRight',
+  ArrowUp: 'cursorUp',
+  ArrowDown: 'cursorDown',
+  Home: 'cursorHome',
+  End: 'cursorEnd',
 };
+
+// Cursor commands, by Monaco command id. Each `cursorXxx` also has a `cursorXxxSelect` form.
+const CURSOR_COMMANDS = new Set([
+  'cursorLeft', 'cursorRight', 'cursorUp', 'cursorDown', 'cursorHome', 'cursorLineStart', 'cursorEnd',
+  'cursorLineEnd', 'cursorTop', 'cursorBottom', 'editor.action.selectAll', 'cancelSelection',
+  'removeSecondaryCursors', 'editor.action.insertCursorAbove', 'editor.action.insertCursorBelow',
+]);
 
 const WORD_CHAR = /[\p{L}\p{N}_]/u;
 
@@ -345,9 +353,10 @@ export class StandaloneEditor {
   // -- Commands ---------------------------------------------------------------
 
   /**
-   * Runs a command by name. Supports `type`, `deleteLeft`, `deleteRight`,
-   * `undo`, `redo`, `editor.action.selectAll`, and the cursor movements
-   * `cursorLeft`, `cursorRight`, `cursorUp`, `cursorDown`, `cursorHome`, `cursorEnd`.
+   * Runs a command by name. Supports `type`, `deleteLeft`, `deleteRight`, `undo`, `redo`, and the
+   * cursor commands by their Monaco ids (`cursorLeft`, `cursorLineEnd`, `cursorTop`, `editor.action.selectAll`,
+   * `editor.action.insertCursorAbove`, ...). The `...Select` form of a movement is `trigger` with
+   * `payload.select`.
    */
   trigger(source, handlerId, payload) {
     this.#assertAlive();
@@ -362,22 +371,11 @@ export class StandaloneEditor {
         return this.undo(source);
       case 'redo':
         return this.redo(source);
-      case 'editor.action.selectAll':
-        this.#core.selectAll();
-        return this.#afterCursorMove(source);
-      case 'cursorLeft':
-        return this.#move('left', false, source);
-      case 'cursorRight':
-        return this.#move('right', false, source);
-      case 'cursorUp':
-        return this.#move('up', false, source);
-      case 'cursorDown':
-        return this.#move('down', false, source);
-      case 'cursorHome':
-        return this.#move('lineStart', false, source);
-      case 'cursorEnd':
-        return this.#move('lineEnd', false, source);
       default:
+        if (CURSOR_COMMANDS.has(handlerId)) {
+          const select = !!payload?.select;
+          return this.#move(handlerId, select, source);
+        }
         return undefined;
     }
   }
@@ -764,8 +762,8 @@ export class StandaloneEditor {
     return true;
   }
 
-  #move(movement, select, source) {
-    this.#core.moveCursor(movement, select);
+  #move(id, select, source) {
+    this.#core.runCursorCommand(id, select);
     this.#afterCursorMove(source);
     return true;
   }
@@ -941,13 +939,13 @@ export class StandaloneEditor {
           this.redo('keyboard');
           break;
         case 'a':
-          this.trigger('keyboard', 'editor.action.selectAll');
+          this.#move('editor.action.selectAll', false, 'keyboard');
           break;
         case 'home':
-          this.#move('documentStart', shift, 'keyboard');
+          this.#move('cursorTop', shift, 'keyboard');
           break;
         case 'end':
-          this.#move('documentEnd', shift, 'keyboard');
+          this.#move('cursorBottom', shift, 'keyboard');
           break;
         default:
           handled = false;

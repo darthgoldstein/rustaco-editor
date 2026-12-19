@@ -1,0 +1,894 @@
+//! Cursor state and cursor movement, ported from Monaco 0.58.0:
+//!
+//! - `common/cursorCommon.js` (`SingleCursorState`)
+//! - `common/cursor/oneCursor.js` (`_setState` validation)
+//! - `common/cursor/cursorCollection.js` (`setStates`, `normalize`, merge rules, `lastAddedCursorIndex`)
+//! - `common/cursor/cursorMoveOperations.js` (left, right, up, down, line and buffer moves)
+//! - `common/cursor/cursorMoveCommands.js` and `browser/coreCommands.js` (the commands routed to them)
+//! - `common/core/cursorColumns.js` (tab-aware visible columns)
+//!
+//! Columns are 1-based UTF-16 offsets, as in Monaco. Two Monaco behaviours are not yet ported and are
+//! excluded by the conformance cases instead: grapheme clusters (`GraphemeIterator` treats a base
+//! character and its combining marks as one unit; here each code point is one unit), and word,
+//! column-selection and wrapped-line moves. Code points, surrogate pairs, full-width characters and
+//! emoji widths are ported exactly.
+
+use std::cmp::Ordering;
+
+use crate::model::TextModel;
+use crate::position::{Position, Range, Selection};
+
+/// The configuration Monaco reads from editor and model options.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CursorConfig {
+    pub tab_size: usize,
+    pub multi_cursor_merge_overlapping: bool,
+    pub multi_cursor_limit: usize,
+}
+
+impl Default for CursorConfig {
+    /// Monaco's defaults: `tabSize` 4, `multiCursorMergeOverlapping` true, `multiCursorLimit` 10000.
+    fn default() -> Self {
+        Self {
+            tab_size: 4,
+            multi_cursor_merge_overlapping: true,
+            multi_cursor_limit: 10_000,
+        }
+    }
+}
+
+/// Monaco's `SelectionStartKind`. `Word` and `Line` are set by word and line selection, which are
+/// ported in later slices; they are carried here so that state round-trips exactly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectionStartKind {
+    Simple,
+    Word,
+    Line,
+}
+
+/// Monaco's `SingleCursorState`: the anchor range, the moving position and the leftover visible columns
+/// that vertical movement keeps between lines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CursorState {
+    pub selection_start: Range,
+    pub selection_start_kind: SelectionStartKind,
+    pub selection_start_leftover: i64,
+    pub position: Position,
+    pub leftover: i64,
+}
+
+impl CursorState {
+    /// Monaco's `CursorState.fromModelSelection`: a collapsed anchor at the selection anchor. The leftover
+    /// columns are reset to zero.
+    pub fn from_selection(selection: Selection) -> Self {
+        Self {
+            selection_start: Range::new(selection.anchor, selection.anchor),
+            selection_start_kind: SelectionStartKind::Simple,
+            selection_start_leftover: 0,
+            position: selection.active,
+            leftover: 0,
+        }
+    }
+
+    /// The selection, as `SingleCursorState._computeSelection`: the anchor is the start of the selection
+    /// start when the position is not after it, and the end otherwise.
+    pub fn selection(&self) -> Selection {
+        let start = self.selection_start.start;
+        let anchor = if self.selection_start.is_empty() || self.position <= start {
+            start
+        } else {
+            self.selection_start.end
+        };
+        Selection {
+            anchor,
+            active: self.position,
+        }
+    }
+
+    pub fn has_selection(&self) -> bool {
+        !self.selection().is_empty() || !self.selection_start.is_empty()
+    }
+
+    /// Monaco's `SingleCursorState.move`. In selection mode only the position moves, and the anchor and its
+    /// kind are kept. Otherwise the cursor collapses to the new position and `leftover` is recorded as the
+    /// anchor's leftover too.
+    pub fn move_to(
+        &self,
+        in_selection_mode: bool,
+        line: usize,
+        column: usize,
+        leftover: i64,
+    ) -> Self {
+        let p = Position::new(line, column);
+        if in_selection_mode {
+            Self {
+                selection_start: self.selection_start,
+                selection_start_kind: self.selection_start_kind,
+                selection_start_leftover: self.selection_start_leftover,
+                position: p,
+                leftover,
+            }
+        } else {
+            Self {
+                selection_start: Range::new(p, p),
+                selection_start_kind: SelectionStartKind::Simple,
+                selection_start_leftover: leftover,
+                position: p,
+                leftover,
+            }
+        }
+    }
+
+    /// A collapsed caret with no leftover columns, at `position`.
+    pub fn caret(position: Position) -> Self {
+        Self {
+            selection_start: Range::new(position, position),
+            selection_start_kind: SelectionStartKind::Simple,
+            selection_start_leftover: 0,
+            position,
+            leftover: 0,
+        }
+    }
+}
+
+/// Monaco's `Cursor._setState` validation against the model: the anchor range and the position are
+/// validated, and a leftover value survives only when its position did not change.
+pub fn validate_state(model: &TextModel, s: CursorState) -> CursorState {
+    let selection_start = model.validate_range(s.selection_start);
+    let selection_start_leftover = if s.selection_start == selection_start {
+        s.selection_start_leftover
+    } else {
+        0
+    };
+    let position = model.validate_position(s.position);
+    let leftover = if s.position == position {
+        s.leftover
+    } else {
+        0
+    };
+    CursorState {
+        selection_start,
+        selection_start_kind: s.selection_start_kind,
+        selection_start_leftover,
+        position,
+        leftover,
+    }
+}
+
+/// The cursors of one editor. Index 0 is the primary cursor. `last_added` is Monaco's
+/// `lastAddedCursorIndex`, which decides which side wins a merge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cursors {
+    states: Vec<CursorState>,
+    last_added: usize,
+}
+
+impl Default for Cursors {
+    fn default() -> Self {
+        Self {
+            states: vec![CursorState::caret(Position::new(1, 1))],
+            last_added: 0,
+        }
+    }
+}
+
+impl Cursors {
+    pub fn states(&self) -> &[CursorState] {
+        &self.states
+    }
+
+    pub fn primary(&self) -> CursorState {
+        self.states[0]
+    }
+
+    /// Monaco's `getSelections`: one selection per cursor, in cursor order.
+    pub fn selections(&self) -> Vec<Selection> {
+        self.states.iter().map(CursorState::selection).collect()
+    }
+
+    /// Monaco's `Cursor.setStates`: truncates to `multi_cursor_limit`, sets every cursor, then normalizes.
+    /// `states` must not be empty, as Monaco's callers always pass at least the primary cursor.
+    pub fn set_states(&mut self, model: &TextModel, config: &CursorConfig, states: &[CursorState]) {
+        let states = &states[..states.len().min(config.multi_cursor_limit.max(1))];
+        self.states[0] = validate_state(model, states[0]);
+        self.set_secondary_states(model, &states[1..]);
+        self.normalize(model, config);
+    }
+
+    /// Monaco's `_setSecondaryStates`: creates or removes cursors to match, then sets each of them.
+    fn set_secondary_states(&mut self, model: &TextModel, secondary: &[CursorState]) {
+        let current = self.states.len() - 1;
+        let wanted = secondary.len();
+        if current < wanted {
+            for _ in 0..wanted - current {
+                self.states.push(CursorState::caret(Position::new(1, 1)));
+                self.last_added = self.states.len() - 1;
+            }
+        } else if current > wanted {
+            for _ in 0..current - wanted {
+                self.remove_secondary(self.states.len() - 2);
+            }
+        }
+        for (i, s) in secondary.iter().enumerate() {
+            self.states[i + 1] = validate_state(model, *s);
+        }
+    }
+
+    /// Monaco's `_removeSecondaryCursor(removeIndex)`: removes the cursor after `remove_index`.
+    fn remove_secondary(&mut self, remove_index: usize) {
+        if self.last_added > remove_index {
+            self.last_added -= 1;
+        }
+        self.states.remove(remove_index + 1);
+    }
+
+    /// Monaco's `CursorCollection.normalize`. Cursors are sorted by selection start (ties by end). Adjacent
+    /// cursors whose selections overlap merge, and touching cursors merge when either one is collapsed.
+    /// The winner keeps its place. If the loser was the last added cursor, the merged selection takes the
+    /// loser's direction and the winner becomes the last added cursor.
+    pub fn normalize(&mut self, model: &TextModel, config: &CursorConfig) {
+        if self.states.len() == 1 {
+            return;
+        }
+        // (index in `self.states`, selection). Monaco sorts a copy and keeps the real indices.
+        let mut sorted: Vec<(usize, Selection)> = self
+            .states
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (i, s.selection()))
+            .collect();
+        sorted.sort_by(|a, b| compare_ranges_using_starts(a.1.range(), b.1.range()));
+
+        let mut k = 0;
+        while k + 1 < sorted.len() {
+            if !config.multi_cursor_merge_overlapping {
+                k += 1;
+                continue;
+            }
+            let (current_index, current) = sorted[k];
+            let (next_index, next) = sorted[k + 1];
+            let (current_range, next_range) = (current.range(), next.range());
+            let should_merge = if next_range.is_empty() || current_range.is_empty() {
+                next_range.start <= current_range.end
+            } else {
+                next_range.start < current_range.end
+            };
+            if !should_merge {
+                k += 1;
+                continue;
+            }
+
+            let (winner_s, looser_s) = if current_index < next_index {
+                (k, k + 1)
+            } else {
+                (k + 1, k)
+            };
+            let looser_index = sorted[looser_s].0;
+            let winner_index = sorted[winner_s].0;
+            let looser_selection = sorted[looser_s].1;
+            let winner_selection = sorted[winner_s].1;
+
+            if looser_selection != winner_selection {
+                let resulting = Range::new(
+                    min_position(
+                        looser_selection.range().start,
+                        winner_selection.range().start,
+                    ),
+                    max_position(looser_selection.range().end, winner_selection.range().end),
+                );
+                let looser_ltr = looser_selection.anchor == looser_selection.range().start;
+                let winner_ltr = winner_selection.anchor == winner_selection.range().start;
+                // The last added cursor gives its direction to the merged selection.
+                let resulting_ltr = if looser_index == self.last_added {
+                    self.last_added = winner_index;
+                    looser_ltr
+                } else {
+                    winner_ltr
+                };
+                let resulting_selection = if resulting_ltr {
+                    Selection {
+                        anchor: resulting.start,
+                        active: resulting.end,
+                    }
+                } else {
+                    Selection {
+                        anchor: resulting.end,
+                        active: resulting.start,
+                    }
+                };
+                sorted[winner_s].1 = resulting_selection;
+                self.states[winner_index] =
+                    validate_state(model, CursorState::from_selection(resulting_selection));
+            }
+
+            for entry in sorted.iter_mut() {
+                if entry.0 > looser_index {
+                    entry.0 -= 1;
+                }
+            }
+            sorted.remove(looser_s);
+            self.remove_secondary(looser_index - 1);
+            // Monaco decrements and re-checks the same pair, which is the same as not advancing.
+        }
+    }
+}
+
+/// Monaco's `Range.compareRangesUsingStarts`: by start, then by end.
+fn compare_ranges_using_starts(a: Range, b: Range) -> Ordering {
+    (a.start.line, a.start.column, a.end.line, a.end.column).cmp(&(
+        b.start.line,
+        b.start.column,
+        b.end.line,
+        b.end.column,
+    ))
+}
+
+fn min_position(a: Position, b: Position) -> Position {
+    if a <= b {
+        a
+    } else {
+        b
+    }
+}
+
+fn max_position(a: Position, b: Position) -> Position {
+    if a >= b {
+        a
+    } else {
+        b
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Visible columns (`core/cursorColumns.js`)
+// ---------------------------------------------------------------------------------------------------
+
+/// `isFullWidthCharacter` from `base/common/strings.js`.
+fn is_full_width_character(c: u32) -> bool {
+    (0x2E80..=0xD7AF).contains(&c)
+        || (0xF900..=0xFAFF).contains(&c)
+        || (0xFF01..=0xFF5E).contains(&c)
+        || (0xFFE0..=0xFFE6).contains(&c)
+}
+
+/// `isEmojiImprecise` from `base/common/strings.js`.
+fn is_emoji_imprecise(x: u32) -> bool {
+    (0x1F1E6..=0x1F1FF).contains(&x)
+        || x == 8986
+        || x == 8987
+        || x == 9200
+        || x == 9203
+        || (9728..=10175).contains(&x)
+        || x == 11088
+        || x == 11093
+        || (127744..=128591).contains(&x)
+        || (128640..=128764).contains(&x)
+        || (128992..=129008).contains(&x)
+        || (129280..=129535).contains(&x)
+        || (129648..=129782).contains(&x)
+}
+
+/// `getNextCodePoint(str, len, offset)`: a surrogate pair inside `len` becomes one code point.
+fn code_point_at(text: &[u16], len: usize, offset: usize) -> u32 {
+    let c = text[offset] as u32;
+    if (0xD800..=0xDBFF).contains(&c) && offset + 1 < len {
+        let d = text[offset + 1] as u32;
+        if (0xDC00..=0xDFFF).contains(&d) {
+            return ((c - 0xD800) << 10) + (d - 0xDC00) + 0x10000;
+        }
+    }
+    c
+}
+
+fn code_point_units(cp: u32) -> usize {
+    if cp >= 0x10000 {
+        2
+    } else {
+        1
+    }
+}
+
+/// `CursorColumns._nextVisibleColumn`.
+fn next_visible_column(cp: u32, visible: i64, tab_size: usize) -> i64 {
+    if cp == 9 {
+        return next_render_tab_stop(visible, tab_size);
+    }
+    if is_full_width_character(cp) || is_emoji_imprecise(cp) {
+        return visible + 2;
+    }
+    visible + 1
+}
+
+/// `CursorColumns.nextRenderTabStop` on a 0-based visible column.
+fn next_render_tab_stop(visible: i64, tab_size: usize) -> i64 {
+    let t = tab_size as i64;
+    visible + t - visible % t
+}
+
+/// `CursorColumns.visibleColumnFromColumn`.
+pub fn visible_column_from_column(line: &[u16], column: usize, tab_size: usize) -> i64 {
+    let text_len = (column.saturating_sub(1)).min(line.len());
+    let text = &line[..text_len];
+    let mut result = 0;
+    let mut offset = 0;
+    while offset < text_len {
+        let cp = code_point_at(text, text_len, offset);
+        offset += code_point_units(cp);
+        result = next_visible_column(cp, result, tab_size);
+    }
+    result
+}
+
+/// `CursorColumns.columnFromVisibleColumn`.
+pub fn column_from_visible_column(line: &[u16], visible: i64, tab_size: usize) -> usize {
+    if visible <= 0 {
+        return 1;
+    }
+    let len = line.len();
+    let mut before_visible = 0;
+    let mut before_column = 1;
+    let mut offset = 0;
+    while offset < len {
+        let cp = code_point_at(line, len, offset);
+        offset += code_point_units(cp);
+        let after_visible = next_visible_column(cp, before_visible, tab_size);
+        let after_column = offset + 1;
+        if after_visible >= visible {
+            let before_delta = visible - before_visible;
+            let after_delta = after_visible - visible;
+            return if after_delta < before_delta {
+                after_column
+            } else {
+                before_column
+            };
+        }
+        before_visible = after_visible;
+        before_column = after_column;
+    }
+    len + 1
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Movement (`cursorMoveOperations.js`)
+// ---------------------------------------------------------------------------------------------------
+
+/// Monaco's `CursorPosition`: a target position with its leftover visible columns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CursorPosition {
+    line: usize,
+    column: usize,
+    leftover: i64,
+}
+
+fn line_units(model: &TextModel, line: usize) -> Vec<u16> {
+    model.line_content_units(line).unwrap_or_default()
+}
+
+fn max_column(model: &TextModel, line: usize) -> usize {
+    model.line_max_column(line).unwrap_or(1)
+}
+
+/// `getLineFirstNonWhitespaceColumn`: 0 when the line holds only spaces and tabs.
+fn first_non_whitespace_column(model: &TextModel, line: usize) -> usize {
+    let content = line_units(model, line);
+    match content.iter().position(|&u| u != 32 && u != 9) {
+        Some(i) => i + 1,
+        None => 0,
+    }
+}
+
+/// `MoveOperations.leftPosition`. `normalizePosition` is the identity for a text model.
+fn left_position(model: &TextModel, p: Position) -> Position {
+    if p.column > 1 {
+        let content = line_units(model, p.line);
+        let step = prev_char_length(&content, p.column - 1);
+        Position::new(p.line, p.column - step)
+    } else if p.line > 1 {
+        let previous = p.line - 1;
+        Position::new(previous, max_column(model, previous))
+    } else {
+        p
+    }
+}
+
+/// `MoveOperations.rightPosition`.
+fn right_position(model: &TextModel, line: usize, column: usize) -> Position {
+    if column < max_column(model, line) {
+        let content = line_units(model, line);
+        Position::new(line, column + next_char_length(&content, column - 1))
+    } else if line < model.line_count() {
+        Position::new(line + 1, 1)
+    } else {
+        Position::new(line, column)
+    }
+}
+
+/// Monaco's `prevCharLength(str, index)` for text without grapheme extensions: the length of the code point
+/// that ends just before `index`.
+fn prev_char_length(content: &[u16], index: usize) -> usize {
+    if index >= 2
+        && (0xDC00..=0xDFFF).contains(&(content[index - 1] as u32))
+        && (0xD800..=0xDBFF).contains(&(content[index - 2] as u32))
+    {
+        2
+    } else {
+        1
+    }
+}
+
+/// Monaco's `nextCharLength(str, index)` for text without grapheme extensions.
+fn next_char_length(content: &[u16], index: usize) -> usize {
+    if index + 1 < content.len()
+        && (0xD800..=0xDBFF).contains(&(content[index] as u32))
+        && (0xDC00..=0xDFFF).contains(&(content[index + 1] as u32))
+    {
+        2
+    } else {
+        1
+    }
+}
+
+/// `MoveOperations.moveLeft` with one column.
+fn move_left(model: &TextModel, s: CursorState, in_selection_mode: bool) -> CursorState {
+    let (line, column) = if s.has_selection() && !in_selection_mode {
+        let start = s.selection().range().start;
+        (start.line, start.column)
+    } else {
+        let p = left_position(model, s.position);
+        (p.line, p.column)
+    };
+    s.move_to(in_selection_mode, line, column, 0)
+}
+
+/// `MoveOperations.moveRight` with one column.
+fn move_right(model: &TextModel, s: CursorState, in_selection_mode: bool) -> CursorState {
+    let (line, column) = if s.has_selection() && !in_selection_mode {
+        let end = s.selection().range().end;
+        (end.line, end.column)
+    } else {
+        let p = right_position(model, s.position.line, s.position.column);
+        (p.line, p.column)
+    };
+    s.move_to(in_selection_mode, line, column, 0)
+}
+
+/// `MoveOperations.vertical`. `new_line` may be outside the document; the target is then clamped to the
+/// first or last line, and `allow_move_on_edge_line` decides whether the column moves to that line's edge.
+fn vertical(
+    config: &CursorConfig,
+    model: &TextModel,
+    line: usize,
+    column: usize,
+    leftover: i64,
+    new_line: i64,
+    allow_move_on_edge_line: bool,
+) -> CursorPosition {
+    let tab = config.tab_size;
+    let current_visible =
+        visible_column_from_column(&line_units(model, line), column, tab) + leftover;
+    let line_count = model.line_count();
+    let was_on_first = line == 1 && column == 1;
+    let was_on_last = line == line_count && column == max_column(model, line);
+    let was_at_edge = if new_line < line as i64 {
+        was_on_first
+    } else {
+        was_on_last
+    };
+
+    let (target_line, target_column) = if new_line < 1 {
+        let l = 1;
+        let c = if allow_move_on_edge_line {
+            1
+        } else {
+            max_column(model, l).min(column)
+        };
+        (l, c)
+    } else if new_line > line_count as i64 {
+        let l = line_count;
+        let c = if allow_move_on_edge_line {
+            max_column(model, l)
+        } else {
+            max_column(model, l).min(column)
+        };
+        (l, c)
+    } else {
+        let l = new_line as usize;
+        let c = column_from_visible_column(&line_units(model, l), current_visible, tab);
+        (l, c)
+    };
+
+    let leftover = if was_at_edge {
+        0
+    } else {
+        current_visible
+            - visible_column_from_column(&line_units(model, target_line), target_column, tab)
+    };
+    CursorPosition {
+        line: target_line,
+        column: target_column,
+        leftover,
+    }
+}
+
+fn down(
+    config: &CursorConfig,
+    model: &TextModel,
+    line: usize,
+    column: usize,
+    leftover: i64,
+    count: usize,
+    allow_move_on_last_line: bool,
+) -> CursorPosition {
+    vertical(
+        config,
+        model,
+        line,
+        column,
+        leftover,
+        line as i64 + count as i64,
+        allow_move_on_last_line,
+    )
+}
+
+fn up(
+    config: &CursorConfig,
+    model: &TextModel,
+    line: usize,
+    column: usize,
+    leftover: i64,
+    count: usize,
+    allow_move_on_first_line: bool,
+) -> CursorPosition {
+    vertical(
+        config,
+        model,
+        line,
+        column,
+        leftover,
+        line as i64 - count as i64,
+        allow_move_on_first_line,
+    )
+}
+
+/// `MoveOperations.moveDown`. Starts from the selection end when a selection exists and the move is not in
+/// selection mode. It retries up to ten lines further down when the target does not leave the start line.
+fn move_down(
+    config: &CursorConfig,
+    model: &TextModel,
+    s: CursorState,
+    in_selection_mode: bool,
+    lines_count: usize,
+) -> CursorState {
+    let (line, column) = if s.has_selection() && !in_selection_mode {
+        let end = s.selection().range().end;
+        (end.line, end.column)
+    } else {
+        (s.position.line, s.position.column)
+    };
+    let line_count = model.line_count();
+    let mut i = 0usize;
+    let mut r;
+    loop {
+        r = down(
+            config,
+            model,
+            line + i,
+            column,
+            s.leftover,
+            lines_count,
+            true,
+        );
+        if r.line > line {
+            break;
+        }
+        let keep_going = i < 10;
+        i += 1;
+        if !(keep_going && line + i < line_count) {
+            break;
+        }
+    }
+    s.move_to(in_selection_mode, r.line, r.column, r.leftover)
+}
+
+/// `MoveOperations.moveUp`. Starts from the selection start when a selection exists and the move is not in
+/// selection mode.
+fn move_up(
+    config: &CursorConfig,
+    model: &TextModel,
+    s: CursorState,
+    in_selection_mode: bool,
+    lines_count: usize,
+) -> CursorState {
+    let (line, column) = if s.has_selection() && !in_selection_mode {
+        let start = s.selection().range().start;
+        (start.line, start.column)
+    } else {
+        (s.position.line, s.position.column)
+    };
+    let r = up(config, model, line, column, s.leftover, lines_count, true);
+    s.move_to(in_selection_mode, r.line, r.column, r.leftover)
+}
+
+/// `MoveOperations.moveToBeginningOfLine`: toggles between the first column and the first non-whitespace
+/// column.
+fn move_to_beginning_of_line(
+    model: &TextModel,
+    s: CursorState,
+    in_selection_mode: bool,
+) -> CursorState {
+    let line = s.position.line;
+    let min_column = 1;
+    let first_non_blank = match first_non_whitespace_column(model, line) {
+        0 => min_column,
+        c => c,
+    };
+    let column = if s.position.column == first_non_blank {
+        min_column
+    } else {
+        first_non_blank
+    };
+    s.move_to(in_selection_mode, line, column, 0)
+}
+
+/// `MoveOperations.moveToEndOfLine` without sticky columns.
+fn move_to_end_of_line(model: &TextModel, s: CursorState, in_selection_mode: bool) -> CursorState {
+    let line = s.position.line;
+    s.move_to(in_selection_mode, line, max_column(model, line), 0)
+}
+
+/// `MoveOperations.translateDown` / `translateUp`: the collapsed copy of a cursor one line away, used by
+/// "add cursor above/below".
+fn translate_vertically(
+    config: &CursorConfig,
+    model: &TextModel,
+    s: CursorState,
+    direction_down: bool,
+) -> CursorState {
+    let selection = s.selection();
+    let step = |line: usize, column: usize, leftover: i64| {
+        if direction_down {
+            down(config, model, line, column, leftover, 1, false)
+        } else {
+            up(config, model, line, column, leftover, 1, false)
+        }
+    };
+    let selection_start = step(
+        selection.anchor.line,
+        selection.anchor.column,
+        s.selection_start_leftover,
+    );
+    let position = step(selection.active.line, selection.active.column, s.leftover);
+    let p = Position::new(selection_start.line, selection_start.column);
+    CursorState {
+        selection_start: Range::new(p, p),
+        selection_start_kind: SelectionStartKind::Simple,
+        selection_start_leftover: selection_start.leftover,
+        position: Position::new(position.line, position.column),
+        leftover: position.leftover,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Commands (`cursorMoveCommands.js`, `coreCommands.js`)
+// ---------------------------------------------------------------------------------------------------
+
+/// The cursor commands ported so far. Each maps to the Monaco command named in its comment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    /// `cursorLeft` / `cursorLeftSelect`
+    Left,
+    /// `cursorRight` / `cursorRightSelect`
+    Right,
+    /// `cursorUp` / `cursorUpSelect`
+    Up,
+    /// `cursorDown` / `cursorDownSelect`
+    Down,
+    /// `cursorHome` / `cursorHomeSelect`: smart home
+    Home,
+    /// `cursorLineStart` / `cursorLineStartSelect`
+    LineStart,
+    /// `cursorEnd` / `cursorEndSelect`
+    End,
+    /// `cursorLineEnd` / `cursorLineEndSelect`
+    LineEnd,
+    /// `cursorTop` / `cursorTopSelect`
+    Top,
+    /// `cursorBottom` / `cursorBottomSelect`
+    Bottom,
+    /// `editor.action.selectAll`
+    SelectAll,
+    /// `cancelSelection`
+    CancelSelection,
+    /// `removeSecondaryCursors`
+    RemoveSecondaryCursors,
+    /// `editor.action.insertCursorAbove`
+    AddCursorAbove,
+    /// `editor.action.insertCursorBelow`
+    AddCursorBelow,
+}
+
+/// Runs a command on every cursor and returns the new states, which the caller passes to
+/// `Cursors::set_states`. `select` is the `...Select` form of a move; commands without one ignore it.
+pub fn run_command(
+    model: &TextModel,
+    config: &CursorConfig,
+    cursors: &Cursors,
+    command: Command,
+    select: bool,
+) -> Vec<CursorState> {
+    let states = cursors.states();
+    match command {
+        Command::Left => states
+            .iter()
+            .map(|s| move_left(model, *s, select))
+            .collect(),
+        Command::Right => states
+            .iter()
+            .map(|s| move_right(model, *s, select))
+            .collect(),
+        Command::Up => states
+            .iter()
+            .map(|s| move_up(config, model, *s, select, 1))
+            .collect(),
+        Command::Down => states
+            .iter()
+            .map(|s| move_down(config, model, *s, select, 1))
+            .collect(),
+        Command::Home => states
+            .iter()
+            .map(|s| move_to_beginning_of_line(model, *s, select))
+            .collect(),
+        Command::LineStart => states
+            .iter()
+            .map(|s| s.move_to(select, s.position.line, 1, 0))
+            .collect(),
+        Command::End => states
+            .iter()
+            .map(|s| move_to_end_of_line(model, *s, select))
+            .collect(),
+        Command::LineEnd => states
+            .iter()
+            .map(|s| {
+                let line = s.position.line;
+                s.move_to(select, line, max_column(model, line), 0)
+            })
+            .collect(),
+        Command::Top => states.iter().map(|s| s.move_to(select, 1, 1, 0)).collect(),
+        Command::Bottom => {
+            let last = model.line_count();
+            states
+                .iter()
+                .map(|s| s.move_to(select, last, max_column(model, last), 0))
+                .collect()
+        }
+        Command::SelectAll => {
+            let last = model.line_count();
+            vec![CursorState {
+                selection_start: Range::new(Position::new(1, 1), Position::new(1, 1)),
+                selection_start_kind: SelectionStartKind::Simple,
+                selection_start_leftover: 0,
+                position: Position::new(last, max_column(model, last)),
+                leftover: 0,
+            }]
+        }
+        Command::CancelSelection => {
+            let primary = states[0];
+            let cancelled = if primary.has_selection() {
+                CursorState::caret(primary.position)
+            } else {
+                primary
+            };
+            vec![cancelled]
+        }
+        Command::RemoveSecondaryCursors => vec![states[0]],
+        Command::AddCursorAbove | Command::AddCursorBelow => {
+            let down = command == Command::AddCursorBelow;
+            let mut out = Vec::with_capacity(states.len() * 2);
+            for s in states {
+                out.push(*s);
+                out.push(translate_vertically(config, model, *s, down));
+            }
+            out
+        }
+    }
+}

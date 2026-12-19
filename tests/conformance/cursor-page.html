@@ -1,0 +1,51 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Monaco cursor conformance page</title>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script>
+  // Cursor conformance, Monaco side: a real editor instance, driven with editor.trigger and setSelections.
+  // Records the selections (anchor and active, as Monaco reports them) after every step.
+  const MOVE_SELECT = (id) => id.replace(/^cursor(\w+)$/, 'cursor$1Select');
+  window.ready = new Promise((resolve) => {
+    require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+    require(['vs/editor/editor.main'], () => resolve());
+  });
+  const selectionsOf = (editor) => editor.getSelections().map((s) => [
+    s.selectionStartLineNumber, s.selectionStartColumn, s.positionLineNumber, s.positionColumn,
+  ]);
+
+  window.runCursorCase = async function (c) {
+    await window.ready;
+    const monaco = window.monaco;
+    const host = document.getElementById('host') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'host' }));
+    host.style.width = '800px';
+    host.style.height = '600px';
+    const editor = monaco.editor.create(host, {
+      language: 'plaintext', wordWrap: 'off', minimap: { enabled: false }, autoClosingBrackets: 'never',
+      autoIndent: 'none', multiCursorLimit: 10000, multiCursorMergeOverlapping: true, stickyTabStops: false,
+      tabSize: 4, insertSpaces: true, scrollBeyondLastLine: false,
+    });
+    const model = monaco.editor.createModel(c.initial, 'plaintext');
+    model.updateOptions({ tabSize: 4, insertSpaces: true });
+    editor.setModel(model);
+    const initial = selectionsOf(editor);
+    const steps = [];
+    for (const step of c.steps) {
+      let threw = false;
+      try {
+        if (step.do === 'select') {
+          editor.setSelections(step.selections.map(([al, ac, pl, pc]) => new monaco.Selection(al, ac, pl, pc)));
+        } else {
+          const id = step.select ? MOVE_SELECT(step.id) : step.id;
+          editor.trigger('conformance', id, null);
+        }
+      } catch (err) {
+        threw = true;
+      }
+      steps.push({ step: step.do === 'cmd' ? step.id + (step.select ? ' (select)' : '') : 'select', threw, selections: selectionsOf(editor) });
+    }
+    editor.dispose();
+    model.dispose();
+    return { name: c.name, initial, steps };
+  };
+</script>

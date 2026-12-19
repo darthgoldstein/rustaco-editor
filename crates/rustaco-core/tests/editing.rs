@@ -251,7 +251,7 @@ fn read_only_blocks_edits_but_not_reads() {
     assert_eq!(e.type_text("x").unwrap_err(), EditError::ReadOnly);
     assert_eq!(e.delete_left().unwrap_err(), EditError::ReadOnly);
     assert_eq!(e.value(), "locked");
-    e.move_cursor(Movement::DocumentEnd, false);
+    e.move_cursor(Movement::Bottom, false);
     assert_eq!(e.primary_selection(), caret(1, 7));
 }
 
@@ -269,11 +269,15 @@ fn cursor_movement_crosses_lines_and_extends_selection() {
             active: p(2, 2)
         }
     );
+    // Up without select leaves a selection from its start, as Monaco's moveUp does.
     e.move_cursor(Movement::Up, false);
-    assert_eq!(e.primary_selection(), caret(1, 2));
+    assert_eq!(e.primary_selection(), caret(1, 1));
+    e.move_cursor(Movement::Down, false);
+    assert_eq!(e.primary_selection(), caret(2, 1));
+    e.move_cursor(Movement::Up, false);
     e.move_cursor(Movement::LineEnd, false);
     assert_eq!(e.primary_selection(), caret(1, 4));
-    e.move_cursor(Movement::DocumentEnd, true);
+    e.move_cursor(Movement::Bottom, true);
     assert_eq!(e.primary_selection().active, p(2, 3));
 }
 
