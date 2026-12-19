@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>bench: monaco</title>
+  <style>
+    html, body { margin: 0; background: #fff; }
+    #editor { width: 900px; height: 520px; }
+  </style>
+</head>
+<body>
+  <div id="editor"></div>
+  <script src="./shared.js"></script>
+  <script>
+    // Use Monaco's real editor worker, as a production page would.
+    self.MonacoEnvironment = {
+      getWorkerUrl: () => '../node_modules/monaco-editor/min/vs/base/worker/workerMain.js',
+    };
+  </script>
+  <script src="../node_modules/monaco-editor/min/vs/loader.js"></script>
+  <script>
+    require.config({ paths: { vs: '../node_modules/monaco-editor/min/vs' } });
+    require(['vs/editor/editor.main'], function () {
+      let ed = null;
+      window.adapter = {
+        name: 'monaco',
+        create(container, text) {
+          // Turn off what Rustaco does not have, so both do the same editor-core work.
+          ed = monaco.editor.create(container, {
+            value: text,
+            language: 'plaintext',
+            theme: 'vs',
+            fontSize: 14,
+            lineHeight: 19,
+            fontFamily: 'monospace',
+            tabSize: 4,
+            minimap: { enabled: false },
+            lineNumbers: 'off',
+            folding: false,
+            glyphMargin: false,
+            renderLineHighlight: 'none',
+            occurrencesHighlight: 'off',
+            selectionHighlight: false,
+            matchBrackets: 'never',
+            bracketPairColorization: { enabled: false },
+            guides: { indentation: false, bracketPairs: false },
+            quickSuggestions: false,
+            suggestOnTriggerCharacters: false,
+            parameterHints: { enabled: false },
+            hover: { enabled: false },
+            codeLens: false,
+            lightbulb: { enabled: 'off' },
+            scrollBeyondLastLine: false,
+            smoothScrolling: false,
+            renderWhitespace: 'none',
+            wordWrap: 'off',
+            links: false,
+            colorDecorators: false,
+            contextmenu: false,
+            stickyScroll: { enabled: false },
+            inlayHints: { enabled: 'off' },
+            unicodeHighlight: { ambiguousCharacters: false, invisibleCharacters: false },
+            find: { addExtraSpaceOnTop: false, autoFindInSelection: 'never', seedSearchStringFromSelection: 'never' },
+            accessibilitySupport: 'off',
+            automaticLayout: false,
+          });
+          window.ed = ed;
+        },
+        setCursor(line, column) {
+          ed.setPosition({ lineNumber: line, column });
+        },
+        focus() {
+          ed.focus();
+        },
+        scrollTop() {
+          return ed.getScrollTop();
+        },
+        lineCount() {
+          return ed.getModel().getLineCount();
+        },
+        revealLine(n) {
+          ed.revealLine(n);
+        },
+        selectAll() {
+          ed.setSelection(ed.getModel().getFullModelRange());
+        },
+        undo() {
+          ed.trigger('bench', 'undo');
+        },
+        insertText(text) {
+          ed.trigger('bench', 'type', { text });
+        },
+      };
+      window.adapterReady = true;
+    });
+  </script>
+</body>
+</html>

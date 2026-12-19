@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>bench: rustaco</title>
+  <style>
+    html, body { margin: 0; background: #fff; }
+    #editor { width: 900px; height: 520px; }
+  </style>
+</head>
+<body>
+  <div id="editor"></div>
+  <script src="./shared.js"></script>
+  <script type="module">
+    import { ready, monaco } from '../web/rustaco.js';
+    await ready();
+    const { create } = monaco.editor;
+    let ed = null;
+    window.adapter = {
+      name: 'rustaco',
+      create(container, text) {
+        ed = create(container, {
+          value: text,
+          fontSize: 14,
+          lineHeight: 19,
+          fontFamily: 'monospace',
+          tabSize: 4,
+        });
+        window.ed = ed;
+      },
+      setCursor(line, column) {
+        ed.setPosition({ lineNumber: line, column });
+      },
+      focus() {
+        ed.focus();
+      },
+      scrollTop() {
+        return document.querySelector('.rustaco-scroller').scrollTop;
+      },
+      lineCount() {
+        return ed.getModel().getLineCount();
+      },
+      revealLine(n) {
+        ed.revealLine(n);
+      },
+      selectAll() {
+        ed.setSelection(ed.getModel().getFullModelRange());
+      },
+      undo() {
+        ed.trigger('bench', 'undo');
+      },
+      insertText(text) {
+        ed.trigger('bench', 'type', { text });
+      },
+    };
+    window.adapterReady = true;
+  </script>
+</body>
+</html>
