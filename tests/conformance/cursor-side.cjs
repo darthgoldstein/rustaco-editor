@@ -6,6 +6,8 @@ const selectionsOf = (e) => e.getSelections().map((s) => [
   s.selectionStartLineNumber, s.selectionStartColumn, s.positionLineNumber, s.positionColumn,
 ]);
 
+const moveLabel = (step) => `cursorMove ${step.to}${step.by ? ' by ' + step.by : ''}${step.value !== undefined ? ' value ' + step.value : ''}${step.select ? ' (select)' : ''}`;
+
 function runCursorCase(c) {
   const e = new RustacoEditor(c.initial);
   // The layout the Monaco harness page uses: a 600 px high editor with a 19 px line height.
@@ -25,6 +27,8 @@ function runCursorCase(c) {
         e.columnSelect(step.line, step.mouseColumn, !!step.doColumnSelect);
       } else if (step.do === 'paste') {
         e.paste(step.text, !!step.pasteOnNewLine, step.multicursorText || null, !!step.isBlock);
+      } else if (step.do === 'move') {
+        e.cursorMove({ to: step.to, by: step.by, value: step.value, select: !!step.select });
       } else if (step.do === 'delete') {
         if (step.dir === 'left') e.deleteLeft();
         else e.deleteRight();
@@ -37,6 +41,7 @@ function runCursorCase(c) {
     const label = step.do === 'cmd' ? step.id + (step.select ? ' (select)' : '')
       : step.do === 'type' ? `type ${JSON.stringify(step.text)}` : step.do === 'paste' ? `paste ${JSON.stringify(step.text)}`
         : step.do === 'delete' ? `delete ${step.dir}` : step.do === 'mouse' ? `mouse column ${step.mouseColumn} line ${step.line}`
+        : step.do === 'move' ? moveLabel(step)
         : 'select';
     steps.push({ step: label, threw, selections: selectionsOf(e), value: e.getValue() });
   }

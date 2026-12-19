@@ -6,6 +6,7 @@
   // Cursor conformance, Monaco side: a real editor instance, driven with editor.trigger and setSelections.
   // Records the selections (anchor and active, as Monaco reports them) after every step.
   const MOVE_SELECT = (id) => id.replace(/^cursor(\w+)$/, 'cursor$1Select');
+  const moveLabel = (step) => `cursorMove ${step.to}${step.by ? ' by ' + step.by : ''}${step.value !== undefined ? ' value ' + step.value : ''}${step.select ? ' (select)' : ''}`;
   window.ready = new Promise((resolve) => {
     require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
     require(['vs/editor/editor.main'], () => {
@@ -54,6 +55,9 @@
             position: { lineNumber: step.line, column: 1 }, viewPosition: { lineNumber: step.line, column: 1 },
             mouseColumn: step.mouseColumn, doColumnSelect: !!step.doColumnSelect,
           });
+        } else if (step.do === 'move') {
+          // Monaco's cursorMove command with its argument object; unset fields stay undefined, as in an API call.
+          editor.trigger('keyboard', 'cursorMove', { to: step.to, by: step.by, value: step.value, select: !!step.select });
         } else if (step.do === 'delete') {
           editor.trigger('keyboard', step.dir === 'left' ? 'deleteLeft' : 'deleteRight', null);
         } else {
@@ -66,6 +70,7 @@
       const label = step.do === 'cmd' ? step.id + (step.select ? ' (select)' : '')
         : step.do === 'type' ? `type ${JSON.stringify(step.text)}` : step.do === 'paste' ? `paste ${JSON.stringify(step.text)}`
           : step.do === 'mouse' ? `mouse column ${step.mouseColumn} line ${step.line}`
+          : step.do === 'move' ? moveLabel(step)
           : step.do === 'delete' ? `delete ${step.dir}` : 'select';
       steps.push({ step: label, threw, selections: selectionsOf(editor), value: editor.getValue() });
     }

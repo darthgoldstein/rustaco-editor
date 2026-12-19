@@ -3,6 +3,7 @@
 
 use crate::column_select::{self, ColumnMove, ColumnSelectData, ColumnSelection};
 use crate::cursor::{run_command, CursorConfig, CursorState, Cursors};
+use crate::cursor_move::{self, CursorMoveArgs};
 use crate::edit_ops::{self, After, CommandPlan};
 use crate::indent;
 use crate::model::{
@@ -238,7 +239,7 @@ impl Editor {
             column_select::data_from_primary(
                 &self.model,
                 &self.config,
-                self.cursors.selections()[0],
+                self.cursors.primary().view_state().selection(),
             )
         })
     }
@@ -486,6 +487,16 @@ impl Editor {
         self.model.push_stack_element();
         let states = run_command(&self.model, &self.config, &self.cursors, command, select);
         self.set_cursor_states(&states);
+    }
+
+    /// Monaco's `CursorMoveImpl._runCursorMove`: pushes an undo stop, then moves every cursor. Returns
+    /// `None`, changing nothing, for the viewport directions, which need the scroll position.
+    pub fn cursor_move(&mut self, args: CursorMoveArgs) -> Option<()> {
+        let states =
+            cursor_move::move_cursors(&self.model, &self.config, self.cursors.states(), args)?;
+        self.model.push_stack_element();
+        self.set_cursor_states(&states);
+        Some(())
     }
 
     /// Moves every cursor. With `select`, the anchor stays put and the active end moves.

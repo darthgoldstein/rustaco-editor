@@ -95,3 +95,26 @@ test('tab indents a multi-line selection and outdent reverses it', () => {
   e.outdent();
   assert.equal(e.getValue(), 'one\ntwo');
 });
+
+test('cursorMove takes Monaco arguments, ignores unknown directions, and refuses viewport moves', () => {
+  const e = new RustacoEditor('abcdefghij\nxy\nlast');
+  e.setSelections([sel(1, 8, 1, 8)]);
+  e.cursorMove({ to: 'right', value: 5 });
+  assert.equal(e.getSelections()[0].positionLineNumber, 2);
+  assert.equal(e.getSelections()[0].positionColumn, 1);
+  // No `to`, or an unknown one, does nothing, as in Monaco.
+  e.cursorMove({ value: 2 });
+  e.cursorMove({ to: 'sideways' });
+  assert.equal(e.getSelections()[0].positionLineNumber, 2);
+  // Viewport directions need the scroll position, which is not ported, so they throw.
+  assert.throws(() => e.cursorMove({ to: 'viewPortTop' }));
+});
+
+test('cursorMove with select keeps the anchor and moves the position', () => {
+  const e = new RustacoEditor('abcdef');
+  e.setSelections([sel(1, 2, 1, 2)]);
+  e.cursorMove({ to: 'right', by: 'character', value: 3, select: true });
+  const [s] = e.getSelections();
+  assert.equal(s.selectionStartColumn, 2);
+  assert.equal(s.positionColumn, 5);
+});

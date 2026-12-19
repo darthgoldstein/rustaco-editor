@@ -102,6 +102,14 @@ function randomCase(seed) {
     } else if (roll < 0.86) {
       steps.push({ do: 'mouse', line: 1 + Math.floor(r() * initial.split('\n').length), mouseColumn: 1 + Math.floor(r() * 8),
         doColumnSelect: r() < 0.5 });
+    } else if (roll < 0.93) {
+      // Only the directions that need no viewport state. `value` covers unset, zero, negative and large counts.
+      const step = { do: 'move', to: MOVE_DIRECTIONS[Math.floor(r() * MOVE_DIRECTIONS.length)], select: r() < 0.35 };
+      const by = MOVE_UNITS[Math.floor(r() * MOVE_UNITS.length)];
+      if (by !== undefined) step.by = by;
+      const value = MOVE_VALUES[Math.floor(r() * MOVE_VALUES.length)];
+      if (value !== undefined) step.value = value;
+      steps.push(step);
     } else {
       const id = OTHERS[Math.floor(r() * OTHERS.length)];
       steps.push({ do: 'cmd', id, select: false });
@@ -109,6 +117,11 @@ function randomCase(seed) {
   }
   return { name: `random cursor ${seed}`, initial, steps };
 }
+
+const MOVE_DIRECTIONS = ['left', 'right', 'up', 'down', 'prevBlankLine', 'nextBlankLine', 'wrappedLineStart',
+  'wrappedLineFirstNonWhitespaceCharacter', 'wrappedLineColumnCenter', 'wrappedLineEnd', 'wrappedLineLastNonWhitespaceCharacter'];
+const MOVE_UNITS = [undefined, 'line', 'wrappedLine', 'character', 'halfLine', 'foldedLine'];
+const MOVE_VALUES = [undefined, 1, 1, 2, 3, 5, 0, -1, -3, 40];
 
 const fixed = [
   {
@@ -527,7 +540,107 @@ const columnCases = [
   },
 ];
 
-const cursorCases = [...fixed, ...typingCases, ...indentCases, ...historyCases, ...pasteCases, ...columnCases];
+const moveCases = [
+  {
+    name: 'counted left and right, clipped to the line and then crossing lines',
+    initial: 'abcdefghij\nxy\nlast',
+    steps: [{ do: 'select', selections: [[1, 8, 1, 8]] }, { do: 'move', to: 'left', value: 3 },
+      { do: 'move', to: 'right', value: 5 }, { do: 'move', to: 'right', value: 4 }, { do: 'move', to: 'left', value: 20 },
+      { do: 'move', to: 'right', by: 'character', value: 30 }],
+  },
+  {
+    name: 'counted moves keep the selection anchor in select mode',
+    initial: 'abcdefgh\nijkl',
+    steps: [{ do: 'select', selections: [[1, 2, 1, 4]] }, { do: 'move', to: 'right', value: 2, select: true },
+      { do: 'move', to: 'left', value: 3, select: true }, { do: 'move', to: 'down', select: true }],
+  },
+  {
+    name: 'a selection collapses to its start or end before a counted move',
+    initial: 'abcdefgh\nijkl',
+    steps: [{ do: 'select', selections: [[1, 5, 1, 2]] }, { do: 'move', to: 'left', value: 3 },
+      { do: 'select', selections: [[1, 2, 1, 5]] }, { do: 'move', to: 'right', value: 3 }],
+  },
+  {
+    name: 'half-line moves use half the length of the cursor line, rounded',
+    initial: 'abcdefghijklmnopq\nab\n\nxyz',
+    steps: [{ do: 'select', selections: [[1, 1, 1, 1]] }, { do: 'move', to: 'right', by: 'halfLine' },
+      { do: 'move', to: 'right', by: 'halfLine' }, { do: 'move', to: 'left', by: 'halfLine' },
+      { do: 'move', to: 'down' }, { do: 'move', to: 'right', by: 'halfLine' }, { do: 'move', to: 'down' },
+      { do: 'move', to: 'left', by: 'halfLine' }, { do: 'move', to: 'left', by: 'halfLine' }],
+  },
+  {
+    name: 'up and down by value keep the column, and a negative value reverses direction',
+    initial: 'alpha\nbe\ngamma delta\nx\nlong line here\nq',
+    steps: [{ do: 'select', selections: [[1, 5, 1, 5]] }, { do: 'move', to: 'down', value: 3 },
+      { do: 'move', to: 'up', value: 2 }, { do: 'move', to: 'down', value: -2 }, { do: 'move', to: 'up', value: -1 },
+      { do: 'move', to: 'down', value: 40 }, { do: 'move', to: 'up', value: 40 }],
+  },
+  {
+    name: 'folded-line moves with no folds, which move by model lines and clamp at the ends',
+    initial: 'one\ntwo\nthree\nfour\nfive',
+    steps: [{ do: 'select', selections: [[2, 2, 2, 2]] }, { do: 'move', to: 'down', by: 'foldedLine', value: 2 },
+      { do: 'move', to: 'up', by: 'foldedLine', value: 10 }, { do: 'move', to: 'down', by: 'foldedLine', value: 9 },
+      { do: 'move', to: 'down', by: 'foldedLine' }],
+  },
+  {
+    name: 'a folded-line move that does not move keeps the selection as it is',
+    initial: 'one\ntwo\nthree',
+    steps: [{ do: 'select', selections: [[1, 2, 1, 3]] }, { do: 'move', to: 'up', by: 'foldedLine', value: 2 },
+      { do: 'select', selections: [[3, 1, 3, 4]] }, { do: 'move', to: 'down', by: 'foldedLine' }],
+  },
+  {
+    name: 'blank-line moves ignore the value and land on column 1',
+    initial: 'a\nb\n\nc\n   \nd\n\ne',
+    steps: [{ do: 'select', selections: [[1, 1, 1, 1]] }, { do: 'move', to: 'nextBlankLine', value: 5 },
+      { do: 'move', to: 'nextBlankLine' }, { do: 'move', to: 'nextBlankLine' }, { do: 'move', to: 'prevBlankLine', value: 7 },
+      { do: 'move', to: 'prevBlankLine', select: true }, { do: 'move', to: 'nextBlankLine', select: true }],
+  },
+  {
+    name: 'wrapped-line column moves on a line with text, a blank line and surrounding spaces',
+    initial: 'abc\n   \n  x y  \n\tz',
+    steps: [{ do: 'select', selections: [[3, 2, 3, 2]] }, { do: 'move', to: 'wrappedLineFirstNonWhitespaceCharacter' },
+      { do: 'move', to: 'wrappedLineColumnCenter' }, { do: 'move', to: 'wrappedLineEnd' },
+      { do: 'move', to: 'wrappedLineLastNonWhitespaceCharacter' }, { do: 'move', to: 'wrappedLineStart' },
+      { do: 'move', to: 'wrappedLineEnd', select: true }, { do: 'select', selections: [[2, 3, 2, 3]] },
+      { do: 'move', to: 'wrappedLineFirstNonWhitespaceCharacter' }, { do: 'move', to: 'wrappedLineLastNonWhitespaceCharacter' },
+      { do: 'move', to: 'wrappedLineColumnCenter' }, { do: 'select', selections: [[4, 2, 4, 2]] },
+      { do: 'move', to: 'wrappedLineFirstNonWhitespaceCharacter' }],
+  },
+  {
+    name: 'several cursors each move from their own positions, with a merge when they meet',
+    initial: 'abcdef\nabcdef\nabcdef',
+    steps: [{ do: 'select', selections: [[1, 2, 1, 2], [2, 6, 2, 6], [3, 4, 3, 4]] }, { do: 'move', to: 'right', value: 3 },
+      { do: 'move', to: 'left', value: 2, select: true }],
+  },
+];
+
+// A centre move can leave the cursor between the two halves of a surrogate pair. Monaco keeps that view
+// position for the view-coordinate commands that follow, and the model position for model-coordinate ones.
+const surrogateCases = [
+  {
+    name: 'a centre move into a surrogate pair, then a left move from the view position',
+    initial: 'a\u{1F600}b\n\u{1F600}\u{1F600}x',
+    steps: [{ do: 'select', selections: [[1, 1, 1, 1]] }, { do: 'move', to: 'wrappedLineColumnCenter' },
+      { do: 'move', to: 'left' }, { do: 'cmd', id: 'cursorRight' }, { do: 'cmd', id: 'cursorRight' }],
+  },
+  {
+    name: 'a centre move into a surrogate pair, then up, down, home and end from the view position',
+    initial: 'a\u{1F600}b\n\u{1F600}\u{1F600}x\nqq',
+    steps: [{ do: 'select', selections: [[1, 1, 1, 1]] }, { do: 'move', to: 'wrappedLineColumnCenter' },
+      { do: 'cmd', id: 'cursorDown' }, { do: 'move', to: 'wrappedLineColumnCenter' }, { do: 'cmd', id: 'cursorUp' },
+      { do: 'cmd', id: 'cursorHome' }, { do: 'cmd', id: 'cursorEnd' }, { do: 'move', to: 'wrappedLineColumnCenter' },
+      { do: 'cmd', id: 'cursorEnd', select: true }, { do: 'cmd', id: 'cursorPageUp' }],
+  },
+  {
+    name: 'a centre move into a surrogate pair, then a column select and a counted move',
+    initial: 'a\u{1F600}b\n\u{1F600}\u{1F600}x\nabc',
+    steps: [{ do: 'select', selections: [[1, 1, 1, 1]] }, { do: 'move', to: 'wrappedLineColumnCenter' },
+      { do: 'cmd', id: 'cursorColumnSelectDown' }, { do: 'cmd', id: 'cursorColumnSelectRight' },
+      { do: 'move', to: 'right', value: 2, select: true }, { do: 'move', to: 'left', value: 3 }],
+  },
+];
+
+const cursorCases = [...fixed, ...typingCases, ...indentCases, ...historyCases, ...pasteCases, ...columnCases, ...moveCases, ...surrogateCases];
 function randomCursorCases(seed, count) {
   const out = [];
   for (let i = 0; i < count; i++) out.push(randomCase(seed + i));

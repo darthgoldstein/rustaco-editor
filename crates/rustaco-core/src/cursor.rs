@@ -81,6 +81,19 @@ pub struct CursorState {
     pub selection_start_leftover: i64,
     pub position: Position,
     pub leftover: i64,
+    /// Monaco's `viewState`, kept only when it differs from the model state. A view position that the model
+    /// had to validate, such as a column inside a surrogate pair, keeps its raw coordinates here, and the
+    /// view-coordinate commands read them. `None` means the view state equals the model state.
+    pub view: Option<ViewCoords>,
+}
+
+/// The raw view coordinates of a cursor whose model state was validated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ViewCoords {
+    pub selection_start: Range,
+    pub selection_start_leftover: i64,
+    pub position: Position,
+    pub leftover: i64,
 }
 
 impl CursorState {
@@ -93,6 +106,26 @@ impl CursorState {
             selection_start_leftover: 0,
             position: selection.active,
             leftover: 0,
+            view: None,
+        }
+    }
+
+    /// Monaco's `viewState`: the raw view coordinates when they differ from the model, and the model state
+    /// otherwise. The view-coordinate commands run on this state.
+    pub(crate) fn view_state(&self) -> CursorState {
+        match self.view {
+            None => CursorState {
+                view: None,
+                ..*self
+            },
+            Some(v) => CursorState {
+                selection_start: v.selection_start,
+                selection_start_kind: self.selection_start_kind,
+                selection_start_leftover: v.selection_start_leftover,
+                position: v.position,
+                leftover: v.leftover,
+                view: None,
+            },
         }
     }
 
@@ -133,6 +166,7 @@ impl CursorState {
                 selection_start_leftover: self.selection_start_leftover,
                 position: p,
                 leftover,
+                view: None,
             }
         } else {
             Self {
@@ -141,6 +175,7 @@ impl CursorState {
                 selection_start_leftover: leftover,
                 position: p,
                 leftover,
+                view: None,
             }
         }
     }
@@ -153,7 +188,27 @@ impl CursorState {
             selection_start_leftover: 0,
             position,
             leftover: 0,
+            view: None,
         }
+    }
+}
+
+/// Monaco's `CursorState.fromViewState`: the model state is the view state validated against the model. The
+/// raw view coordinates are kept only when validation changed them, since they then differ from the model.
+pub(crate) fn from_view_state(model: &TextModel, v: CursorState) -> CursorState {
+    let v = CursorState { view: None, ..v };
+    let m = validate_state(model, v);
+    if m.selection_start == v.selection_start && m.position == v.position {
+        return m;
+    }
+    CursorState {
+        view: Some(ViewCoords {
+            selection_start: v.selection_start,
+            selection_start_leftover: v.selection_start_leftover,
+            position: v.position,
+            leftover: v.leftover,
+        }),
+        ..m
     }
 }
 
@@ -178,6 +233,7 @@ pub fn validate_state(model: &TextModel, s: CursorState) -> CursorState {
         selection_start_leftover,
         position,
         leftover,
+        view: s.view,
     }
 }
 
@@ -486,16 +542,16 @@ struct CursorPosition {
     leftover: i64,
 }
 
-fn line_units(model: &TextModel, line: usize) -> Vec<u16> {
+pub(crate) fn line_units(model: &TextModel, line: usize) -> Vec<u16> {
     model.line_content_units(line).unwrap_or_default()
 }
 
-fn max_column(model: &TextModel, line: usize) -> usize {
+pub(crate) fn max_column(model: &TextModel, line: usize) -> usize {
     model.line_max_column(line).unwrap_or(1)
 }
 
 /// `getLineFirstNonWhitespaceColumn`: 0 when the line holds only spaces and tabs.
-fn first_non_whitespace_column(model: &TextModel, line: usize) -> usize {
+pub(crate) fn first_non_whitespace_column(model: &TextModel, line: usize) -> usize {
     let content = line_units(model, line);
     match content.iter().position(|&u| u != 32 && u != 9) {
         Some(i) => i + 1,
@@ -503,8 +559,18 @@ fn first_non_whitespace_column(model: &TextModel, line: usize) -> usize {
     }
 }
 
+/// `getLineLastNonWhitespaceColumn`: the column just after the last space-or-tab-free unit, or 0 when
+/// the line holds only spaces and tabs (`lastNonWhitespaceIndex` in Monaco's `strings.ts`).
+pub(crate) fn last_non_whitespace_column(model: &TextModel, line: usize) -> usize {
+    let content = line_units(model, line);
+    match content.iter().rposition(|&u| u != 32 && u != 9) {
+        Some(i) => i + 2,
+        None => 0,
+    }
+}
+
 /// `MoveOperations.leftPosition`. `normalizePosition` is the identity for a text model.
-fn left_position(model: &TextModel, p: Position) -> Position {
+pub(crate) fn left_position(model: &TextModel, p: Position) -> Position {
     if p.column > 1 {
         let content = line_units(model, p.line);
         let step = prev_char_length(&content, p.column - 1);
@@ -554,25 +620,45 @@ fn next_char_length(content: &[u16], index: usize) -> usize {
     }
 }
 
-/// `MoveOperations.moveLeft` with one column.
-fn move_left(model: &TextModel, s: CursorState, in_selection_mode: bool) -> CursorState {
+/// `clipPositionColumn`: a column clipped to the line's min and max columns.
+fn clip_column(model: &TextModel, line: usize, column: i64) -> usize {
+    column.clamp(1, max_column(model, line) as i64) as usize
+}
+
+/// `MoveOperations.moveLeft` with `no_of_columns`. Without a selection to collapse, the column moves left
+/// by `n - 1`, is clipped to the line, and then takes one step left.
+pub(crate) fn move_left(
+    model: &TextModel,
+    s: CursorState,
+    in_selection_mode: bool,
+    no_of_columns: i64,
+) -> CursorState {
     let (line, column) = if s.has_selection() && !in_selection_mode {
         let start = s.selection().range().start;
         (start.line, start.column)
     } else {
-        let p = left_position(model, s.position);
+        let line = s.position.line;
+        let shifted = clip_column(model, line, s.position.column as i64 - (no_of_columns - 1));
+        let p = left_position(model, Position::new(line, shifted));
         (p.line, p.column)
     };
     s.move_to(in_selection_mode, line, column, 0)
 }
 
-/// `MoveOperations.moveRight` with one column.
-fn move_right(model: &TextModel, s: CursorState, in_selection_mode: bool) -> CursorState {
+/// `MoveOperations.moveRight` with `no_of_columns`, the mirror of [`move_left`].
+pub(crate) fn move_right(
+    model: &TextModel,
+    s: CursorState,
+    in_selection_mode: bool,
+    no_of_columns: i64,
+) -> CursorState {
     let (line, column) = if s.has_selection() && !in_selection_mode {
         let end = s.selection().range().end;
         (end.line, end.column)
     } else {
-        let p = right_position(model, s.position.line, s.position.column);
+        let line = s.position.line;
+        let shifted = clip_column(model, line, s.position.column as i64 + (no_of_columns - 1));
+        let p = right_position(model, line, shifted);
         (p.line, p.column)
     };
     s.move_to(in_selection_mode, line, column, 0)
@@ -642,7 +728,7 @@ fn down(
     line: usize,
     column: usize,
     leftover: i64,
-    count: usize,
+    count: i64,
     allow_move_on_last_line: bool,
 ) -> CursorPosition {
     vertical(
@@ -651,7 +737,7 @@ fn down(
         line,
         column,
         leftover,
-        line as i64 + count as i64,
+        line as i64 + count,
         allow_move_on_last_line,
     )
 }
@@ -662,7 +748,7 @@ fn up(
     line: usize,
     column: usize,
     leftover: i64,
-    count: usize,
+    count: i64,
     allow_move_on_first_line: bool,
 ) -> CursorPosition {
     vertical(
@@ -671,19 +757,19 @@ fn up(
         line,
         column,
         leftover,
-        line as i64 - count as i64,
+        line as i64 - count,
         allow_move_on_first_line,
     )
 }
 
 /// `MoveOperations.moveDown`. Starts from the selection end when a selection exists and the move is not in
 /// selection mode. It retries up to ten lines further down when the target does not leave the start line.
-fn move_down(
+pub(crate) fn move_down(
     config: &CursorConfig,
     model: &TextModel,
     s: CursorState,
     in_selection_mode: bool,
-    lines_count: usize,
+    lines_count: i64,
 ) -> CursorState {
     let (line, column) = if s.has_selection() && !in_selection_mode {
         let end = s.selection().range().end;
@@ -718,12 +804,12 @@ fn move_down(
 
 /// `MoveOperations.moveUp`. Starts from the selection start when a selection exists and the move is not in
 /// selection mode.
-fn move_up(
+pub(crate) fn move_up(
     config: &CursorConfig,
     model: &TextModel,
     s: CursorState,
     in_selection_mode: bool,
-    lines_count: usize,
+    lines_count: i64,
 ) -> CursorState {
     let (line, column) = if s.has_selection() && !in_selection_mode {
         let start = s.selection().range().start;
@@ -737,6 +823,47 @@ fn move_up(
 
 /// `MoveOperations.moveToBeginningOfLine`: toggles between the first column and the first non-whitespace
 /// column.
+/// Runs a view-coordinate move on the cursor's view state, then validates the result into the model.
+pub(crate) fn in_view(
+    model: &TextModel,
+    s: CursorState,
+    movement: impl FnOnce(CursorState) -> CursorState,
+) -> CursorState {
+    from_view_state(model, movement(s.view_state()))
+}
+
+/// `CursorMoveCommands._moveToLineStart`. A cursor inside a wrapped line, or away from the first
+/// non-blank column of its view line, moves by view coordinates; otherwise it moves by model coordinates.
+fn move_to_line_start(model: &TextModel, s: CursorState, in_selection_mode: bool) -> CursorState {
+    let v = s.view_state();
+    let is_first_line_of_wrapped_line = v.position.column == s.position.column;
+    let first_non_blank = first_non_whitespace_column(model, v.position.line);
+    let is_beginning_of_view_line = v.position.column == first_non_blank;
+    if !is_first_line_of_wrapped_line && !is_beginning_of_view_line {
+        from_view_state(
+            model,
+            move_to_beginning_of_line(model, v, in_selection_mode),
+        )
+    } else {
+        move_to_beginning_of_line(model, s, in_selection_mode)
+    }
+}
+
+/// `CursorMoveCommands._moveToLineEnd`, the mirror of [`move_to_line_start`] for the end of the line.
+fn move_to_line_end(model: &TextModel, s: CursorState, in_selection_mode: bool) -> CursorState {
+    let v = s.view_state();
+    let view_max = max_column(model, v.position.line) as i64;
+    let is_end_of_view_line = v.position.column as i64 == view_max;
+    let model_max = max_column(model, s.position.line) as i64;
+    let is_end_line_of_wrapped_line =
+        view_max - v.position.column as i64 == model_max - s.position.column as i64;
+    if is_end_of_view_line || is_end_line_of_wrapped_line {
+        move_to_end_of_line(model, s, in_selection_mode)
+    } else {
+        from_view_state(model, move_to_end_of_line(model, v, in_selection_mode))
+    }
+}
+
 fn move_to_beginning_of_line(
     model: &TextModel,
     s: CursorState,
@@ -791,6 +918,7 @@ fn translate_vertically(
         selection_start_leftover: selection_start.leftover,
         position: Position::new(position.line, position.column),
         leftover: position.leftover,
+        view: None,
     }
 }
 
@@ -890,31 +1018,39 @@ pub fn run_command(
     match command {
         Command::Left => states
             .iter()
-            .map(|s| move_left(model, *s, select))
+            .map(|s| in_view(model, *s, |v| move_left(model, v, select, 1)))
             .collect(),
         Command::Right => states
             .iter()
-            .map(|s| move_right(model, *s, select))
+            .map(|s| in_view(model, *s, |v| move_right(model, v, select, 1)))
             .collect(),
         Command::Up => states
             .iter()
-            .map(|s| move_up(config, model, *s, select, 1))
+            .map(|s| in_view(model, *s, |v| move_up(config, model, v, select, 1)))
             .collect(),
         Command::Down => states
             .iter()
-            .map(|s| move_down(config, model, *s, select, 1))
+            .map(|s| in_view(model, *s, |v| move_down(config, model, v, select, 1)))
             .collect(),
         Command::PageUp => states
             .iter()
-            .map(|s| move_up(config, model, *s, select, config.page_size))
+            .map(|s| {
+                in_view(model, *s, |v| {
+                    move_up(config, model, v, select, config.page_size as i64)
+                })
+            })
             .collect(),
         Command::PageDown => states
             .iter()
-            .map(|s| move_down(config, model, *s, select, config.page_size))
+            .map(|s| {
+                in_view(model, *s, |v| {
+                    move_down(config, model, v, select, config.page_size as i64)
+                })
+            })
             .collect(),
         Command::Home => states
             .iter()
-            .map(|s| move_to_beginning_of_line(model, *s, select))
+            .map(|s| move_to_line_start(model, *s, select))
             .collect(),
         Command::LineStart => states
             .iter()
@@ -922,7 +1058,7 @@ pub fn run_command(
             .collect(),
         Command::End => states
             .iter()
-            .map(|s| move_to_end_of_line(model, *s, select))
+            .map(|s| move_to_line_end(model, *s, select))
             .collect(),
         Command::LineEnd => states
             .iter()
@@ -947,6 +1083,7 @@ pub fn run_command(
                 selection_start_leftover: 0,
                 position: Position::new(last, max_column(model, last)),
                 leftover: 0,
+                view: None,
             }]
         }
         Command::CancelSelection => {

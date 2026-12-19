@@ -8,8 +8,8 @@
 
 use js_sys::{Array, JsString, Object, Reflect};
 use rustaco_core::{
-    ColumnMove, Command, ContentChange, Edit, EditError, Editor, Position, Range, Selection,
-    WordNavigation,
+    ColumnMove, Command, ContentChange, CursorMoveArgs, Edit, EditError, Editor, Position, Range,
+    Selection, WordNavigation,
 };
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
@@ -419,6 +419,29 @@ impl RustacoEditor {
     pub fn column_select(&mut self, line: u32, mouse_column: u32, do_column_select: bool) {
         self.inner
             .column_select_mouse(line as usize, mouse_column as i64, do_column_select);
+    }
+
+    /// Monaco's `cursorMove` command, given its arguments object `{ to, by?, value?, select? }`. A missing
+    /// or unknown `to` does nothing, as in Monaco. The viewport directions (`viewPortTop` and the like)
+    /// throw, because they need the scroll position, which is not ported yet.
+    #[wasm_bindgen(js_name = cursorMove)]
+    pub fn cursor_move(&mut self, args: &JsValue) -> Result<(), JsValue> {
+        let field =
+            |key: &str| Reflect::get(args, &JsValue::from_str(key)).unwrap_or(JsValue::UNDEFINED);
+        let Some(to) = field("to").as_string() else {
+            return Ok(());
+        };
+        let by = field("by").as_string();
+        let select = field("select").is_truthy();
+        let value = field("value").as_f64().map(|v| v as i64);
+        let Some(parsed) = CursorMoveArgs::parse(&to, by.as_deref(), select, value) else {
+            return Ok(());
+        };
+        self.inner.cursor_move(parsed).ok_or_else(|| {
+            JsValue::from_str(
+                "cursorMove viewport directions need the scroll position, which is not ported",
+            )
+        })
     }
 
     /// Runs a cursor command by its Monaco command id, such as `cursorLeft` or

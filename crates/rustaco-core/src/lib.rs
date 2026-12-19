@@ -6,6 +6,7 @@
 
 mod column_select;
 mod cursor;
+mod cursor_move;
 mod edit_ops;
 mod editor;
 mod indent;
@@ -19,6 +20,7 @@ mod word;
 
 pub use column_select::ColumnMove;
 pub use cursor::{Command, CursorConfig, CursorState, Cursors, SelectionStartKind};
+pub use cursor_move::{CursorMoveArgs, CursorMoveDirection, CursorMoveUnit};
 pub use editor::{Editor, Movement};
 pub use model::{
     units, units_to_string, ContentChange, Edit, EditError, Eol, HistoryResult, TextModel,

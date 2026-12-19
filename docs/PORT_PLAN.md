@@ -109,8 +109,9 @@ values, EOL, lines, offsets, positions, every `getValueInRange` pair over valid 
 changes of every step. The probe is exhaustive for each document: every offset, and every position including
 invalid ones.
 
-Current result: **339 of 339 value cases match** (`node tests/conformance/run.cjs`), and **3,069 of 3,069
-cursor cases match** (`node tests/conformance/cursor-run.cjs`, `CURSOR_COUNT=3000`; 469 cases at the default count). The value cases are 39
+Current result: **339 of 339 value cases match** (`node tests/conformance/run.cjs`), and **3,082 of 3,082
+cursor cases match** (`node tests/conformance/cursor-run.cjs`, `CURSOR_COUNT=3000`; 482 cases at the default count).
+The random cursor cases take their seed from `CURSOR_SEED` (default 20240701); seeds 777001 and 991337 also match in full. The value cases are 39
 hand-written cases and 300 seeded random cases (seed 20240601).
 
 Cursor cases (`cursor-cases.cjs`, `cursor-page.html`, `cursor-side.cjs`) use a real `monaco.editor` instance as
@@ -182,7 +183,23 @@ divergences.
    and the `_reduceOperations` path for 1,000 or more operations.
 3. **Cursors and selections.** Multi-cursor, column selection, word and line movement, every `CursorMove`
    command. Gates: cursor cases identical, including selection state after each operation.
-   **Status: slices A and B gates met** for the commands listed in section 6 (3,017 cursor cases match).
+   **Status: slices A and B gates met** for the commands listed in section 6. Slice C is complete apart from its
+   deferred items below, and the `CursorMove` command is ported except for the viewport directions (3,082 cursor
+   cases match at `CURSOR_COUNT=3000`). Milestone 3 does not close until the deferred items are ported.
+   - `cursorMove`, done (`cursor_move.rs`, `cursor.rs`, `editor.rs`, the wasm `cursorMove(args)` binding):
+     `CursorMove.parse` (an absent or unknown `to` does nothing and records no undo stop; `value` defaults to 1
+     when absent or zero), the `CursorMoveImpl._runCursorMove` undo stop, and `simpleMove` for left, right, up,
+     down, the blank-line moves, and the five wrapped-line column directions. Counted left and right clip the
+     shifted column to the line, then take one step, as `MoveOperations.moveLeft` and `moveRight` do. Half-line
+     moves use `Math.round(length / 2)`. The folded-line unit moves by the delta from the folded-line target, and
+     a zero delta returns the cursor unchanged, keeping its selection, as Monaco does. Monaco's view state is kept
+     as well: `CursorState.view` holds the raw view coordinates when the model had to validate them, which is a
+     column inside a surrogate pair (the wrapped-line centre column can land there). The view-coordinate commands
+     (`cursorLeft`, `cursorRight`, `cursorUp`, `cursorDown`, the page moves, `cursorHome`, `cursorEnd`, the wrapped
+     directions, and the column-select default rectangle) read that view state, and the model-coordinate commands
+     read the model. Found by the harness at seed 20242839. Viewport directions (`viewPortTop`, `viewPortCenter`,
+     `viewPortBottom`, `viewPortIfOutside`) are parsed and refused, because they need the scroll position; the
+     wasm binding throws for them.
    Slice C is open:
    - Slice B (done, `word.rs`): the `cursorWordStartLeft`, `cursorWordEndLeft`, `cursorWordLeft`,
      `cursorWordAccessibilityLeft` and `Right` forms with their select forms, and `cursorWordPartLeft` and
@@ -217,8 +234,11 @@ divergences.
    - Deferred by a named decision, each needing its own port before milestone 3 can close: grapheme
      clusters (`GraphemeIterator` in `common/core/` and `base/common/strings.js`, which decide
      `nextCharLength`, `prevCharLength` and visible-column widths for combining marks, ZWJ sequences and
-     variation selectors), wrapped-line moves (`_moveUpByViewLines` and the view model, needed when
-     `wordWrap` is on), folded-line moves, sticky tab stops, viewport moves, electric characters (`InterceptorElectricCharOperation`: typing a closing bracket re-indents
+     variation selectors), wrapped-line moves with word wrap on (the view model's line mapping; with wrapping off
+     the wrapped-line units are model-line moves, and that is what is ported), folded-line moves with folding on
+     (the hidden areas; with no folds they are model-line moves, and that is what is ported), sticky tab stops,
+     viewport moves (`viewPortTop`, `viewPortCenter`, `viewPortBottom`, `viewPortIfOutside`, which need the
+     visible range), electric characters (`InterceptorElectricCharOperation`: typing a closing bracket re-indents
      the line to a matching bracket's indentation when the match is on another line; it needs bracket matching and
      the language configuration), and the typing interceptors that the harness fixes off (auto-closing pairs,
      auto-surround, overtype, and auto-indent above `none`), and the enter rules (`getEnterAction`) that Tab and outdent consult for a blank or
@@ -257,7 +277,9 @@ is a judgement about scope, not a measured estimate. Each milestone gate records
   by majority of line breaks, re-detected by `setValue`; the single-CR builder quirk; `getPositionAt`
   inside a CRLF pair (D-1).
 - A virtualised browser layer with a hidden textarea for input. Browser e2e checks pass.
-- The conformance suite described in section 6: 339 of 339 value cases and 3,069 of 3,069 cursor cases matching (469 at the default count).
+- The conformance suite described in section 6: 339 of 339 value cases and 3,082 of 3,082 cursor cases matching (482 at the default count).
+- The `cursorMove` command (milestone 3): `cursor_move.rs`, with the view-coordinate state in `cursor.rs`, and its
+  harness step and cases (`cursor-cases.cjs`, `cursor-page.html`, `cursor-side.cjs`). Viewport directions are not ported.
 - Paste, column selection and page moves (milestone 3, slice C): `paste.rs`, `column_select.rs`, and the page and column commands in `editor.rs`.
 - Undo grouping for typing, deletion, Tab and outdent, and undo and redo cursor state (milestone 3, slice C): the
   operation-type rules of `cursorTypeEditOperations.js` and `cursorDeleteOperations.js`, in `edit_ops.rs` and `editor.rs`.
