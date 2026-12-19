@@ -8,7 +8,8 @@
 
 use js_sys::{Array, JsString, Object, Reflect};
 use rustaco_core::{
-    Command, ContentChange, Edit, EditError, Editor, Position, Range, Selection, WordNavigation,
+    ColumnMove, Command, ContentChange, Edit, EditError, Editor, Position, Range, Selection,
+    WordNavigation,
 };
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
@@ -205,6 +206,8 @@ fn parse_command(id: &str) -> Result<Command, JsValue> {
         "cursorLineEnd" => Command::LineEnd,
         "cursorTop" => Command::Top,
         "cursorBottom" => Command::Bottom,
+        "cursorPageUp" => Command::PageUp,
+        "cursorPageDown" => Command::PageDown,
         "editor.action.selectAll" => Command::SelectAll,
         "cancelSelection" => Command::CancelSelection,
         "removeSecondaryCursors" => Command::RemoveSecondaryCursors,
@@ -405,12 +408,49 @@ impl RustacoEditor {
         changes_to_js(changes)
     }
 
+    /// Monaco's `EditorOption` layout inputs for the page size: the editor's height and line height.
+    #[wasm_bindgen(js_name = setLayout)]
+    pub fn set_layout(&mut self, height: f64, line_height: f64) {
+        self.inner.set_layout(height, line_height);
+    }
+
+    /// Monaco's mouse `ColumnSelect` command, with a 1-based mouse column in visual columns.
+    #[wasm_bindgen(js_name = columnSelect)]
+    pub fn column_select(&mut self, line: u32, mouse_column: u32, do_column_select: bool) {
+        self.inner
+            .column_select_mouse(line as usize, mouse_column as i64, do_column_select);
+    }
+
     /// Runs a cursor command by its Monaco command id, such as `cursorLeft` or
     /// `editor.action.insertCursorBelow`. `select` selects the `...Select` form of a move.
     #[wasm_bindgen(js_name = runCursorCommand)]
     pub fn run_cursor_command(&mut self, id: &str, select: bool) -> Result<(), JsValue> {
         match id {
             "tab" => self.inner.tab().map(|_| ()).map_err(edit_error),
+            "cursorColumnSelectLeft" => {
+                self.inner.column_select_move(ColumnMove::Left);
+                Ok(())
+            }
+            "cursorColumnSelectRight" => {
+                self.inner.column_select_move(ColumnMove::Right);
+                Ok(())
+            }
+            "cursorColumnSelectUp" => {
+                self.inner.column_select_move(ColumnMove::Up);
+                Ok(())
+            }
+            "cursorColumnSelectPageUp" => {
+                self.inner.column_select_move(ColumnMove::PageUp);
+                Ok(())
+            }
+            "cursorColumnSelectDown" => {
+                self.inner.column_select_move(ColumnMove::Down);
+                Ok(())
+            }
+            "cursorColumnSelectPageDown" => {
+                self.inner.column_select_move(ColumnMove::PageDown);
+                Ok(())
+            }
             "outdent" => self.inner.outdent().map(|_| ()).map_err(edit_error),
             "undo" => {
                 self.inner.undo();

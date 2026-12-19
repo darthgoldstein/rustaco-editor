@@ -4,6 +4,7 @@
 //! columns count UTF-16 code units, so positions produced here can be handed
 //! to Monaco-shaped APIs without translation.
 
+mod column_select;
 mod cursor;
 mod edit_ops;
 mod editor;
@@ -16,6 +17,7 @@ mod text_change;
 mod tracking;
 mod word;
 
+pub use column_select::ColumnMove;
 pub use cursor::{Command, CursorConfig, CursorState, Cursors, SelectionStartKind};
 pub use editor::{Editor, Movement};
 pub use model::{

@@ -1,6 +1,7 @@
 //! Editor state: a text model plus its cursors, with the commands a code editor issues (typing,
 //! deleting, cursor movement, undo/redo).
 
+use crate::column_select::{self, ColumnMove, ColumnSelectData, ColumnSelection};
 use crate::cursor::{run_command, CursorConfig, CursorState, Cursors};
 use crate::edit_ops::{self, After, CommandPlan};
 use crate::indent;
@@ -25,6 +26,9 @@ pub struct Editor {
     read_only: bool,
     /// Monaco's `_prevEditOperationType`: the kind of the last cursor operation, which decides undo stops.
     prev_op: edit_ops::OpType,
+    /// Monaco's `_columnSelectData`: the rectangle the last column selection covers. Any change of the cursors
+    /// clears it, but a whole-document replacement does not.
+    column_select: Option<ColumnSelectData>,
 }
 
 impl Editor {
@@ -40,6 +44,7 @@ impl Editor {
             config: CursorConfig::default(),
             read_only: false,
             prev_op: edit_ops::OpType::Other,
+            column_select: None,
         }
     }
 
@@ -102,7 +107,7 @@ impl Editor {
             .iter()
             .map(|s| CursorState::from_selection(*s))
             .collect();
-        self.cursors.set_states(&self.model, &self.config, &states);
+        self.set_cursor_states(&states);
     }
 
     /// Types `text` at each cursor, as Monaco's `type` does for a non-keyboard source: the whole text is one
@@ -189,6 +194,68 @@ impl Editor {
         let changes = self.execute_replace_commands(commands, true)?;
         self.prev_op = op;
         Ok(changes)
+    }
+
+    /// Sets the cursors. Any change of the cursors ends the column selection, as Monaco's `setStates` does.
+    fn set_cursor_states(&mut self, states: &[CursorState]) {
+        self.column_select = None;
+        self.cursors.set_states(&self.model, &self.config, states);
+    }
+
+    /// Monaco's `ColumnSelectCommand`: a keyboard column move, which pushes an undo stop first.
+    pub fn column_select_move(&mut self, kind: ColumnMove) {
+        self.model.push_stack_element();
+        let previous = self.current_column_data();
+        let result = column_select::column_move(
+            &self.model,
+            &self.config,
+            previous,
+            kind,
+            self.config.page_size,
+        );
+        self.apply_column_selection(result);
+    }
+
+    /// Monaco's mouse `ColumnSelect` command: the rectangle from the mouse's line and visual column, continued
+    /// from the previous anchor when `do_column_select` is set.
+    pub fn column_select_mouse(&mut self, line: usize, mouse_column: i64, do_column_select: bool) {
+        self.model.push_stack_element();
+        let previous = self.current_column_data();
+        let result = column_select::mouse_column_select(
+            &self.model,
+            &self.config,
+            previous,
+            line,
+            mouse_column,
+            do_column_select,
+        );
+        self.apply_column_selection(result);
+    }
+
+    /// Monaco's `getCursorColumnSelectData`: the remembered rectangle, or one from the primary cursor.
+    fn current_column_data(&self) -> ColumnSelectData {
+        self.column_select.unwrap_or_else(|| {
+            column_select::data_from_primary(
+                &self.model,
+                &self.config,
+                self.cursors.selections()[0],
+            )
+        })
+    }
+
+    fn apply_column_selection(&mut self, result: ColumnSelection) {
+        let states: Vec<CursorState> = result
+            .selections
+            .iter()
+            .map(|s| CursorState::from_selection(*s))
+            .collect();
+        self.set_cursor_states(&states);
+        self.column_select = Some(result.data);
+    }
+
+    /// Sets the layout that the page size comes from: the editor's height and line height.
+    pub fn set_layout(&mut self, height: f64, line_height: f64) {
+        self.config.set_layout(height, line_height);
     }
 
     /// Runs one `ReplaceCommand` per cursor (`None` for a cursor with nothing to do), as `execute_commands`.
@@ -325,7 +392,7 @@ impl Editor {
             .into_iter()
             .map(CursorState::from_selection)
             .collect();
-        self.cursors.set_states(&self.model, &self.config, &states);
+        self.set_cursor_states(&states);
         self.model.set_cursor_after(&self.cursors.selections());
         Ok(changes)
     }
@@ -418,7 +485,7 @@ impl Editor {
     pub fn run_cursor_command(&mut self, command: Command, select: bool) {
         self.model.push_stack_element();
         let states = run_command(&self.model, &self.config, &self.cursors, command, select);
-        self.cursors.set_states(&self.model, &self.config, &states);
+        self.set_cursor_states(&states);
     }
 
     /// Moves every cursor. With `select`, the anchor stays put and the active end moves.
@@ -435,7 +502,7 @@ impl Editor {
             Command::SelectAll,
             false,
         );
-        self.cursors.set_states(&self.model, &self.config, &states);
+        self.set_cursor_states(&states);
     }
 
     /// `cancelSelection`: collapses the primary cursor's selection, and keeps only the primary cursor.

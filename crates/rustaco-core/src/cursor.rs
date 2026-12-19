@@ -35,6 +35,8 @@ pub struct CursorConfig {
     /// Monaco's `multiCursorPaste` set to `spread`: a paste whose line count matches the cursor count is split
     /// over the cursors, and a block paste is spread over a single cursor.
     pub multi_cursor_paste_spread: bool,
+    /// Monaco's `pageSize`: the line count of a page move. It comes from the layout (see `set_layout`).
+    pub page_size: usize,
 }
 
 impl Default for CursorConfig {
@@ -48,7 +50,16 @@ impl Default for CursorConfig {
             multi_cursor_merge_overlapping: true,
             multi_cursor_limit: 10_000,
             multi_cursor_paste_spread: true,
+            page_size: 1,
         }
+    }
+}
+
+impl CursorConfig {
+    /// Monaco's `CursorConfiguration` page size, from the editor's layout height and line height:
+    /// `max(1, floor(height / lineHeight) - 2)`.
+    pub fn set_layout(&mut self, height: f64, line_height: f64) {
+        self.page_size = (height / line_height).floor().mul_add(1.0, -2.0).max(1.0) as usize;
     }
 }
 
@@ -825,6 +836,10 @@ pub enum Command {
     WordLeft(WordNavigation),
     /// `cursorWordStartRight`, `cursorWordEndRight`, `cursorWordRight`, `cursorWordAccessibilityRight`.
     WordRight(WordNavigation),
+    /// `cursorPageUp` and `cursorPageUpSelect`: a move up by `CursorConfig::page_size` lines.
+    PageUp,
+    /// `cursorPageDown` and `cursorPageDownSelect`: a move down by `CursorConfig::page_size` lines.
+    PageDown,
     /// `cursorWordPartLeft` and `...Select`
     WordPartLeft,
     /// `cursorWordPartRight` and `...Select`
@@ -888,6 +903,14 @@ pub fn run_command(
         Command::Down => states
             .iter()
             .map(|s| move_down(config, model, *s, select, 1))
+            .collect(),
+        Command::PageUp => states
+            .iter()
+            .map(|s| move_up(config, model, *s, select, config.page_size))
+            .collect(),
+        Command::PageDown => states
+            .iter()
+            .map(|s| move_down(config, model, *s, select, config.page_size))
             .collect(),
         Command::Home => states
             .iter()

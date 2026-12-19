@@ -5,12 +5,13 @@
 // GraphemeIterator groups them, and that grouping is not yet ported. Surrogate pairs, full-width
 // characters, emoji and tabs are included.
 
-const MOVES = ['cursorLeft', 'cursorRight', 'cursorUp', 'cursorDown', 'cursorHome', 'cursorLineStart',
+const MOVES = ['cursorPageUp', 'cursorPageDown', 'cursorLeft', 'cursorRight', 'cursorUp', 'cursorDown', 'cursorHome', 'cursorLineStart',
   'cursorEnd', 'cursorLineEnd', 'cursorTop', 'cursorBottom',
   'cursorWordStartLeft', 'cursorWordEndLeft', 'cursorWordLeft', 'cursorWordAccessibilityLeft',
   'cursorWordStartRight', 'cursorWordEndRight', 'cursorWordRight', 'cursorWordAccessibilityRight',
   'cursorWordPartLeft', 'cursorWordPartRight'];
-const OTHERS = ['tab', 'outdent', 'undo', 'redo', 'editor.action.selectAll', 'cancelSelection', 'removeSecondaryCursors',
+const OTHERS = ['cursorColumnSelectLeft', 'cursorColumnSelectRight', 'cursorColumnSelectUp', 'cursorColumnSelectDown',
+  'cursorColumnSelectPageUp', 'cursorColumnSelectPageDown', 'tab', 'outdent', 'undo', 'redo', 'editor.action.selectAll', 'cancelSelection', 'removeSecondaryCursors',
   'editor.action.insertCursorAbove', 'editor.action.insertCursorBelow'];
 
 // Small deterministic PRNG (mulberry32), so every run generates the same cases.
@@ -98,6 +99,9 @@ function randomCase(seed) {
       const step = { do: 'paste', text, pasteOnNewLine: r() < 0.25, isBlock: r() < 0.25 };
       if (r() < 0.2) step.multicursorText = [TOKENS[Math.floor(r() * TOKENS.length)], 'q'];
       steps.push(step);
+    } else if (roll < 0.86) {
+      steps.push({ do: 'mouse', line: 1 + Math.floor(r() * initial.split('\n').length), mouseColumn: 1 + Math.floor(r() * 8),
+        doColumnSelect: r() < 0.5 });
     } else {
       const id = OTHERS[Math.floor(r() * OTHERS.length)];
       steps.push({ do: 'cmd', id, select: false });
@@ -430,7 +434,100 @@ const pasteCases = [
   },
 ];
 
-const cursorCases = [...fixed, ...typingCases, ...indentCases, ...historyCases, ...pasteCases];
+const longDocument = Array.from({ length: 70 }, (_, i) => `line ${i + 1}`).join('\n');
+
+const columnCases = [
+  {
+    name: 'column select down from a caret, then type at each cursor',
+    initial: 'abcdef\nabcdef\nabcdef',
+    steps: [{ do: 'select', selections: [[1, 3, 1, 3]] }, { do: 'cmd', id: 'cursorColumnSelectDown' },
+      { do: 'cmd', id: 'cursorColumnSelectDown' }, { do: 'cmd', id: 'cursorColumnSelectRight' }, { do: 'type', text: 'X' }],
+  },
+  {
+    name: 'column select up and left back across the lines',
+    initial: 'one\ntwo\nthree\nfour',
+    steps: [{ do: 'select', selections: [[4, 4, 4, 4]] }, { do: 'cmd', id: 'cursorColumnSelectUp' },
+      { do: 'cmd', id: 'cursorColumnSelectUp' }, { do: 'cmd', id: 'cursorColumnSelectLeft' },
+      { do: 'cmd', id: 'cursorColumnSelectLeft' }],
+  },
+  {
+    name: 'column select from a non-empty selection keeps its anchor column',
+    initial: 'abcdef\nabcdef\nabcdef',
+    steps: [{ do: 'select', selections: [[1, 2, 1, 4]] }, { do: 'cmd', id: 'cursorColumnSelectDown' }],
+  },
+  {
+    name: 'column select past short lines and lines too short for the column',
+    initial: 'a\nabcdef\nab',
+    steps: [{ do: 'select', selections: [[1, 4, 1, 4]] }, { do: 'cmd', id: 'cursorColumnSelectDown' },
+      { do: 'cmd', id: 'cursorColumnSelectDown' }, { do: 'cmd', id: 'cursorColumnSelectRight' }],
+  },
+  {
+    name: 'column select stops at the last line, and an empty rectangle is a caret per line',
+    initial: 'x\ny',
+    steps: [{ do: 'select', selections: [[1, 1, 1, 1]] }, { do: 'cmd', id: 'cursorColumnSelectDown' },
+      { do: 'cmd', id: 'cursorColumnSelectDown' }, { do: 'cmd', id: 'cursorColumnSelectDown' },
+      { do: 'cmd', id: 'cursorColumnSelectRight' }, { do: 'cmd', id: 'cursorColumnSelectRight' }],
+  },
+  {
+    name: 'column select with tab characters works on visible columns',
+    initial: '\tab\nabcdef\n\t\tx',
+    steps: [{ do: 'select', selections: [[1, 3, 1, 3]] }, { do: 'cmd', id: 'cursorColumnSelectDown' },
+      { do: 'cmd', id: 'cursorColumnSelectDown' }, { do: 'cmd', id: 'cursorColumnSelectRight' }],
+  },
+  {
+    name: 'column select past the first line stops there',
+    initial: 'abc\ndef\nghi',
+    steps: [{ do: 'select', selections: [[2, 2, 2, 2]] }, { do: 'cmd', id: 'cursorColumnSelectUp' },
+      { do: 'cmd', id: 'cursorColumnSelectUp' }, { do: 'cmd', id: 'cursorColumnSelectUp' },
+      { do: 'cmd', id: 'cursorColumnSelectLeft' }],
+  },
+  {
+    name: 'column page moves go by a page of lines',
+    initial: longDocument,
+    steps: [{ do: 'select', selections: [[1, 2, 1, 2]] }, { do: 'cmd', id: 'cursorColumnSelectPageDown' },
+      { do: 'cmd', id: 'cursorColumnSelectPageDown' }, { do: 'cmd', id: 'cursorColumnSelectPageUp' },
+      { do: 'cmd', id: 'cursorColumnSelectPageDown' }, { do: 'cmd', id: 'cursorColumnSelectPageDown' },
+      { do: 'cmd', id: 'cursorColumnSelectPageDown' }],
+  },
+  {
+    name: 'column select records an undo stop, so undo removes the typed text only',
+    initial: 'abc\nabc',
+    steps: [{ do: 'select', selections: [[1, 2, 1, 2]] }, { do: 'type', text: 'a' },
+      { do: 'cmd', id: 'cursorColumnSelectDown' }, { do: 'type', text: 'b' }, { do: 'cmd', id: 'undo' }],
+  },
+  {
+    name: 'mouse column select continues from an anchor with shift',
+    initial: 'abcdef\nabcdef\nabc',
+    steps: [{ do: 'select', selections: [[1, 2, 1, 2]] }, { do: 'mouse', line: 3, mouseColumn: 4, doColumnSelect: false },
+      { do: 'mouse', line: 1, mouseColumn: 2, doColumnSelect: true }],
+  },
+  {
+    name: 'mouse column select past the end of short lines',
+    initial: 'a\nbbbbb\nccc',
+    steps: [{ do: 'mouse', line: 1, mouseColumn: 4, doColumnSelect: false }, { do: 'mouse', line: 3, mouseColumn: 6, doColumnSelect: true }],
+  },
+  {
+    name: 'page moves go by a page, and select forms extend the selection',
+    initial: longDocument,
+    steps: [{ do: 'select', selections: [[1, 1, 1, 1]] }, { do: 'cmd', id: 'cursorPageDown' },
+      { do: 'cmd', id: 'cursorPageDown' }, { do: 'cmd', id: 'cursorPageUp' }, { do: 'cmd', id: 'cursorPageDown', select: true },
+      { do: 'cmd', id: 'cursorPageUp', select: true }, { do: 'cmd', id: 'cursorPageUp', select: true }],
+  },
+  {
+    name: 'page moves clamp at the ends of the document',
+    initial: longDocument,
+    steps: [{ do: 'select', selections: [[70, 3, 70, 3]] }, { do: 'cmd', id: 'cursorPageDown' },
+      { do: 'cmd', id: 'cursorPageUp' }, { do: 'cmd', id: 'cursorPageUp' }, { do: 'cmd', id: 'cursorPageUp' }],
+  },
+  {
+    name: 'page moves for several cursors',
+    initial: longDocument,
+    steps: [{ do: 'select', selections: [[2, 2, 2, 2], [40, 5, 40, 5]] }, { do: 'cmd', id: 'cursorPageDown' },
+      { do: 'cmd', id: 'cursorPageUp', select: true }],
+  },
+];
+
+const cursorCases = [...fixed, ...typingCases, ...indentCases, ...historyCases, ...pasteCases, ...columnCases];
 function randomCursorCases(seed, count) {
   const out = [];
   for (let i = 0; i < count; i++) out.push(randomCase(seed + i));

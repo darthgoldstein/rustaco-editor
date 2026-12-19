@@ -29,7 +29,7 @@
       language: 'plaintext', wordWrap: 'off', minimap: { enabled: false }, autoClosingBrackets: 'never',
       autoClosingQuotes: 'never', autoClosingOvertype: 'never', autoSurround: 'never', formatOnType: false,
       autoIndent: 'none', multiCursorLimit: 10000, multiCursorMergeOverlapping: true, stickyTabStops: false,
-      tabSize: 4, indentSize: 4, insertSpaces: true, scrollBeyondLastLine: false,
+      tabSize: 4, indentSize: 4, insertSpaces: true, scrollBeyondLastLine: false, lineHeight: 19,
     });
     const model = monaco.editor.createModel(c.initial, 'rustaco-conformance');
     model.updateOptions({ tabSize: 4, insertSpaces: true });
@@ -48,6 +48,12 @@
           editor.trigger('keyboard', 'paste', {
             text: step.text, pasteOnNewLine: !!step.pasteOnNewLine, multicursorText: step.multicursorText || null, isBlock: !!step.isBlock,
           });
+        } else if (step.do === 'mouse') {
+          // A mouse column select at a visual column, on a line; the position is on the same line.
+          editor.trigger('mouse', 'columnSelect', {
+            position: { lineNumber: step.line, column: 1 }, viewPosition: { lineNumber: step.line, column: 1 },
+            mouseColumn: step.mouseColumn, doColumnSelect: !!step.doColumnSelect,
+          });
         } else if (step.do === 'delete') {
           editor.trigger('keyboard', step.dir === 'left' ? 'deleteLeft' : 'deleteRight', null);
         } else {
@@ -59,6 +65,7 @@
       }
       const label = step.do === 'cmd' ? step.id + (step.select ? ' (select)' : '')
         : step.do === 'type' ? `type ${JSON.stringify(step.text)}` : step.do === 'paste' ? `paste ${JSON.stringify(step.text)}`
+          : step.do === 'mouse' ? `mouse column ${step.mouseColumn} line ${step.line}`
           : step.do === 'delete' ? `delete ${step.dir}` : 'select';
       steps.push({ step: label, threw, selections: selectionsOf(editor), value: editor.getValue() });
     }
