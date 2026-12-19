@@ -17,6 +17,10 @@ use std::cmp::Ordering;
 
 use crate::model::TextModel;
 use crate::position::{Position, Range, Selection};
+use crate::word::{
+    move_word_left, move_word_part_left_op, move_word_part_right_op, move_word_right,
+    WordNavigation, WordSeparators, USUAL_WORD_SEPARATORS,
+};
 
 /// The configuration Monaco reads from editor and model options.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -805,6 +809,46 @@ pub enum Command {
     AddCursorAbove,
     /// `editor.action.insertCursorBelow`
     AddCursorBelow,
+    /// `cursorWordStartLeft`, `cursorWordEndLeft`, `cursorWordLeft`, `cursorWordAccessibilityLeft`, and
+    /// their `...Select` forms. The navigation type is the one Monaco passes for each id.
+    WordLeft(WordNavigation),
+    /// `cursorWordStartRight`, `cursorWordEndRight`, `cursorWordRight`, `cursorWordAccessibilityRight`.
+    WordRight(WordNavigation),
+    /// `cursorWordPartLeft` and `...Select`
+    WordPartLeft,
+    /// `cursorWordPartRight` and `...Select`
+    WordPartRight,
+}
+
+fn separators() -> WordSeparators {
+    WordSeparators::new(USUAL_WORD_SEPARATORS)
+}
+
+/// `MoveWordCommand.runEditorCommand`: moves the position of every selection. `has_multicursor` is true when
+/// there is more than one selection, as in Monaco. In selection mode the anchor stays, and otherwise the
+/// result is a caret. The result is set with `CursorState.fromModelSelection`, so leftover columns reset.
+fn run_word_command(
+    cursors: &Cursors,
+    select: bool,
+    mv: impl Fn(Position, bool) -> Position,
+) -> Vec<CursorState> {
+    let selections = cursors.selections();
+    let has_multicursor = selections.len() > 1;
+    selections
+        .iter()
+        .map(|sel| {
+            let out = mv(sel.active, has_multicursor);
+            let next = if select {
+                Selection {
+                    anchor: sel.anchor,
+                    active: out,
+                }
+            } else {
+                Selection::caret(out)
+            };
+            CursorState::from_selection(next)
+        })
+        .collect()
 }
 
 /// Runs a command on every cursor and returns the new states, which the caller passes to
@@ -881,6 +925,18 @@ pub fn run_command(
             vec![cancelled]
         }
         Command::RemoveSecondaryCursors => vec![states[0]],
+        Command::WordLeft(nav) => run_word_command(cursors, select, |p, multi| {
+            move_word_left(&separators(), model, p, nav, multi)
+        }),
+        Command::WordRight(nav) => run_word_command(cursors, select, |p, _| {
+            move_word_right(&separators(), model, p, nav)
+        }),
+        Command::WordPartLeft => run_word_command(cursors, select, |p, multi| {
+            move_word_part_left_op(&separators(), model, p, multi)
+        }),
+        Command::WordPartRight => run_word_command(cursors, select, |p, _| {
+            move_word_part_right_op(&separators(), model, p)
+        }),
         Command::AddCursorAbove | Command::AddCursorBelow => {
             let down = command == Command::AddCursorBelow;
             let mut out = Vec::with_capacity(states.len() * 2);

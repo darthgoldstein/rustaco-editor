@@ -7,7 +7,9 @@
 //! (see `web/rustaco.js`) owns event dispatch and rendering.
 
 use js_sys::{Array, JsString, Object, Reflect};
-use rustaco_core::{Command, ContentChange, Edit, EditError, Editor, Position, Range, Selection};
+use rustaco_core::{
+    Command, ContentChange, Edit, EditError, Editor, Position, Range, Selection, WordNavigation,
+};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -208,6 +210,15 @@ fn parse_command(id: &str) -> Result<Command, JsValue> {
         "removeSecondaryCursors" => Command::RemoveSecondaryCursors,
         "editor.action.insertCursorAbove" => Command::AddCursorAbove,
         "editor.action.insertCursorBelow" => Command::AddCursorBelow,
+        "cursorWordStartLeft" => Command::WordLeft(WordNavigation::WordStart),
+        "cursorWordEndLeft" => Command::WordLeft(WordNavigation::WordEnd),
+        "cursorWordLeft" => Command::WordLeft(WordNavigation::WordStartFast),
+        "cursorWordAccessibilityLeft" => Command::WordLeft(WordNavigation::WordAccessibility),
+        "cursorWordStartRight" => Command::WordRight(WordNavigation::WordStart),
+        "cursorWordEndRight" | "cursorWordRight" => Command::WordRight(WordNavigation::WordEnd),
+        "cursorWordAccessibilityRight" => Command::WordRight(WordNavigation::WordAccessibility),
+        "cursorWordPartLeft" => Command::WordPartLeft,
+        "cursorWordPartRight" => Command::WordPartRight,
         other => {
             return Err(JsValue::from_str(&format!(
                 "unknown cursor command: {other}"

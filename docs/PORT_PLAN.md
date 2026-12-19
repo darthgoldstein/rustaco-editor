@@ -109,8 +109,8 @@ values, EOL, lines, offsets, positions, every `getValueInRange` pair over valid 
 changes of every step. The probe is exhaustive for each document: every offset, and every position including
 invalid ones.
 
-Current result: **339 of 339 value cases match** (`node tests/conformance/run.cjs`), and **3,013 of 3,013
-cursor cases match** (`node tests/conformance/cursor-run.cjs`, `CURSOR_COUNT=3000`). The value cases are 39
+Current result: **339 of 339 value cases match** (`node tests/conformance/run.cjs`), and **3,017 of 3,017
+cursor cases match** (`node tests/conformance/cursor-run.cjs`, `CURSOR_COUNT=3000`; 417 cases at the default count). The value cases are 39
 hand-written cases and 300 seeded random cases (seed 20240601).
 
 Cursor cases (`cursor-cases.cjs`, `cursor-page.html`, `cursor-side.cjs`) use a real `monaco.editor` instance as
@@ -172,10 +172,14 @@ divergences.
    and the `_reduceOperations` path for 1,000 or more operations.
 3. **Cursors and selections.** Multi-cursor, column selection, word and line movement, every `CursorMove`
    command. Gates: cursor cases identical, including selection state after each operation.
-   **Status: slice A gates met** for the commands listed in section 6 (3,013 cursor cases match). Slices B
-   and C are open:
-   - Slice B: word movement (`cursorWordOperations.js`, word separators), `cursorWordLeft/Right` and their
-     select forms, and word-based selection kinds.
+   **Status: slices A and B gates met** for the commands listed in section 6 (3,017 cursor cases match).
+   Slice C is open:
+   - Slice B (done, `word.rs`): the `cursorWordStartLeft`, `cursorWordEndLeft`, `cursorWordLeft`,
+     `cursorWordAccessibilityLeft` and `Right` forms with their select forms, and `cursorWordPartLeft` and
+     `cursorWordPartRight`. Ported from `WordOperations` and `WordPartOperations`, with the default
+     `wordSeparators` and an empty `wordSegmenterLocales`. Not ported: a non-empty `wordSegmenterLocales`
+     (it calls the platform `Intl.Segmenter`) and configuring `wordSeparators`, which is fixed at Monaco's
+     default for now.
    - Slice C: typing, deletion and enter (`cursorTypeOperations.js`, `cursorTypeEditOperations.js`,
      `cursorDeleteOperations.js`), column selection (`cursorColumnSelection.js`), and page moves.
    - Deferred by a named decision, each needing its own port before milestone 3 can close: grapheme
@@ -217,6 +221,7 @@ is a judgement about scope, not a measured estimate. Each milestone gate records
   inside a CRLF pair (D-1).
 - A virtualised browser layer with a hidden textarea for input. Browser e2e checks pass.
 - The conformance suite described in section 6: 339 of 339 value cases and 3,013 of 3,013 cursor cases matching.
+- Word movement (milestone 3, slice B): `word.rs`, with the word and word-part commands.
 - Cursors (milestone 3, slice A): `cursor.rs` ports `SingleCursorState`, `CursorCollection` (`setStates`,
   `normalize`, merge rules, `lastAddedCursorIndex`, the multi-cursor limit), the left, right, up, down, line
   and buffer moves with leftover visible columns, `CursorColumns` for tabs, full-width characters and

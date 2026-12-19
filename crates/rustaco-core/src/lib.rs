@@ -10,6 +10,7 @@ mod model;
 mod piece_tree;
 mod position;
 mod text_change;
+mod word;
 
 pub use cursor::{Command, CursorConfig, CursorState, Cursors, SelectionStartKind};
 pub use editor::{Editor, Movement};
@@ -17,3 +18,4 @@ pub use model::{
     units, units_to_string, ContentChange, Edit, EditError, Eol, HistoryResult, TextModel,
 };
 pub use position::{map_position, Position, Range, Selection};
+pub use word::WordNavigation;

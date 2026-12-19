@@ -6,7 +6,10 @@
 // characters, emoji and tabs are included.
 
 const MOVES = ['cursorLeft', 'cursorRight', 'cursorUp', 'cursorDown', 'cursorHome', 'cursorLineStart',
-  'cursorEnd', 'cursorLineEnd', 'cursorTop', 'cursorBottom'];
+  'cursorEnd', 'cursorLineEnd', 'cursorTop', 'cursorBottom',
+  'cursorWordStartLeft', 'cursorWordEndLeft', 'cursorWordLeft', 'cursorWordAccessibilityLeft',
+  'cursorWordStartRight', 'cursorWordEndRight', 'cursorWordRight', 'cursorWordAccessibilityRight',
+  'cursorWordPartLeft', 'cursorWordPartRight'];
 const OTHERS = ['editor.action.selectAll', 'cancelSelection', 'removeSecondaryCursors',
   'editor.action.insertCursorAbove', 'editor.action.insertCursorBelow'];
 
@@ -22,7 +25,8 @@ function rng(seed) {
   };
 }
 
-const TOKENS = ['a', 'b', 'xyz', ' ', '  ', '\t', '\t\t', 'é', '中', '文字', '😀', 'a😀b', '中a', '    '];
+const TOKENS = ['a', 'b', 'xyz', ' ', '  ', '\t', '\t\t', 'é', '中', '文字', '😀', 'a😀b', '中a', '    ',
+  'foo', 'bar_baz', 'camelCase', 'XMLHttp', 'a-b', '(x)', '.', '--', 'x1', '123', 'Hello', '__', '"q"', '=>', '/*'];
 
 function randomDocument(r) {
   const lineCount = 1 + Math.floor(r() * 8);
@@ -156,6 +160,36 @@ const fixed = [
     initial: 'ab\ncd\nef',
     steps: [{ do: 'select', selections: [[2, 2, 2, 2]] }, { do: 'cmd', id: 'cursorBottom', select: true },
       { do: 'cmd', id: 'cursorTop', select: true }],
+  },
+  {
+    name: 'word left and right stop at word starts, ends and separators',
+    initial: 'foo bar_baz.qux(x1) camelCase',
+    steps: [{ do: 'select', selections: [[1, 30, 1, 30]] }, { do: 'cmd', id: 'cursorWordLeft' },
+      { do: 'cmd', id: 'cursorWordLeft' }, { do: 'cmd', id: 'cursorWordLeft' }, { do: 'cmd', id: 'cursorWordEndRight' },
+      { do: 'cmd', id: 'cursorWordStartRight' }, { do: 'cmd', id: 'cursorWordRight' },
+      { do: 'cmd', id: 'cursorWordAccessibilityLeft' }, { do: 'cmd', id: 'cursorWordAccessibilityRight' },
+      { do: 'cmd', id: 'cursorWordLeft', select: true }],
+  },
+  {
+    name: 'word moves cross line breaks',
+    initial: 'one two\n  three\n\nfour',
+    steps: [{ do: 'select', selections: [[2, 1, 2, 1]] }, { do: 'cmd', id: 'cursorWordLeft' },
+      { do: 'cmd', id: 'cursorWordRight' }, { do: 'cmd', id: 'cursorWordRight' }, { do: 'cmd', id: 'cursorWordRight' },
+      { do: 'cmd', id: 'cursorWordRight' }, { do: 'cmd', id: 'cursorWordStartRight', select: true }],
+  },
+  {
+    name: 'word part moves split underscores, dashes and camel case',
+    initial: 'fooBarBaz_qux-XMLHttp1x',
+    steps: [{ do: 'select', selections: [[1, 1, 1, 1]] }, { do: 'cmd', id: 'cursorWordPartRight' },
+      { do: 'cmd', id: 'cursorWordPartRight' }, { do: 'cmd', id: 'cursorWordPartRight' },
+      { do: 'cmd', id: 'cursorWordPartRight' }, { do: 'cmd', id: 'cursorWordPartRight' },
+      { do: 'cmd', id: 'cursorWordPartLeft' }, { do: 'cmd', id: 'cursorWordPartLeft', select: true }],
+  },
+  {
+    name: 'word moves with several cursors',
+    initial: 'alpha beta\ngamma delta\nx',
+    steps: [{ do: 'select', selections: [[1, 8, 1, 8], [2, 7, 2, 7]] }, { do: 'cmd', id: 'cursorWordLeft' },
+      { do: 'cmd', id: 'cursorWordRight', select: true }],
   },
   {
     name: 'line end and line start',
