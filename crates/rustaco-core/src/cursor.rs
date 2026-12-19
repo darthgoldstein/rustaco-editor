@@ -26,6 +26,8 @@ use crate::word::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CursorConfig {
     pub tab_size: usize,
+    pub indent_size: usize,
+    pub use_tab_stops: bool,
     pub multi_cursor_merge_overlapping: bool,
     pub multi_cursor_limit: usize,
 }
@@ -35,6 +37,8 @@ impl Default for CursorConfig {
     fn default() -> Self {
         Self {
             tab_size: 4,
+            indent_size: 4,
+            use_tab_stops: true,
             multi_cursor_merge_overlapping: true,
             multi_cursor_limit: 10_000,
         }
@@ -356,7 +360,7 @@ fn is_full_width_character(c: u32) -> bool {
 }
 
 /// `isEmojiImprecise` from `base/common/strings.js`.
-fn is_emoji_imprecise(x: u32) -> bool {
+pub(crate) fn is_emoji_imprecise(x: u32) -> bool {
     (0x1F1E6..=0x1F1FF).contains(&x)
         || x == 8986
         || x == 8987
@@ -496,7 +500,7 @@ fn left_position(model: &TextModel, p: Position) -> Position {
 }
 
 /// `MoveOperations.rightPosition`.
-fn right_position(model: &TextModel, line: usize, column: usize) -> Position {
+pub(crate) fn right_position(model: &TextModel, line: usize, column: usize) -> Position {
     if column < max_column(model, line) {
         let content = line_units(model, line);
         Position::new(line, column + next_char_length(&content, column - 1))

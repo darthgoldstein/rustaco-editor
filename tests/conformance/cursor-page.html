@@ -8,7 +8,12 @@
   const MOVE_SELECT = (id) => id.replace(/^cursor(\w+)$/, 'cursor$1Select');
   window.ready = new Promise((resolve) => {
     require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
-    require(['vs/editor/editor.main'], () => resolve());
+    require(['vs/editor/editor.main'], () => {
+      // A language with no brackets, indentation rules or electric characters. Monaco's electric character
+      // re-indenting (InterceptorElectricCharOperation) is not ported, so the conformance text must not trigger it.
+      monaco.languages.register({ id: 'rustaco-conformance' });
+      resolve();
+    });
   });
   const selectionsOf = (editor) => editor.getSelections().map((s) => [
     s.selectionStartLineNumber, s.selectionStartColumn, s.positionLineNumber, s.positionColumn,
@@ -22,19 +27,25 @@
     host.style.height = '600px';
     const editor = monaco.editor.create(host, {
       language: 'plaintext', wordWrap: 'off', minimap: { enabled: false }, autoClosingBrackets: 'never',
+      autoClosingQuotes: 'never', autoClosingOvertype: 'never', autoSurround: 'never', formatOnType: false,
       autoIndent: 'none', multiCursorLimit: 10000, multiCursorMergeOverlapping: true, stickyTabStops: false,
       tabSize: 4, insertSpaces: true, scrollBeyondLastLine: false,
     });
-    const model = monaco.editor.createModel(c.initial, 'plaintext');
+    const model = monaco.editor.createModel(c.initial, 'rustaco-conformance');
     model.updateOptions({ tabSize: 4, insertSpaces: true });
     editor.setModel(model);
-    const initial = selectionsOf(editor);
+    const initial = { selections: selectionsOf(editor), value: editor.getValue() };
     const steps = [];
     for (const step of c.steps) {
       let threw = false;
       try {
         if (step.do === 'select') {
           editor.setSelections(step.selections.map(([al, ac, pl, pc]) => new monaco.Selection(al, ac, pl, pc)));
+        } else if (step.do === 'type') {
+          // A keyboard type, which Monaco handles one code point at a time.
+          editor.trigger('keyboard', 'type', { text: step.text });
+        } else if (step.do === 'delete') {
+          editor.trigger('keyboard', step.dir === 'left' ? 'deleteLeft' : 'deleteRight', null);
         } else {
           const id = step.select ? MOVE_SELECT(step.id) : step.id;
           editor.trigger('conformance', id, null);
@@ -42,7 +53,9 @@
       } catch (err) {
         threw = true;
       }
-      steps.push({ step: step.do === 'cmd' ? step.id + (step.select ? ' (select)' : '') : 'select', threw, selections: selectionsOf(editor) });
+      const label = step.do === 'cmd' ? step.id + (step.select ? ' (select)' : '')
+        : step.do === 'type' ? `type ${JSON.stringify(step.text)}` : step.do === 'delete' ? `delete ${step.dir}` : 'select';
+      steps.push({ step: label, threw, selections: selectionsOf(editor), value: editor.getValue() });
     }
     editor.dispose();
     model.dispose();

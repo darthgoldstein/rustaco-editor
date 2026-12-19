@@ -67,6 +67,10 @@ function randomSelections(r, text) {
   return out;
 }
 
+// Typed text and deletions. Monaco's electric characters, auto-closing, surround and auto-indent are fixed off.
+const TYPED = ['a', 'b', 'x', ' ', '  ', '\t', '\n', '\n', 'é', '中', '😀', '(', ')', '"', '{', '}', '=>', '-', '.', '_'];
+const DELETES = ['left', 'right'];
+
 function randomCase(seed) {
   const r = rng(seed);
   const initial = randomDocument(r);
@@ -77,6 +81,13 @@ function randomCase(seed) {
     const roll = r();
     if (roll < 0.08) {
       steps.push({ do: 'select', selections: randomSelections(r, initial) });
+    } else if (roll < 0.2) {
+      const n = 1 + Math.floor(r() * 4);
+      let text = '';
+      for (let j = 0; j < n; j++) text += TYPED[Math.floor(r() * TYPED.length)];
+      steps.push({ do: 'type', text });
+    } else if (roll < 0.3) {
+      steps.push({ do: 'delete', dir: DELETES[Math.floor(r() * DELETES.length)] });
     } else if (roll < 0.78) {
       const id = MOVES[Math.floor(r() * MOVES.length)];
       steps.push({ do: 'cmd', id, select: r() < 0.35 });
@@ -199,7 +210,47 @@ const fixed = [
   },
 ];
 
-const cursorCases = fixed;
+const typingCases = [
+  {
+    name: 'typing at several cursors, with a newline',
+    initial: 'abc\ndef\nghi',
+    steps: [{ do: 'select', selections: [[1, 2, 1, 2], [2, 3, 2, 3], [3, 4, 3, 4]] }, { do: 'type', text: 'X\nY' }],
+  },
+  {
+    name: 'typing replaces selections',
+    initial: 'hello world',
+    steps: [{ do: 'select', selections: [[1, 1, 1, 6], [1, 7, 1, 12]] }, { do: 'type', text: 'bye' }],
+  },
+  {
+    name: 'backspace in indentation deletes to the previous indent stop',
+    initial: '        x\n      y\n\tz',
+    steps: [{ do: 'select', selections: [[1, 9, 1, 9], [2, 7, 2, 7], [3, 2, 3, 2]] }, { do: 'delete', dir: 'left' },
+      { do: 'delete', dir: 'left' }, { do: 'delete', dir: 'left' }],
+  },
+  {
+    name: 'delete joins lines and delete right joins lines',
+    initial: 'ab\ncd\nef',
+    steps: [{ do: 'select', selections: [[2, 1, 2, 1]] }, { do: 'delete', dir: 'left' },
+      { do: 'select', selections: [[1, 2, 1, 2]] }, { do: 'delete', dir: 'right' }],
+  },
+  {
+    name: 'overlapping cursors: the later one loses',
+    initial: 'abcdef',
+    steps: [{ do: 'select', selections: [[1, 2, 1, 5], [1, 4, 1, 6]] }, { do: 'delete', dir: 'left' }],
+  },
+  {
+    name: 'delete removes a surrogate pair as one unit',
+    initial: 'a😀b',
+    steps: [{ do: 'select', selections: [[1, 4, 1, 4]] }, { do: 'delete', dir: 'left' }, { do: 'delete', dir: 'right' }],
+  },
+  {
+    name: 'typing a surrogate pair and a full-width character',
+    initial: 'x',
+    steps: [{ do: 'select', selections: [[1, 2, 1, 2]] }, { do: 'type', text: '😀中' }, { do: 'cmd', id: 'cursorLeft' }],
+  },
+];
+
+const cursorCases = [...fixed, ...typingCases];
 function randomCursorCases(seed, count) {
   const out = [];
   for (let i = 0; i < count; i++) out.push(randomCase(seed + i));

@@ -30,6 +30,16 @@ test('typing returns Monaco-shaped content changes', () => {
   assert.deepEqual(e.getSelections()[0].positionColumn, 4);
 });
 
+test('keyboard typing is one edit per character, and a line break is Enter', () => {
+  const e = new RustacoEditor('abc');
+  e.setSelections([sel(1, 2, 1, 2)]);
+  const changes = e.typeKeyboard('XY');
+  assert.equal(e.getValue(), 'aXYbc');
+  assert.equal(changes.length, 2);
+  e.typeKeyboard('\n');
+  assert.equal(e.getValue(), 'aXY\nbc');
+});
+
 test('executeEdits accepts Monaco edit operations and end cursor state', () => {
   const e = new RustacoEditor('one\ntwo');
   e.executeEdits(

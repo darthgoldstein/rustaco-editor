@@ -2,6 +2,7 @@
 //! deleting, cursor movement, undo/redo).
 
 use crate::cursor::{run_command, CursorConfig, CursorState, Cursors};
+use crate::edit_ops;
 use crate::model::{
     map_through, units, units_to_string, ContentChange, Edit, EditError, HistoryResult, TextModel,
 };
@@ -97,72 +98,125 @@ impl Editor {
         self.cursors.set_states(&self.model, &self.config, &states);
     }
 
-    /// Replaces the text at each selection with `text`. Multi-cursor aware.
-    /// Plain word characters coalesce into a single undo step, while
-    /// whitespace and newlines start a new one.
+    /// Types `text` at each cursor, as Monaco's `type` does for a non-keyboard source: the whole text is one
+    /// `ReplaceCommand` on each selection, and it also deletes the selection when the text is empty.
     pub fn type_text(&mut self, text: &str) -> Result<Vec<ContentChange>, EditError> {
         self.type_units(&units(text))
     }
 
     /// `type_text` for UTF-16 code units, which keeps lone surrogates intact.
     pub fn type_units(&mut self, text: &[u16]) -> Result<Vec<ContentChange>, EditError> {
-        let edits: Vec<Edit> = self
-            .cursors
-            .selections()
-            .iter()
-            .map(|s| Edit {
-                range: s.range(),
-                text: text.to_vec(),
-            })
-            .collect();
-        // Whitespace is ASCII or a non-ASCII space; a lone surrogate is never whitespace, so the lossy
-        // form gives the same answer.
+        // Plain text coalesces into the current undo step, and whitespace starts a new one.
         let coalesce = !units_to_string(text).contains(char::is_whitespace);
-        self.apply_and_collapse(&edits, coalesce)
+        let commands = edit_ops::replace_commands(&self.cursors.selections(), text);
+        self.execute_replace_commands(commands, coalesce)
     }
 
-    /// Deletes the selected text, or the character before each caret.
+    /// Types `text` as a keyboard `type` does: one code point at a time, so each character is its own edit,
+    /// and a line break is Monaco's Enter. A plain character coalesces into the current undo step, and
+    /// whitespace starts a new one. Monaco's typing interceptors are not ported; their settings are fixed to
+    /// switch them off.
+    pub fn type_keyboard(&mut self, text: &str) -> Result<Vec<ContentChange>, EditError> {
+        self.type_keyboard_units(&units(text))
+    }
+
+    /// `type_keyboard` for UTF-16 code units.
+    pub fn type_keyboard_units(&mut self, text: &[u16]) -> Result<Vec<ContentChange>, EditError> {
+        let mut changes = Vec::new();
+        let mut offset = 0;
+        while offset < text.len() {
+            let len = if (0xD800..=0xDBFF).contains(&text[offset])
+                && offset + 1 < text.len()
+                && (0xDC00..=0xDFFF).contains(&text[offset + 1])
+            {
+                2
+            } else {
+                1
+            };
+            let ch = &text[offset..offset + len];
+            // Whitespace is ASCII or a non-ASCII space; a lone surrogate is never whitespace, so the lossy
+            // form gives the same answer.
+            let coalesce = !units_to_string(ch).contains(char::is_whitespace);
+            let commands = edit_ops::replace_commands(&self.cursors.selections(), ch);
+            changes.extend(self.execute_replace_commands(commands, coalesce)?);
+            offset += len;
+        }
+        Ok(changes)
+    }
+
+    /// Deletes the selected text, or the character before each caret, as Monaco's `deleteLeft` does.
     pub fn delete_left(&mut self) -> Result<Vec<ContentChange>, EditError> {
-        let edits: Vec<Edit> = self
-            .cursors
-            .selections()
-            .iter()
-            .filter_map(|s| {
-                let range = if s.is_empty() {
-                    let caret = self.model.validate_position(s.active);
-                    Range::new(self.model.position_left(caret), caret)
-                } else {
-                    s.range()
-                };
-                (!range.is_empty()).then(|| Edit {
-                    range,
-                    text: Vec::new(),
-                })
-            })
-            .collect();
-        self.apply_and_collapse(&edits, false)
+        let commands =
+            edit_ops::delete_left_commands(&self.model, &self.config, &self.cursors.selections());
+        self.execute_replace_commands(commands, false)
     }
 
-    /// Deletes the selected text, or the character after each caret.
+    /// Deletes the selected text, or the character after each caret, as Monaco's `deleteRight` does.
     pub fn delete_right(&mut self) -> Result<Vec<ContentChange>, EditError> {
-        let edits: Vec<Edit> = self
-            .cursors
-            .selections()
-            .iter()
-            .filter_map(|s| {
-                let range = if s.is_empty() {
-                    let caret = self.model.validate_position(s.active);
-                    Range::new(caret, self.model.position_right(caret))
-                } else {
-                    s.range()
-                };
-                (!range.is_empty()).then(|| Edit {
-                    range,
-                    text: Vec::new(),
-                })
-            })
+        let commands =
+            edit_ops::delete_right_commands(&self.model, &self.config, &self.cursors.selections());
+        self.execute_replace_commands(commands, false)
+    }
+
+    /// Runs one `ReplaceCommand` per cursor (`None` for a cursor with nothing to do), as Monaco's
+    /// `CommandExecutor` does. Overlapping commands are resolved by the loser rule. Each surviving cursor
+    /// moves to the end of its own inserted text, and cursors that lost are removed.
+    fn execute_replace_commands(
+        &mut self,
+        commands: Vec<Option<Edit>>,
+        coalesce: bool,
+    ) -> Result<Vec<ContentChange>, EditError> {
+        self.ensure_writable()?;
+        let before = self.cursors.selections();
+        // Operations keep the order of their cursor, as Monaco's `identifier.major`.
+        let raw: Vec<(usize, Edit)> = commands
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, c)| c.map(|e| (i, e)))
+            // Monaco skips an operation that is empty on both sides.
+            .filter(|(_, e)| !(e.range.is_empty() && e.text.is_empty()))
             .collect();
-        self.apply_and_collapse(&edits, false)
+        if raw.is_empty() {
+            return Ok(Vec::new());
+        }
+        let keyed: Vec<(usize, Range)> = raw.iter().map(|(i, e)| (*i, e.range)).collect();
+        let losers = edit_ops::loser_cursors(&keyed);
+        // Monaco ignores every command when the first cursor would lose.
+        if losers.contains(&0) {
+            return Ok(Vec::new());
+        }
+        let kept: Vec<(usize, Edit)> = raw
+            .into_iter()
+            .filter(|(i, _)| !losers.contains(i))
+            .collect();
+        if kept.is_empty() {
+            return Ok(Vec::new());
+        }
+        let edits: Vec<Edit> = kept.iter().map(|(_, e)| e.clone()).collect();
+        let (changes, ends) = self.model.push_edits_with_ends(&edits, coalesce, &before)?;
+
+        let mut after = before.clone();
+        for (k, (cursor, edit)) in kept.iter().enumerate() {
+            // The first operation of a cursor decides its state, as `inverseEditOperations[0]` does.
+            if kept[..k].iter().any(|(c, _)| c == cursor) {
+                continue;
+            }
+            let end = ends[k].unwrap_or_else(|| map_through(edit.range.end, &changes));
+            after[*cursor] = Selection::caret(end);
+        }
+        let mut survivors: Vec<Selection> = Vec::with_capacity(after.len());
+        for (i, sel) in after.into_iter().enumerate() {
+            if !losers.contains(&i) {
+                survivors.push(sel);
+            }
+        }
+        let states: Vec<CursorState> = survivors
+            .into_iter()
+            .map(CursorState::from_selection)
+            .collect();
+        self.cursors.set_states(&self.model, &self.config, &states);
+        self.model.set_cursor_after(&self.cursors.selections());
+        Ok(changes)
     }
 
     /// Applies explicit edits. Selections are re-mapped through the edits unless
@@ -175,7 +229,7 @@ impl Editor {
     ) -> Result<Vec<ContentChange>, EditError> {
         self.ensure_writable()?;
         let before = self.cursors.selections();
-        let changes = self.model.apply_edits(edits, coalesce, &before)?;
+        let changes = self.model.push_edits_with_ends(edits, coalesce, &before)?.0;
         match select_after {
             Some(sels) => self.set_selections(&sels),
             None => {
@@ -268,23 +322,5 @@ impl Editor {
         } else {
             Ok(())
         }
-    }
-
-    /// Applies edits, then moves every cursor to the end of its own edit.
-    fn apply_and_collapse(
-        &mut self,
-        edits: &[Edit],
-        coalesce: bool,
-    ) -> Result<Vec<ContentChange>, EditError> {
-        self.ensure_writable()?;
-        let before = self.cursors.selections();
-        let changes = self.model.apply_edits(edits, coalesce, &before)?;
-        let carets: Vec<Selection> = before
-            .iter()
-            .map(|s| Selection::caret(map_through(s.range().end, &changes)))
-            .collect();
-        self.set_selections(&carets);
-        self.model.set_cursor_after(&self.cursors.selections());
-        Ok(changes)
     }
 }

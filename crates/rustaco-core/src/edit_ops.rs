@@ -1,0 +1,248 @@
+//! Typing and deleting, ported from Monaco 0.58.0:
+//!
+//! - `common/cursor/cursorTypeOperations.js` and `cursorTypeEditOperations.js`: the path a typed character
+//!   takes when no interceptor applies (`SimpleCharacterTypeOperation`, `TypeWithoutInterceptorsOperation`,
+//!   and `EnterOperation` with `autoIndent: none`).
+//! - `common/cursor/cursorDeleteOperations.js` (`getDeleteLeftRange`, `getDeleteRightRange`,
+//!   `getPositionAfterDeleteLeft`), with `base/common/strings.js` for emoji components.
+//! - `common/cursor/cursor.js` (`CommandExecutor`): loser cursors when edits overlap, and the cursor
+//!   states computed from each command's inverse edit.
+//!
+//! The interceptors that Monaco checks first (auto-closing, auto-surround, overtype, electric characters,
+//! auto-indent) are not ported. Their settings are fixed to the values that switch them off: auto-close and
+//! surround `never`, `autoIndent` none, and `overtype` input mode off. Each of them returns "no edits" under
+//! those settings, so the result is the same as Monaco's.
+
+use crate::cursor::{
+    column_from_visible_column, is_emoji_imprecise, right_position, visible_column_from_column,
+    CursorConfig,
+};
+use crate::model::{Edit, TextModel};
+use crate::position::{Position, Range, Selection};
+
+/// Monaco's `ReplaceCommand(selection, text)` for each selection. Entry `i` is the command for cursor `i`.
+/// A line break is Monaco's `EnterOperation`, whose command inserts auto whitespace even with auto indent off.
+pub fn replace_commands(selections: &[Selection], text: &[u16]) -> Vec<Option<Edit>> {
+    let enter = text == [u16::from(b'\n')];
+    selections
+        .iter()
+        .map(|s| {
+            let edit = Edit {
+                range: s.range(),
+                text: text.to_vec(),
+                auto_whitespace: enter,
+            };
+            Some(edit)
+        })
+        .collect()
+}
+
+fn line_units(model: &TextModel, line: usize) -> Vec<u16> {
+    model.line_content_units(line).unwrap_or_default()
+}
+
+/// Monaco's `DeleteOperations.deleteLeft` commands: the range before each caret, or the selection.
+/// A command is `None` when its range is empty.
+pub fn delete_left_commands(
+    model: &TextModel,
+    config: &CursorConfig,
+    selections: &[Selection],
+) -> Vec<Option<Edit>> {
+    selections
+        .iter()
+        .map(|s| {
+            let range = delete_left_range(model, config, *s);
+            (!range.is_empty()).then(|| Edit {
+                range,
+                text: Vec::new(),
+                auto_whitespace: false,
+            })
+        })
+        .collect()
+}
+
+/// Monaco's `DeleteOperations.deleteRight` commands. `trimWhitespaceOnDelete` is off by default, and it is
+/// not ported.
+pub fn delete_right_commands(
+    model: &TextModel,
+    config: &CursorConfig,
+    selections: &[Selection],
+) -> Vec<Option<Edit>> {
+    selections
+        .iter()
+        .map(|s| {
+            let range = delete_right_range(model, config, *s);
+            (!range.is_empty()).then(|| Edit {
+                range,
+                text: Vec::new(),
+                auto_whitespace: false,
+            })
+        })
+        .collect()
+}
+
+/// `DeleteOperations.getDeleteLeftRange`. With tab stops on, a caret inside the indentation deletes back to
+/// the previous indent stop.
+fn delete_left_range(model: &TextModel, config: &CursorConfig, selection: Selection) -> Range {
+    if !selection.is_empty() {
+        return selection.range();
+    }
+    let position = selection.active;
+    if config.use_tab_stops && position.column > 1 {
+        let line = line_units(model, position.line);
+        let last_indentation_column = match line.iter().position(|&u| u != 32 && u != 9) {
+            // The whole line is whitespace.
+            None => line.len() + 1,
+            Some(i) => i + 1,
+        };
+        if position.column <= last_indentation_column {
+            let from_visible = visible_column_from_column(&line, position.column, config.tab_size);
+            let to_visible = prev_indent_tab_stop(from_visible, config.indent_size);
+            let to_column = column_from_visible_column(&line, to_visible, config.tab_size);
+            return Range::new(Position::new(position.line, to_column), position);
+        }
+    }
+    Range::new(position_after_delete_left(model, position), position)
+}
+
+/// `CursorColumns.prevIndentTabStop` on a 0-based visible column.
+fn prev_indent_tab_stop(column: i64, indent_size: usize) -> i64 {
+    let t = indent_size as i64;
+    let c = column - 1;
+    (c - c % t).max(0)
+}
+
+/// `DeleteOperations.getPositionAfterDeleteLeft`.
+fn position_after_delete_left(model: &TextModel, position: Position) -> Position {
+    if position.column > 1 {
+        let line = line_units(model, position.line);
+        let idx = left_delete_offset(position.column - 1, &line);
+        Position::new(position.line, idx + 1)
+    } else if position.line > 1 {
+        let previous = position.line - 1;
+        Position::new(previous, model.line_max_column(previous).unwrap_or(1))
+    } else {
+        position
+    }
+}
+
+/// `getLeftDeleteOffset` from `base/common/strings.js`: an emoji sequence goes as one unit, and otherwise a
+/// single code point does.
+fn left_delete_offset(offset: usize, line: &[u16]) -> usize {
+    if offset == 0 {
+        return 0;
+    }
+    if let Some(emoji) = offset_before_last_emoji_component(offset, line) {
+        return emoji;
+    }
+    let mut at = offset;
+    prev_code_point(line, &mut at);
+    at
+}
+
+/// Reads the code point that ends at `*at`, and moves `*at` back over it.
+fn prev_code_point(line: &[u16], at: &mut usize) -> Option<u32> {
+    if *at == 0 {
+        return None;
+    }
+    let unit = line[*at - 1] as u32;
+    if (0xDC00..=0xDFFF).contains(&unit) && *at >= 2 {
+        let high = line[*at - 2] as u32;
+        if (0xD800..=0xDBFF).contains(&high) {
+            *at -= 2;
+            return Some(((high - 0xD800) << 10) + (unit - 0xDC00) + 0x10000);
+        }
+    }
+    *at -= 1;
+    Some(unit)
+}
+
+/// `getOffsetBeforeLastEmojiComponent`: skips emoji modifiers, variation selectors and keycaps, then the
+/// base emoji, then an optional ZWJ.
+fn offset_before_last_emoji_component(initial: usize, line: &[u16]) -> Option<usize> {
+    let mut at = initial;
+    let mut code_point = prev_code_point(line, &mut at);
+    while let Some(cp) = code_point {
+        let is_modifier = (0x1F3FB..=0x1F3FF).contains(&cp);
+        if !(is_modifier || cp == 0xFE0F || cp == 0x20E3) {
+            break;
+        }
+        if at == 0 {
+            return None;
+        }
+        code_point = prev_code_point(line, &mut at);
+    }
+    let base = code_point?;
+    if !is_emoji_imprecise(base) {
+        return None;
+    }
+    let mut result = at;
+    if result > 0 && prev_code_point(line, &mut at) == Some(0x200D) {
+        result = at;
+    }
+    Some(result)
+}
+
+/// `DeleteOperations.getDeleteRightRange`.
+fn delete_right_range(model: &TextModel, config: &CursorConfig, selection: Selection) -> Range {
+    if !selection.is_empty() {
+        return selection.range();
+    }
+    let position = selection.active;
+    let right = right_position(model, position.line, position.column);
+    let _ = config;
+    Range::new(right, position)
+}
+
+/// Monaco's loser-cursor rule (`CommandExecutor._getLoserCursorMap`). Operations are the `(cursor, range)`
+/// pairs of the commands, in command order. When two operations overlap, the cursor with the larger index
+/// loses, and every operation of the loser is dropped. The loop is ported literally, including its way of
+/// revisiting a pair after a removal.
+///
+/// Returns the losing cursors, in the order Monaco records them. The caller treats a loss by cursor 0 as "no
+/// change".
+pub fn loser_cursors(operations: &[(usize, Range)]) -> Vec<usize> {
+    let mut ops: Vec<(usize, Range)> = operations.to_vec();
+    // Monaco sorts with `-compareRangesUsingEnds`, which is descending by end, then by start.
+    ops.sort_by(|a, b| compare_ranges_using_ends(b.1, a.1));
+    let mut losers: Vec<usize> = Vec::new();
+    let mut i = 1usize;
+    while i < ops.len() {
+        let previous = ops[i - 1];
+        let current = ops[i];
+        if previous.1.start < current.1.end {
+            let loser = if previous.0 > current.0 {
+                previous.0
+            } else {
+                current.0
+            };
+            if !losers.contains(&loser) {
+                losers.push(loser);
+            }
+            let mut j = 0usize;
+            while j < ops.len() {
+                if ops[j].0 == loser {
+                    ops.remove(j);
+                    if j < i {
+                        i -= 1;
+                    }
+                } else {
+                    j += 1;
+                }
+            }
+            i = i.saturating_sub(1);
+        }
+        i += 1;
+    }
+    losers
+}
+
+/// `Range.compareRangesUsingEnds`.
+fn compare_ranges_using_ends(a: Range, b: Range) -> std::cmp::Ordering {
+    (a.end.line, a.end.column, a.start.line, a.start.column).cmp(&(
+        b.end.line,
+        b.end.column,
+        b.start.line,
+        b.start.column,
+    ))
+}

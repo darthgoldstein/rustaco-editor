@@ -336,11 +336,22 @@ impl RustacoEditor {
         Ok(())
     }
 
+    /// Monaco's `type` for a non-keyboard source: one `ReplaceCommand` for the whole text.
     #[wasm_bindgen(js_name = typeText)]
     pub fn type_text(&mut self, text: JsString) -> Result<JsValue, JsValue> {
         let changes = self
             .inner
             .type_units(&js_units(&text))
+            .map_err(edit_error)?;
+        changes_to_js(changes)
+    }
+
+    /// Monaco's `type` for the keyboard source: one code point at a time, with a line break as Enter.
+    #[wasm_bindgen(js_name = typeKeyboard)]
+    pub fn type_keyboard(&mut self, text: JsString) -> Result<JsValue, JsValue> {
+        let changes = self
+            .inner
+            .type_keyboard_units(&js_units(&text))
             .map_err(edit_error)?;
         changes_to_js(changes)
     }
@@ -384,6 +395,7 @@ impl RustacoEditor {
             edits.push(Edit {
                 range: range.into(),
                 text,
+                auto_whitespace: false,
             });
         }
         let after = if is_nullish(&selections_after) {

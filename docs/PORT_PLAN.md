@@ -109,8 +109,8 @@ values, EOL, lines, offsets, positions, every `getValueInRange` pair over valid 
 changes of every step. The probe is exhaustive for each document: every offset, and every position including
 invalid ones.
 
-Current result: **339 of 339 value cases match** (`node tests/conformance/run.cjs`), and **3,017 of 3,017
-cursor cases match** (`node tests/conformance/cursor-run.cjs`, `CURSOR_COUNT=3000`; 417 cases at the default count). The value cases are 39
+Current result: **339 of 339 value cases match** (`node tests/conformance/run.cjs`), and **3,024 of 3,024
+cursor cases match** (`node tests/conformance/cursor-run.cjs`, `CURSOR_COUNT=3000`; 424 cases at the default count). The value cases are 39
 hand-written cases and 300 seeded random cases (seed 20240601).
 
 Cursor cases (`cursor-cases.cjs`, `cursor-page.html`, `cursor-side.cjs`) use a real `monaco.editor` instance as
@@ -130,11 +130,16 @@ both sides share. Columns use the edges and midpoint of each line, so one very l
 work. Cases this large are checked less exhaustively than small ones, and the sample is recorded here so that
 the limit is visible.
 
-Not yet covered by the harness: cursor and selection state after undo or redo, and typing coalescing. The
-cursor state after typing and deleting is still the earlier approximation in `editor.rs` (the caret moves to
-the end of each edit); Monaco's `cursorTypeOperations.js` and `cursorDeleteOperations.js` are not ported yet,
-so those results are not one-to-one. These belong to milestone 3, slice C. The harness calls `pushStackElement` after every step, so
-the merging of consecutive edits is also not exercised against Monaco yet.
+Typing and deletion are covered (`typingCases` and the random type and delete steps in `cursor-cases.cjs`).
+The harness drives Monaco's keyboard `type`, which types one code point at a time, with a line break as Enter.
+It also covers `deleteLeft` and `deleteRight`, the trim of whitespace that Monaco leaves on the line the cursor
+leaves (`trimAutoWhitespace`), surrogate pairs, full-width characters and CRLF documents. The harness does not
+drive the non-keyboard `type` path, which Monaco sends as one command for the whole text; the bindings tests
+check its shape. The harness language, `rustaco-conformance`, has no brackets, indentation rules or electric
+characters, so Monaco's electric character re-indent is not exercised (see milestone 3). Not yet covered: cursor
+and selection state after undo or redo, the Tab key, paste, column selection, and the typing coalescing that
+Monaco's `getTypingOperation` decides across undo steps. The harness calls `pushStackElement` after every step,
+so the merging of consecutive edits into one undo step is also not exercised against Monaco yet.
 
 Piece-tree consistency has a separate randomised Rust test, `crates/rustaco-core/tests/piece_tree_stress.rs`,
 that compares the model against a naive reference document over many edits, including inserts above the
@@ -180,13 +185,22 @@ divergences.
      `wordSeparators` and an empty `wordSegmenterLocales`. Not ported: a non-empty `wordSegmenterLocales`
      (it calls the platform `Intl.Segmenter`) and configuring `wordSeparators`, which is fixed at Monaco's
      default for now.
-   - Slice C: typing, deletion and enter (`cursorTypeOperations.js`, `cursorTypeEditOperations.js`,
-     `cursorDeleteOperations.js`), column selection (`cursorColumnSelection.js`), and page moves.
+   - Slice C, done (`edit_ops.rs`, and the push path in `model.rs`): keyboard `type` with the typing
+     interceptors off (`TypeOperations.typeWithInterceptors`), `ReplaceCommand` cursor placement with the
+     `CommandExecutor` loser rule, `deleteLeft` and `deleteRight` with indentation tab stops (`getDeleteLeftRange`,
+     `getDeleteRightRange`, `trimWhitespaceOnDelete` off), Enter with `autoIndent` none, and the
+     `trimAutoWhitespace` trim that `_pushEditOperations` applies before each pushed batch. The non-keyboard
+     `type` (`typeWithoutInterceptors`) is `typeText`, one command for the whole text.
+   - Slice C, open: the Tab key (`TabOperation`), paste (`PasteOperation`), column selection
+     (`cursorColumnSelection.js`), page moves, cursor state after undo and redo, and typing coalescing.
    - Deferred by a named decision, each needing its own port before milestone 3 can close: grapheme
      clusters (`GraphemeIterator` in `common/core/` and `base/common/strings.js`, which decide
      `nextCharLength`, `prevCharLength` and visible-column widths for combining marks, ZWJ sequences and
      variation selectors), wrapped-line moves (`_moveUpByViewLines` and the view model, needed when
-     `wordWrap` is on), folded-line moves, sticky tab stops, and viewport moves. Cases avoid these
+     `wordWrap` is on), folded-line moves, sticky tab stops, viewport moves, electric characters (`InterceptorElectricCharOperation`: typing a closing bracket re-indents
+     the line to a matching bracket's indentation when the match is on another line; it needs bracket matching and
+     the language configuration), and the typing interceptors that the harness fixes off (auto-closing pairs,
+     auto-surround, overtype, and auto-indent above `none`). Cases avoid these
      characters and options until they are ported, so the gates above say exactly what is verified.
 4. **Models and API.** Models, decorations, markers, model events, and the declarations of `editor.api.d.ts`
    that belong to models. Gates: API coverage for these declarations, zero divergences.
@@ -220,8 +234,10 @@ is a judgement about scope, not a measured estimate. Each milestone gate records
   by majority of line breaks, re-detected by `setValue`; the single-CR builder quirk; `getPositionAt`
   inside a CRLF pair (D-1).
 - A virtualised browser layer with a hidden textarea for input. Browser e2e checks pass.
-- The conformance suite described in section 6: 339 of 339 value cases and 3,013 of 3,013 cursor cases matching.
+- The conformance suite described in section 6: 339 of 339 value cases and 3,024 of 3,024 cursor cases matching (424 at the default count).
 - Word movement (milestone 3, slice B): `word.rs`, with the word and word-part commands.
+- Typing, deletion, Enter and the auto-whitespace trim (milestone 3, slice C): `edit_ops.rs` and the push path
+  in `model.rs`, with the cursor placement of each edit.
 - Cursors (milestone 3, slice A): `cursor.rs` ports `SingleCursorState`, `CursorCollection` (`setStates`,
   `normalize`, merge rules, `lastAddedCursorIndex`, the multi-cursor limit), the left, right, up, down, line
   and buffer moves with leftover visible columns, `CursorColumns` for tabs, full-width characters and
@@ -241,8 +257,8 @@ Deliberate differences in `piece_tree.rs`, each of which does not change any res
 
 ## 10. Next step
 
-Milestone 3, slice B: word movement (`cursorWordOperations.js`), then slice C: typing, deletion and enter
-(`cursorTypeOperations.js`, `cursorDeleteOperations.js`) and column selection, with a harness that compares
-cursor state after typing, deleting and undo/redo. Slice C replaces the approximate cursor placement that
-edits use today. Two small items for milestone 2 remain: harness cases for `pushEditOperations` runs without
+Milestone 3, slice C, open items: the Tab key, paste, column selection and page moves, then the cursor state
+after undo and redo, with a harness that compares it against Monaco. The electric character re-indent is the
+largest open divergence in the typing path and is listed as deferred in milestone 3; the harness keeps it out
+by using a language without electric characters, which has to be lifted when it is ported. Two small items for milestone 2 remain: harness cases for `pushEditOperations` runs without
 `pushStackElement` (the merging path), and the milestone 0 ported/pinned split.

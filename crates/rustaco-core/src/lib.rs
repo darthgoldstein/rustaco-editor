@@ -5,6 +5,7 @@
 //! to Monaco-shaped APIs without translation.
 
 mod cursor;
+mod edit_ops;
 mod editor;
 mod model;
 mod piece_tree;

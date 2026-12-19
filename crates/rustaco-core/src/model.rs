@@ -51,6 +51,9 @@ pub fn units_to_string(u: &[u16]) -> String {
 pub struct Edit {
     pub range: Range,
     pub text: Vec<u16>,
+    /// Monaco's `insertsAutoWhitespace`. An insertion flagged this way can leave whitespace behind on the
+    /// line the cursor leaves, and the model may trim that whitespace with the next edit near the cursor.
+    pub auto_whitespace: bool,
 }
 
 impl Edit {
@@ -58,7 +61,14 @@ impl Edit {
         Self {
             range,
             text: units(text),
+            auto_whitespace: false,
         }
+    }
+
+    /// Marks the edit as inserting auto whitespace, as Monaco's `ReplaceCommand` does for Enter.
+    pub fn with_auto_whitespace(mut self) -> Self {
+        self.auto_whitespace = true;
+        self
     }
 }
 
@@ -125,6 +135,9 @@ pub struct TextModel {
     redo_stack: Vec<HistoryEntry>,
     /// When true, the next coalescing edit starts a new undo entry.
     break_coalescing: bool,
+    /// Monaco's `_trimAutoWhitespaceLines`: lines that the last edit left whitespace-only, which the next
+    /// pushed edit may trim. `None` when there are none.
+    trim_auto_whitespace_lines: Option<Vec<usize>>,
 }
 
 impl Default for TextModel {
@@ -145,6 +158,7 @@ impl TextModel {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             break_coalescing: true,
+            trim_auto_whitespace_lines: None,
         }
     }
 
@@ -347,20 +361,175 @@ impl TextModel {
         coalesce: bool,
         cursor_before: &[Selection],
     ) -> Result<Vec<ContentChange>, EditError> {
+        self.apply_edits_with_ends(edits, coalesce, cursor_before)
+            .map(|(changes, _)| changes)
+    }
+
+    /// `apply_edits`, and also the position where each edit's inserted text ends in the document after the
+    /// batch. That is the end of Monaco's inverse edit range, which a `ReplaceCommand` uses as its cursor.
+    /// Entry `i` belongs to `edits[i]`. It is `None` when the edit changed nothing, or when a batch of 1,000
+    /// or more edits was merged by `reduce`, because the merged edit no longer belongs to one input.
+    pub fn apply_edits_with_ends(
+        &mut self,
+        edits: &[Edit],
+        coalesce: bool,
+        cursor_before: &[Selection],
+    ) -> Result<(Vec<ContentChange>, Vec<Option<Position>>), EditError> {
+        let mut ends = vec![None; edits.len()];
         if edits.is_empty() {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), ends));
         }
         let before_eol = self.eol();
         let (ops, touching) = self.prepare_ops(edits)?;
+        let merged = ops.len() >= 1000;
         let ops = self.reduce(ops);
+        // Monaco's `applyEdits` notes, before the edit, the start line of each auto whitespace insertion.
+        // `None` means that line has text on it, so it can never become a trim candidate.
+        let pending: Vec<(usize, Option<Vec<u16>>)> = ops
+            .iter()
+            .enumerate()
+            .filter(|(_, op)| op.auto_whitespace && op.range.is_empty())
+            .map(|(i, op)| {
+                let old = self
+                    .line_content_units(op.range.start.line)
+                    .unwrap_or_default();
+                (i, first_non_whitespace(&old).is_none().then_some(old))
+            })
+            .collect();
         let mut text_changes = self.inverse_changes(&ops, touching);
+        // Final offsets, as `inverse_changes` computes them: each operation starts where it ends up
+        // after the operations below it have changed the length of the text.
+        let mut final_starts = Vec::with_capacity(ops.len());
+        let mut delta: i64 = 0;
+        for op in &ops {
+            let buffer_len = self.value_in_range_units(op.range).len() as i64;
+            final_starts.push((
+                op.sort_index,
+                (op.range_offset as i64 + delta) as usize,
+                op.text.len(),
+            ));
+            delta += op.text.len() as i64 - buffer_len;
+        }
         // editStack.js orders the recorded changes by old position; the sort is stable.
         text_changes.sort_by_key(|c| c.old_position);
         let changes = self.do_apply(&ops);
         self.record(text_changes, before_eol, coalesce, cursor_before);
         self.redo_stack.clear();
         self.version_id += 1;
-        Ok(changes)
+        self.trim_auto_whitespace_lines = self.auto_whitespace_candidates(&pending, &final_starts);
+        if !merged {
+            for (index, start, len) in final_starts {
+                ends[index] = Some(self.position_at(start + len));
+            }
+        }
+        Ok((changes, ends))
+    }
+
+    /// `apply_edits_with_ends` for an edit that is pushed as an undoable operation, as Monaco's
+    /// `pushEditOperations` does. When the previous edit left whitespace-only lines and these edits do not
+    /// touch them, the whitespace is trimmed in the same operation, after the given edits.
+    pub fn push_edits_with_ends(
+        &mut self,
+        edits: &[Edit],
+        coalesce: bool,
+        cursor_before: &[Selection],
+    ) -> Result<(Vec<ContentChange>, Vec<Option<Position>>), EditError> {
+        let mut all = edits.to_vec();
+        if let Some(lines) = self.trim_auto_whitespace_lines.take() {
+            all.extend(self.trim_edits(edits, cursor_before, &lines));
+        }
+        self.apply_edits_with_ends(&all, coalesce, cursor_before)
+    }
+
+    /// Monaco's `_pushEditOperations` trim step. A line is trimmed only when every edit that touches it is an
+    /// insertion of a new line just after it, or just before it. The edits must also be near every cursor.
+    fn trim_edits(
+        &self,
+        edits: &[Edit],
+        cursor_before: &[Selection],
+        lines: &[usize],
+    ) -> Vec<Edit> {
+        let incoming: Vec<Range> = edits.iter().map(|e| self.validate_range(e.range)).collect();
+        let near = cursor_before.iter().all(|sel| {
+            let s = sel.range();
+            incoming
+                .iter()
+                .any(|r| !(r.start.line > s.end.line) && !(s.start.line > r.end.line))
+        });
+        if !near {
+            return Vec::new();
+        }
+        let newline = u16::from(b'\n');
+        let mut trims = Vec::new();
+        for &line in lines {
+            let Some(max_column) = self.line_max_column(line) else {
+                continue;
+            };
+            let allowed = edits.iter().zip(&incoming).all(|(edit, r)| {
+                if line < r.start.line || line > r.end.line {
+                    return true;
+                }
+                if line == r.start.line
+                    && r.start.column == max_column
+                    && r.is_empty()
+                    && edit.text.first() == Some(&newline)
+                {
+                    return true;
+                }
+                line == r.start.line
+                    && r.start.column == 1
+                    && r.is_empty()
+                    && edit.text.last() == Some(&newline)
+            });
+            if allowed {
+                trims.push(Edit::new(
+                    Range::new(Position::new(line, 1), Position::new(line, max_column)),
+                    "",
+                ));
+            }
+        }
+        trims
+    }
+
+    /// Monaco's trim candidates, from `applyEdits`, taken after the edit. `pending` holds, for each auto
+    /// whitespace insertion, its operation index and the start line before the edit. Every line that the
+    /// inserted text spans is a candidate. The start line is a candidate only when it had no text before.
+    /// A candidate is kept when it is still whitespace-only and has changed.
+    fn auto_whitespace_candidates(
+        &self,
+        pending: &[(usize, Option<Vec<u16>>)],
+        final_starts: &[(usize, usize, usize)],
+    ) -> Option<Vec<usize>> {
+        let mut candidates: Vec<(usize, Vec<u16>)> = Vec::new();
+        for (op, old) in pending {
+            let (_, start, len) = final_starts[*op];
+            let first = self.position_at(start).line;
+            let last = self.position_at(start + len).line;
+            for line in first..=last {
+                if line != first {
+                    candidates.push((line, Vec::new()));
+                } else if let Some(old) = old {
+                    candidates.push((line, old.clone()));
+                }
+            }
+        }
+        if candidates.is_empty() {
+            return None;
+        }
+        // Monaco sorts the candidates descending by line; a stable sort keeps the first of each line.
+        candidates.sort_by_key(|c| std::cmp::Reverse(c.0));
+        let mut lines = Vec::new();
+        for (i, (line, prev)) in candidates.iter().enumerate() {
+            if i > 0 && candidates[i - 1].0 == *line {
+                continue;
+            }
+            let content = self.line_content_units(*line).unwrap_or_default();
+            if content.is_empty() || content == *prev || first_non_whitespace(&content).is_some() {
+                continue;
+            }
+            lines.push(*line);
+        }
+        Some(lines)
     }
 
     /// Monaco's `PieceTreeTextBuffer.applyEdits` preparation: each range is validated, the text is
@@ -381,6 +550,7 @@ impl TextModel {
                     sort_index: i,
                     range_offset,
                     range_length,
+                    auto_whitespace: e.auto_whitespace,
                 }
             })
             .collect();
@@ -426,12 +596,14 @@ impl TextModel {
         }
         let range_offset = self.offset_at(entire.start);
         let range_length = self.offset_at(entire.end) - range_offset;
+        // Monaco's `_reduceOperations` builds a plain operation, so the merged edit is not auto whitespace.
         vec![Op {
             range: entire,
             text,
             sort_index: 0,
             range_offset,
             range_length,
+            auto_whitespace: false,
         }]
     }
 
@@ -495,6 +667,7 @@ impl TextModel {
     /// Replaces the whole document. This clears undo and redo history, as Monaco's `setValue` does.
     /// The text is built into a new piece tree, so the EOL is detected from the new text.
     pub fn set_value_units(&mut self, text: &[u16]) -> ContentChange {
+        self.trim_auto_whitespace_lines = None;
         let text = builder_input(text);
         let end = self.end_position();
         let full = Range::new(Position::new(1, 1), end);
@@ -554,6 +727,7 @@ impl TextModel {
                     self.position_at(c.new_end()),
                 ),
                 text: history_text(&c.old_text),
+                auto_whitespace: false,
             })
             .collect();
         let changes = self.apply_undo_redo(&edits, entry.before_eol);
@@ -579,6 +753,7 @@ impl TextModel {
                     self.position_at(c.old_end()),
                 ),
                 text: history_text(&c.new_text),
+                auto_whitespace: false,
             })
             .collect();
         let changes = self.apply_undo_redo(&edits, entry.after_eol);
@@ -596,6 +771,8 @@ impl TextModel {
     /// to the one the entry records. A change of EOL normalises the whole document and is reported as
     /// one change covering it.
     fn apply_undo_redo(&mut self, edits: &[Edit], eol: Eol) -> Vec<ContentChange> {
+        // Monaco's `_doApplyEdits` takes the candidates of this batch, which has none.
+        self.trim_auto_whitespace_lines = None;
         // Edits built from a valid history cannot overlap, so the preparation cannot fail here.
         let (ops, _) = self
             .prepare_ops(edits)
@@ -672,6 +849,7 @@ struct Op {
     sort_index: usize,
     range_offset: usize,
     range_length: usize,
+    auto_whitespace: bool,
 }
 
 /// Re-maps selections through a sequence of changes, in the order they were applied.
@@ -690,6 +868,29 @@ fn history_text(units: &[u16]) -> Vec<u16> {
         Some(&0xFEFF) | Some(&0xFFFE) => units.to_vec(),
         _ => String::from_utf16_lossy(units).encode_utf16().collect(),
     }
+}
+
+/// Index of the first unit that is not JavaScript whitespace (`\s`), as Monaco's `firstNonWhitespaceIndex`.
+fn first_non_whitespace(units: &[u16]) -> Option<usize> {
+    units.iter().position(|&u| !is_js_whitespace(u))
+}
+
+/// JavaScript's `\s`: the white space and line terminator code points that `String.prototype.trim` removes.
+fn is_js_whitespace(u: u16) -> bool {
+    matches!(
+        u,
+        0x0009..=0x000D
+            | 0x0020
+            | 0x00A0
+            | 0x1680
+            | 0x2000..=0x200A
+            | 0x2028
+            | 0x2029
+            | 0x202F
+            | 0x205F
+            | 0x3000
+            | 0xFEFF
+    )
 }
 
 fn is_high_surrogate(u: u16) -> bool {

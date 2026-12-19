@@ -39,9 +39,11 @@ async function main() {
       for (let i = 0; i < monaco.steps.length; i++) {
         const a = monaco.steps[i];
         const b = rustaco.steps[i];
-        const same = JSON.stringify(a.selections) === JSON.stringify(b.selections) && a.threw === b.threw;
+        const same = JSON.stringify(a.selections) === JSON.stringify(b.selections) && a.threw === b.threw
+          && a.value === b.value;
         if (!same) {
-          problems.push(`step ${i + 1} (${a.step}): monaco=${JSON.stringify(a.selections)} rustaco=${JSON.stringify(b.selections)}${a.threw || b.threw ? ` threw monaco=${a.threw} rustaco=${b.threw}` : ''}`);
+          const what = a.value !== b.value ? `value: monaco=${JSON.stringify(a.value)} rustaco=${JSON.stringify(b.value)}` : '';
+          problems.push(`step ${i + 1} (${a.step}): monaco=${JSON.stringify(a.selections)} rustaco=${JSON.stringify(b.selections)} ${what}${a.threw || b.threw ? ` threw monaco=${a.threw} rustaco=${b.threw}` : ''}`);
           break;
         }
       }

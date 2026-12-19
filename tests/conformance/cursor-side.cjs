@@ -8,7 +8,7 @@ const selectionsOf = (e) => e.getSelections().map((s) => [
 
 function runCursorCase(c) {
   const e = new RustacoEditor(c.initial);
-  const initial = selectionsOf(e);
+  const initial = { selections: selectionsOf(e), value: e.getValue() };
   const steps = [];
   for (const step of c.steps) {
     let threw = false;
@@ -17,13 +17,20 @@ function runCursorCase(c) {
         e.setSelections(step.selections.map(([al, ac, pl, pc]) => ({
           selectionStartLineNumber: al, selectionStartColumn: ac, positionLineNumber: pl, positionColumn: pc,
         })));
+      } else if (step.do === 'type') {
+        e.typeKeyboard(step.text);
+      } else if (step.do === 'delete') {
+        if (step.dir === 'left') e.deleteLeft();
+        else e.deleteRight();
       } else {
         e.runCursorCommand(step.id, !!step.select);
       }
     } catch {
       threw = true;
     }
-    steps.push({ step: step.do === 'cmd' ? step.id + (step.select ? ' (select)' : '') : 'select', threw, selections: selectionsOf(e) });
+    const label = step.do === 'cmd' ? step.id + (step.select ? ' (select)' : '')
+      : step.do === 'type' ? `type ${JSON.stringify(step.text)}` : step.do === 'delete' ? `delete ${step.dir}` : 'select';
+    steps.push({ step: label, threw, selections: selectionsOf(e), value: e.getValue() });
   }
   return { name: c.name, initial, steps };
 }

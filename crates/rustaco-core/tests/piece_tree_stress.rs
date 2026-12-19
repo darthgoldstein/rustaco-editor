@@ -186,6 +186,7 @@ fn piece_tree_matches_naive_reference_under_random_edits() {
                 .map(|(r, t)| Edit {
                     range: *r,
                     text: t.clone(),
+                    auto_whitespace: false,
                 })
                 .collect();
             model

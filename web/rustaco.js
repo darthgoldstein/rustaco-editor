@@ -362,7 +362,7 @@ export class StandaloneEditor {
     this.#assertAlive();
     switch (handlerId) {
       case 'type':
-        return this.#run(() => this.#core.typeText(payload?.text ?? ''), source);
+        return this.#run(() => (source === 'keyboard' ? this.#core.typeKeyboard(payload?.text ?? '') : this.#core.typeText(payload?.text ?? '')), source);
       case 'deleteLeft':
         return this.#run(() => this.#core.deleteLeft(), source);
       case 'deleteRight':
@@ -955,11 +955,11 @@ export class StandaloneEditor {
     } else {
       switch (e.key) {
         case 'Enter':
-          this.#run(() => this.#core.typeText('\n'), 'keyboard');
+          this.#run(() => this.#core.typeKeyboard('\n'), 'keyboard');
           break;
         case 'Tab':
           if (!shift && !this.#options.readOnly) {
-            this.#run(() => this.#core.typeText('\t'), 'keyboard');
+            this.#run(() => this.#core.typeKeyboard('\t'), 'keyboard');
           }
           break;
         case 'Backspace':
@@ -980,7 +980,7 @@ export class StandaloneEditor {
     if (e.isComposing) return;
     const text = this.#input.value;
     this.#input.value = '';
-    if (text) this.#run(() => this.#core.typeText(text), 'keyboard');
+    if (text) this.#run(() => this.#core.typeKeyboard(text), 'keyboard');
   }
 
   #onCopy(e) {
@@ -1001,7 +1001,7 @@ export class StandaloneEditor {
   #onPaste(e) {
     e.preventDefault();
     const text = e.clipboardData?.getData('text/plain');
-    if (text) this.#run(() => this.#core.typeText(text), 'keyboard');
+    if (text) this.#run(() => this.#core.typeKeyboard(text), 'keyboard');
   }
 }
 
