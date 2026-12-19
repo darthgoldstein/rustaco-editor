@@ -11,6 +11,7 @@ use std::fmt;
 
 use crate::piece_tree::{normalize_breaks, PieceTree};
 use crate::position::{Position, Range, Selection};
+use crate::text_change::{compress_consecutive_text_changes, TextChange};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Eol {
@@ -98,12 +99,13 @@ impl fmt::Display for EditError {
 
 impl std::error::Error for EditError {}
 
+/// One undo entry, shaped like Monaco's `SingleModelEditStackElement`: text changes in offset form,
+/// the EOL before and after, and the cursor states.
 #[derive(Debug, Clone)]
 struct HistoryEntry {
-    /// Edits in the order they were applied.
-    forward: Vec<Edit>,
-    /// Inverse of each applied edit, in the same order as `forward`.
-    inverse: Vec<Edit>,
+    changes: Vec<TextChange>,
+    before_eol: Eol,
+    after_eol: Eol,
     cursor_before: Vec<Selection>,
     cursor_after: Vec<Selection>,
 }
@@ -336,12 +338,9 @@ impl TextModel {
         }
     }
 
-    /// Applies a batch of edits as one operation.
-    ///
-    /// Edits must not overlap. Returns the changes in the order they were
-    /// applied. `cursor_before` is stored with the undo entry so that undo can
-    /// restore it. When `coalesce` is true and the previous edit was also
-    /// coalescing, this batch joins the previous undo entry.
+    /// Applies a batch of edits as one operation, as Monaco's `EditStack.pushEditOperation` does:
+    /// `applyEdits` computes the inverse text changes against the document before the edit, the edit is
+    /// applied bottom-up, and the text changes are recorded in the current undo entry.
     pub fn apply_edits(
         &mut self,
         edits: &[Edit],
@@ -351,55 +350,146 @@ impl TextModel {
         if edits.is_empty() {
             return Ok(Vec::new());
         }
+        let before_eol = self.eol();
+        let (ops, touching) = self.prepare_ops(edits)?;
+        let ops = self.reduce(ops);
+        let mut text_changes = self.inverse_changes(&ops, touching);
+        // editStack.js orders the recorded changes by old position; the sort is stable.
+        text_changes.sort_by_key(|c| c.old_position);
+        let changes = self.do_apply(&ops);
+        self.record(text_changes, before_eol, coalesce, cursor_before);
+        self.redo_stack.clear();
+        self.version_id += 1;
+        Ok(changes)
+    }
 
-        // Monaco's PieceTreeTextBuffer.applyEdits: validate, sort ascending by range end (then start,
-        // then input index), reject any range that starts before the previous one ends, then apply
-        // bottom-up. Touching ranges are allowed.
-        let mut ordered: Vec<(usize, Edit)> = edits
+    /// Monaco's `PieceTreeTextBuffer.applyEdits` preparation: each range is validated, the text is
+    /// normalised to the buffer EOL, and the operations are sorted ascending. Overlapping ranges are
+    /// rejected. Returns the operations and whether any two touch.
+    fn prepare_ops(&self, edits: &[Edit]) -> Result<(Vec<Op>, bool), EditError> {
+        let mut ops: Vec<Op> = edits
             .iter()
             .enumerate()
             .map(|(i, e)| {
                 let (range, text) = self.validate_edit(e.range, &e.text);
-                (i, Edit { range, text })
+                let text = normalize_breaks(&text, self.tree.eol());
+                let range_offset = self.offset_at(range.start);
+                let range_length = self.offset_at(range.end) - range_offset;
+                Op {
+                    range,
+                    text,
+                    sort_index: i,
+                    range_offset,
+                    range_length,
+                }
             })
             .collect();
-        ordered.sort_by(|(ia, a), (ib, b)| {
+        ops.sort_by(|a, b| {
             a.range
                 .end
                 .cmp(&b.range.end)
                 .then(a.range.start.cmp(&b.range.start))
-                .then(ia.cmp(ib))
+                .then(a.sort_index.cmp(&b.sort_index))
         });
-        for pair in ordered.windows(2) {
-            if pair[1].1.range.start < pair[0].1.range.end {
+        let mut touching = false;
+        for pair in ops.windows(2) {
+            if pair[1].range.start < pair[0].range.end {
                 return Err(EditError::Overlapping {
-                    first: pair[0].1.range,
-                    second: pair[1].1.range,
+                    first: pair[0].range,
+                    second: pair[1].range,
                 });
             }
+            if pair[1].range.start == pair[0].range.end {
+                touching = true;
+            }
         }
-        // Monaco skips an empty-range, empty-text operation entirely: no change, no inverse.
-        let ordered: Vec<Edit> = ordered
-            .into_iter()
-            .map(|(_, e)| e)
-            .filter(|e| !(e.range.start == e.range.end && e.text.is_empty()))
-            .collect();
+        Ok((ops, touching))
+    }
 
-        let mut changes = Vec::with_capacity(ordered.len());
-        let mut forward = Vec::with_capacity(ordered.len());
-        let mut inverse = Vec::with_capacity(ordered.len());
-        // Bottom-up, the reverse of the ascending order, as Monaco's _doApplyEdits does.
-        for edit in ordered.iter().rev() {
-            let (change, inv) = self.replace_range(edit.range, &edit.text);
-            forward.push(edit.clone());
-            inverse.push(inv);
-            changes.push(change);
+    /// Monaco's `_reduceOperations`: from 1,000 operations on, they collapse into one edit that spans
+    /// the whole range and carries the text between them.
+    fn reduce(&self, ops: Vec<Op>) -> Vec<Op> {
+        if ops.len() < 1000 {
+            return ops;
         }
+        let first = ops[0].range;
+        let last = ops[ops.len() - 1].range;
+        let entire = Range::new(first.start, last.end);
+        let mut text = Vec::new();
+        let mut last_end = first.start;
+        for op in &ops {
+            text.extend(self.value_in_range_units(Range::new(last_end, op.range.start)));
+            if !op.text.is_empty() {
+                text.extend_from_slice(&op.text);
+            }
+            last_end = op.range.end;
+        }
+        let range_offset = self.offset_at(entire.start);
+        let range_length = self.offset_at(entire.end) - range_offset;
+        vec![Op {
+            range: entire,
+            text,
+            sort_index: 0,
+            range_offset,
+            range_length,
+        }]
+    }
 
-        self.record(forward, inverse, coalesce, cursor_before);
-        self.redo_stack.clear();
-        self.version_id += 1;
-        Ok(changes)
+    /// Monaco's `applyEdits` inverse computation, taken before any operation is applied. Each change
+    /// records the old text, and the new position is shifted by the net length of earlier operations.
+    fn inverse_changes(&self, ops: &[Op], touching: bool) -> Vec<TextChange> {
+        let mut delta: i64 = 0;
+        let mut out: Vec<(usize, TextChange)> = Vec::with_capacity(ops.len());
+        for op in ops {
+            let buffer_text = self.value_in_range_units(op.range);
+            let reverse_offset = (op.range_offset as i64 + delta) as usize;
+            delta += op.text.len() as i64 - buffer_text.len() as i64;
+            out.push((
+                op.sort_index,
+                TextChange::new(
+                    op.range_offset,
+                    buffer_text,
+                    reverse_offset,
+                    op.text.clone(),
+                ),
+            ));
+        }
+        if !touching {
+            out.sort_by_key(|(i, _)| *i);
+        }
+        out.into_iter().map(|(_, c)| c).collect()
+    }
+
+    /// Monaco's `_doApplyEdits`: operations are applied from the bottom up, and each one that does
+    /// anything yields a content change. Empty operations are skipped.
+    fn do_apply(&mut self, ops: &[Op]) -> Vec<ContentChange> {
+        let mut order: Vec<&Op> = ops.iter().collect();
+        order.sort_by(|a, b| {
+            b.range
+                .end
+                .cmp(&a.range.end)
+                .then(b.range.start.cmp(&a.range.start))
+                .then(b.sort_index.cmp(&a.sort_index))
+        });
+        let mut changes = Vec::with_capacity(order.len());
+        for op in order {
+            if op.range.start == op.range.end && op.text.is_empty() {
+                continue;
+            }
+            self.tree
+                .delete(op.range_offset as i64, op.range_length as i64);
+            if !op.text.is_empty() {
+                self.tree.insert(op.range_offset as i64, &op.text, true);
+            }
+            changes.push(ContentChange {
+                range: op.range,
+                range_offset: op.range_offset,
+                range_length: op.range_length,
+                text: op.text.clone(),
+                inserted_end: end_after(op.range.start, &op.text),
+            });
+        }
+        changes
     }
 
     /// Replaces the whole document. This clears undo and redo history, as Monaco's `setValue` does.
@@ -451,14 +541,22 @@ impl TextModel {
         !self.redo_stack.is_empty()
     }
 
+    /// Undo, as Monaco's `SingleModelEditStackElement.undo`: each recorded change becomes an edit from
+    /// its new range back to its old text. All ranges are read before any edit is applied.
     pub fn undo(&mut self) -> Option<HistoryResult> {
         let entry = self.undo_stack.pop()?;
-        let mut changes = Vec::with_capacity(entry.inverse.len());
-        for inv in entry.inverse.iter().rev() {
-            let (range, text) = self.validate_edit(inv.range, &inv.text);
-            let (change, _) = self.replace_range(range, &text);
-            changes.push(change);
-        }
+        let edits: Vec<Edit> = entry
+            .changes
+            .iter()
+            .map(|c| Edit {
+                range: Range::new(
+                    self.position_at(c.new_position),
+                    self.position_at(c.new_end()),
+                ),
+                text: c.old_text.clone(),
+            })
+            .collect();
+        let changes = self.apply_undo_redo(&edits, entry.before_eol);
         self.break_coalescing = true;
         self.version_id += 1;
         let selections = entry.cursor_before.clone();
@@ -469,14 +567,21 @@ impl TextModel {
         })
     }
 
+    /// Redo, the counterpart of `undo`: each change becomes an edit from its old range to its new text.
     pub fn redo(&mut self) -> Option<HistoryResult> {
         let entry = self.redo_stack.pop()?;
-        let mut changes = Vec::with_capacity(entry.forward.len());
-        for edit in &entry.forward {
-            let (range, text) = self.validate_edit(edit.range, &edit.text);
-            let (change, _) = self.replace_range(range, &text);
-            changes.push(change);
-        }
+        let edits: Vec<Edit> = entry
+            .changes
+            .iter()
+            .map(|c| Edit {
+                range: Range::new(
+                    self.position_at(c.old_position),
+                    self.position_at(c.old_end()),
+                ),
+                text: c.new_text.clone(),
+            })
+            .collect();
+        let changes = self.apply_undo_redo(&edits, entry.after_eol);
         self.break_coalescing = true;
         self.version_id += 1;
         let selections = entry.cursor_after.clone();
@@ -487,22 +592,53 @@ impl TextModel {
         })
     }
 
+    /// Monaco's `_applyUndoRedoEdits`: the edits are applied as an ordinary batch, then the EOL is set
+    /// to the one the entry records. A change of EOL normalises the whole document and is reported as
+    /// one change covering it.
+    fn apply_undo_redo(&mut self, edits: &[Edit], eol: Eol) -> Vec<ContentChange> {
+        // Edits built from a valid history cannot overlap, so the preparation cannot fail here.
+        let (ops, _) = self
+            .prepare_ops(edits)
+            .expect("history edits do not overlap");
+        let ops = self.reduce(ops);
+        let mut changes = self.do_apply(&ops);
+        if self.eol() != eol {
+            let end = self.end_position();
+            let old_length = self.offset_at(end);
+            self.tree.normalize_eol(eol.as_str());
+            changes.push(ContentChange {
+                range: Range::new(Position::new(1, 1), end),
+                range_offset: 0,
+                range_length: old_length,
+                text: self.value_units(),
+                inserted_end: end,
+            });
+        }
+        changes
+    }
+
+    /// Monaco's `EditStack._getOrCreateEditStackElement` and `SingleModelEditStackData.append`. The
+    /// changes join the last entry when it may be appended to, and otherwise start a new entry.
     fn record(
         &mut self,
-        forward: Vec<Edit>,
-        inverse: Vec<Edit>,
+        text_changes: Vec<TextChange>,
+        before_eol: Eol,
         coalesce: bool,
         cursor_before: &[Selection],
     ) {
         let merge = coalesce && !self.break_coalescing && !self.undo_stack.is_empty();
+        let after_eol = self.eol();
         if merge {
             let last = self.undo_stack.last_mut().expect("checked non-empty");
-            last.forward.extend(forward);
-            last.inverse.extend(inverse);
+            if !text_changes.is_empty() {
+                last.changes = compress_consecutive_text_changes(&last.changes, &text_changes);
+            }
+            last.after_eol = after_eol;
         } else {
             self.undo_stack.push(HistoryEntry {
-                forward,
-                inverse,
+                changes: text_changes,
+                before_eol,
+                after_eol,
                 cursor_before: cursor_before.to_vec(),
                 cursor_after: cursor_before.to_vec(),
             });
@@ -525,36 +661,17 @@ impl TextModel {
         }
         (range, text)
     }
+}
 
-    /// Performs one replacement without recording history, as Monaco's `_doApplyEdits` does for one
-    /// operation: delete the old offsets, then insert the text normalised to the document's EOL.
-    /// Returns the change and the edit that would undo it.
-    fn replace_range(&mut self, range: Range, text: &[u16]) -> (ContentChange, Edit) {
-        let range = self.validate_range(range);
-        let range_offset = self.offset_at(range.start);
-        let range_length = self.offset_at(range.end) - range_offset;
-        let old_text = self.value_in_range_units(range);
-
-        let text = normalize_breaks(text, self.tree.eol());
-        self.tree.delete(range_offset as i64, range_length as i64);
-        if !text.is_empty() {
-            self.tree.insert(range_offset as i64, &text, true);
-        }
-        let inserted_end = end_after(range.start, &text);
-
-        let change = ContentChange {
-            range,
-            range_offset,
-            range_length,
-            text,
-            inserted_end,
-        };
-        let inverse = Edit {
-            range: Range::new(range.start, inserted_end),
-            text: old_text,
-        };
-        (change, inverse)
-    }
+/// One operation of a batch, prepared against the document before the batch is applied.
+#[derive(Debug, Clone)]
+struct Op {
+    range: Range,
+    /// Text normalised to the buffer EOL.
+    text: Vec<u16>,
+    sort_index: usize,
+    range_offset: usize,
+    range_length: usize,
 }
 
 /// Re-maps selections through a sequence of changes, in the order they were applied.

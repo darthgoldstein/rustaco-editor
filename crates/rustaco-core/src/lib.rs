@@ -8,6 +8,7 @@ mod editor;
 mod model;
 mod piece_tree;
 mod position;
+mod text_change;
 
 pub use editor::{Editor, Movement};
 pub use model::{
