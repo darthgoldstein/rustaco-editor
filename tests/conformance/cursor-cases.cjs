@@ -10,7 +10,7 @@ const MOVES = ['cursorLeft', 'cursorRight', 'cursorUp', 'cursorDown', 'cursorHom
   'cursorWordStartLeft', 'cursorWordEndLeft', 'cursorWordLeft', 'cursorWordAccessibilityLeft',
   'cursorWordStartRight', 'cursorWordEndRight', 'cursorWordRight', 'cursorWordAccessibilityRight',
   'cursorWordPartLeft', 'cursorWordPartRight'];
-const OTHERS = ['tab', 'outdent', 'editor.action.selectAll', 'cancelSelection', 'removeSecondaryCursors',
+const OTHERS = ['tab', 'outdent', 'undo', 'redo', 'editor.action.selectAll', 'cancelSelection', 'removeSecondaryCursors',
   'editor.action.insertCursorAbove', 'editor.action.insertCursorBelow'];
 
 // Small deterministic PRNG (mulberry32), so every run generates the same cases.
@@ -305,7 +305,34 @@ const indentCases = [
   },
 ];
 
-const cursorCases = [...fixed, ...typingCases, ...indentCases];
+// Undo and redo restore the selections from before the edit and from after it, as Monaco's edit stack does.
+const historyCases = [
+  {
+    name: 'undo and redo restore the cursor after coalesced typing',
+    initial: 'abc',
+    steps: [{ do: 'select', selections: [[1, 2, 1, 2]] }, { do: 'type', text: 'xy' }, { do: 'type', text: ' ' },
+      { do: 'type', text: 'z' }, { do: 'cmd', id: 'undo' }, { do: 'cmd', id: 'redo' }, { do: 'cmd', id: 'undo' }],
+  },
+  {
+    name: 'undo restores several cursors after a multi-cursor delete',
+    initial: 'one\ntwo\nthree',
+    steps: [{ do: 'select', selections: [[1, 2, 1, 2], [2, 3, 2, 3], [3, 1, 3, 4]] }, { do: 'delete', dir: 'left' },
+      { do: 'cmd', id: 'undo' }, { do: 'cmd', id: 'redo' }],
+  },
+  {
+    name: 'undo after tab and redo after undo of a selection',
+    initial: 'one\ntwo',
+    steps: [{ do: 'select', selections: [[1, 1, 2, 4]] }, { do: 'cmd', id: 'tab' }, { do: 'cmd', id: 'undo' },
+      { do: 'cmd', id: 'redo' }],
+  },
+  {
+    name: 'undo with nothing to undo leaves the cursor alone',
+    initial: 'abc',
+    steps: [{ do: 'select', selections: [[1, 3, 1, 3]] }, { do: 'cmd', id: 'undo' }, { do: 'cmd', id: 'redo' }],
+  },
+];
+
+const cursorCases = [...fixed, ...typingCases, ...indentCases, ...historyCases];
 function randomCursorCases(seed, count) {
   const out = [];
   for (let i = 0; i < count; i++) out.push(randomCase(seed + i));

@@ -21,6 +21,67 @@ use crate::model::{Edit, TextModel};
 use crate::position::{Position, Range, Selection};
 use crate::tracking::Stickiness;
 
+/// Monaco's `EditOperationType`: the kind of the last cursor operation. It decides where undo stops go,
+/// so consecutive keystrokes of one kind share an undo step.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum OpType {
+    #[default]
+    Other,
+    DeletingLeft,
+    DeletingRight,
+    TypingOther,
+    TypingFirstSpace,
+    TypingConsecutiveSpace,
+}
+
+impl OpType {
+    fn is_typing(self) -> bool {
+        matches!(
+            self,
+            OpType::TypingOther | OpType::TypingFirstSpace | OpType::TypingConsecutiveSpace
+        )
+    }
+
+    /// Monaco's `normalizeOperationType`: both kinds of space are one kind.
+    fn normalized(self) -> OpType {
+        match self {
+            OpType::TypingConsecutiveSpace => OpType::TypingFirstSpace,
+            other => other,
+        }
+    }
+}
+
+/// Monaco's `getTypingOperation`: a single space is a first or consecutive space, anything else is
+/// `TypingOther`.
+pub(crate) fn typing_operation(typed: &str, prev: OpType) -> OpType {
+    if typed == " " {
+        if matches!(
+            prev,
+            OpType::TypingFirstSpace | OpType::TypingConsecutiveSpace
+        ) {
+            OpType::TypingConsecutiveSpace
+        } else {
+            OpType::TypingFirstSpace
+        }
+    } else {
+        OpType::TypingOther
+    }
+}
+
+/// Monaco's `shouldPushStackElementBetween`: whether an undo stop goes before an operation of kind `op`
+/// that follows one of kind `prev`.
+pub(crate) fn should_push_between(prev: OpType, op: OpType) -> bool {
+    if prev.is_typing() && !op.is_typing() {
+        // Always an undo stop before a non-typing operation.
+        return true;
+    }
+    if prev == OpType::TypingFirstSpace {
+        // `abc |d`: no undo stop. `abc  |d`: an undo stop.
+        return false;
+    }
+    prev.normalized() != op.normalized()
+}
+
 /// Where a command leaves the selection, as Monaco's `computeCursorState` decides it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum After {

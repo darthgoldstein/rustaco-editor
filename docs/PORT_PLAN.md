@@ -109,8 +109,8 @@ values, EOL, lines, offsets, positions, every `getValueInRange` pair over valid 
 changes of every step. The probe is exhaustive for each document: every offset, and every position including
 invalid ones.
 
-Current result: **339 of 339 value cases match** (`node tests/conformance/run.cjs`), and **3,034 of 3,034
-cursor cases match** (`node tests/conformance/cursor-run.cjs`, `CURSOR_COUNT=3000`; 434 cases at the default count). The value cases are 39
+Current result: **339 of 339 value cases match** (`node tests/conformance/run.cjs`), and **3,038 of 3,038
+cursor cases match** (`node tests/conformance/cursor-run.cjs`, `CURSOR_COUNT=3000`; 438 cases at the default count). The value cases are 39
 hand-written cases and 300 seeded random cases (seed 20240601).
 
 Cursor cases (`cursor-cases.cjs`, `cursor-page.html`, `cursor-side.cjs`) use a real `monaco.editor` instance as
@@ -138,10 +138,10 @@ drive the non-keyboard `type` path, which Monaco sends as one command for the wh
 check its shape. The harness language, `rustaco-conformance`, has no brackets, indentation rules or electric
 characters, so Monaco's electric character re-indent is not exercised (see milestone 3). Tab and outdent are covered by the indentation cases (a caret, a blank line, a selection within a line, a
 selection over several lines, a selection ending at column 1, and several cursors with tab-character
-indentation), and by the random steps. Not yet covered: cursor
-and selection state after undo or redo, paste, column selection, and the typing coalescing that
-Monaco's `getTypingOperation` decides across undo steps. The harness calls `pushStackElement` after every step,
-so the merging of consecutive edits into one undo step is also not exercised against Monaco yet.
+indentation), and by the random steps. Undo and redo are covered: the cursor and selection state after each, the undo
+grouping of typing (`getTypingOperation` and `shouldPushStackElementBetween`), and the undo stops that
+delete, tab and outdent set. The harness does not call `pushStackElement` between steps, so the merging
+of consecutive edits is exercised against Monaco. Not yet covered: paste and column selection.
 
 Piece-tree consistency has a separate randomised Rust test, `crates/rustaco-core/tests/piece_tree_stress.rs`,
 that compares the model against a naive reference document over many edits, including inserts above the
@@ -152,9 +152,9 @@ Additional gates to build, in order:
 
 1. **Fuzzing.** Random edit sequences over generated documents, with a fixed seed, compared step by step.
    Gates milestones 1 and 2. Started: `randomCases` covers text edits, invalid positions, setValue and
-   undo/redo over a small alphabet. Still to add: multi-cursor steps, documents longer than Monaco's buffer
-   chunk, operation lists of 1,000 or more edits (the `_reduceOperations` path), lone surrogates, and
-   cursor state after undo.
+   undo/redo over a small alphabet. Still to add: documents longer than Monaco's buffer
+   chunk, operation lists of 1,000 or more edits (the `_reduceOperations` path), and lone surrogates.
+   Multi-cursor steps and cursor state after undo are covered by the cursor harness.
 2. **API coverage.** One test for each declaration in `editor.api.d.ts`. The count of declarations with no
    test is reported, and must reach zero by milestone 7.
 3. **DOM snapshots and pixel screenshots** for rendering (section 4). Gates milestone 6.
@@ -196,8 +196,12 @@ divergences.
    - Tab and outdent, done (`indent.rs`, `tracking.rs`): `TabOperation`, `ShiftCommand` with and without tab
      stops, the stickiness rules of tracked selections (`nodeAcceptEdit`), and `_selectionStartColumnStaysPut`.
      A batch with a tracked operation is not reduced, as `_isTracked` requires.
-   - Slice C, open: paste (`PasteOperation`), column selection
-     (`cursorColumnSelection.js`), page moves, cursor state after undo and redo, and typing coalescing.
+   - Undo grouping and undo and redo cursor state, done (`editor.rs`, `edit_ops.rs`): `_prevEditOperationType`
+     is kept by the editor, and each keystroke, typed string and delete gets the undo stop Monaco gives it
+     (`shouldPushStackElementBetween`, `DeleteLeft` and `DeleteRight`). Tab and outdent push an undo stop
+     before and after, whether or not they change text. An outside change to the document (`setValue`, undo,
+     redo) resets the previous operation type.
+   - Slice C, open: paste (`PasteOperation`), column selection (`cursorColumnSelection.js`), and page moves.
    - Deferred by a named decision, each needing its own port before milestone 3 can close: grapheme
      clusters (`GraphemeIterator` in `common/core/` and `base/common/strings.js`, which decide
      `nextCharLength`, `prevCharLength` and visible-column widths for combining marks, ZWJ sequences and
@@ -241,7 +245,9 @@ is a judgement about scope, not a measured estimate. Each milestone gate records
   by majority of line breaks, re-detected by `setValue`; the single-CR builder quirk; `getPositionAt`
   inside a CRLF pair (D-1).
 - A virtualised browser layer with a hidden textarea for input. Browser e2e checks pass.
-- The conformance suite described in section 6: 339 of 339 value cases and 3,034 of 3,034 cursor cases matching (434 at the default count).
+- The conformance suite described in section 6: 339 of 339 value cases and 3,038 of 3,038 cursor cases matching (438 at the default count).
+- Undo grouping for typing, deletion, Tab and outdent, and undo and redo cursor state (milestone 3, slice C): the
+  operation-type rules of `cursorTypeEditOperations.js` and `cursorDeleteOperations.js`, in `edit_ops.rs` and `editor.rs`.
 - Word movement (milestone 3, slice B): `word.rs`, with the word and word-part commands.
 - Typing, deletion, Enter and the auto-whitespace trim (milestone 3, slice C): `edit_ops.rs` and the push path
   in `model.rs`, with the cursor placement of each edit.
@@ -265,8 +271,8 @@ Deliberate differences in `piece_tree.rs`, each of which does not change any res
 
 ## 10. Next step
 
-Milestone 3, slice C, open items: paste, column selection and page moves, then the cursor state
-after undo and redo, with a harness that compares it against Monaco. The electric character re-indent is the
+Milestone 3, slice C, open items: paste, column selection and page moves, each with a harness case that compares
+it against Monaco. Undo and redo cursor state is now compared by the harness. The electric character re-indent is the
 largest open divergence in the typing path and is listed as deferred in milestone 3; the harness keeps it out
 by using a language without electric characters, which has to be lifted when it is ported. Two small items for milestone 2 remain: harness cases for `pushEditOperations` runs without
 `pushStackElement` (the merging path), and the milestone 0 ported/pinned split.

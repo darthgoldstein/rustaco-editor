@@ -22,6 +22,8 @@ pub struct Editor {
     cursors: Cursors,
     config: CursorConfig,
     read_only: bool,
+    /// Monaco's `_prevEditOperationType`: the kind of the last cursor operation, which decides undo stops.
+    prev_op: edit_ops::OpType,
 }
 
 impl Editor {
@@ -36,6 +38,7 @@ impl Editor {
             cursors: Cursors::default(),
             config: CursorConfig::default(),
             read_only: false,
+            prev_op: edit_ops::OpType::Other,
         }
     }
 
@@ -83,6 +86,7 @@ impl Editor {
     /// `set_value` for UTF-16 code units.
     pub fn set_value_units(&mut self, text: &[u16]) -> ContentChange {
         self.cursors = Cursors::default();
+        self.prev_op = edit_ops::OpType::Other;
         self.model.set_value_units(text)
     }
 
@@ -108,10 +112,11 @@ impl Editor {
 
     /// `type_text` for UTF-16 code units, which keeps lone surrogates intact.
     pub fn type_units(&mut self, text: &[u16]) -> Result<Vec<ContentChange>, EditError> {
-        // Plain text coalesces into the current undo step, and whitespace starts a new one.
-        let coalesce = !units_to_string(text).contains(char::is_whitespace);
+        // Monaco's `typeWithoutInterceptors`: one operation, typed as a whole.
         let commands = edit_ops::replace_commands(&self.cursors.selections(), text);
-        self.execute_replace_commands(commands, coalesce)
+        let op = edit_ops::typing_operation(&units_to_string(text), self.prev_op);
+        let push_before = edit_ops::should_push_between(self.prev_op, op);
+        self.execute_with_undo_stop(commands, op, push_before)
     }
 
     /// Types `text` as a keyboard `type` does: one code point at a time, so each character is its own edit,
@@ -136,11 +141,15 @@ impl Editor {
                 1
             };
             let ch = &text[offset..offset + len];
-            // Whitespace is ASCII or a non-ASCII space; a lone surrogate is never whitespace, so the lossy
-            // form gives the same answer.
-            let coalesce = !units_to_string(ch).contains(char::is_whitespace);
             let commands = edit_ops::replace_commands(&self.cursors.selections(), ch);
-            changes.extend(self.execute_replace_commands(commands, coalesce)?);
+            // A line break is Monaco's `EnterOperation`, which always starts an undo stop.
+            let (op, push_before) = if ch == [0x000A] {
+                (edit_ops::OpType::TypingOther, true)
+            } else {
+                let op = edit_ops::typing_operation(&units_to_string(ch), self.prev_op);
+                (op, edit_ops::should_push_between(self.prev_op, op))
+            };
+            changes.extend(self.execute_with_undo_stop(commands, op, push_before)?);
             offset += len;
         }
         Ok(changes)
@@ -148,16 +157,37 @@ impl Editor {
 
     /// Deletes the selected text, or the character before each caret, as Monaco's `deleteLeft` does.
     pub fn delete_left(&mut self) -> Result<Vec<ContentChange>, EditError> {
+        self.ensure_writable()?;
         let commands =
             edit_ops::delete_left_commands(&self.model, &self.config, &self.cursors.selections());
-        self.execute_replace_commands(commands, false)
+        let push_before = self.prev_op != edit_ops::OpType::DeletingLeft || spans_lines(&commands);
+        self.execute_with_undo_stop(commands, edit_ops::OpType::DeletingLeft, push_before)
     }
 
     /// Deletes the selected text, or the character after each caret, as Monaco's `deleteRight` does.
     pub fn delete_right(&mut self) -> Result<Vec<ContentChange>, EditError> {
+        self.ensure_writable()?;
         let commands =
             edit_ops::delete_right_commands(&self.model, &self.config, &self.cursors.selections());
-        self.execute_replace_commands(commands, false)
+        let push_before = self.prev_op != edit_ops::OpType::DeletingRight || spans_lines(&commands);
+        self.execute_with_undo_stop(commands, edit_ops::OpType::DeletingRight, push_before)
+    }
+
+    /// Runs one typing or deleting operation as Monaco's `_executeEditOperation` does: an undo stop goes first
+    /// when `push_before`, the edit merges into the open undo step, and `op` is recorded for the next keystroke.
+    fn execute_with_undo_stop(
+        &mut self,
+        commands: Vec<Option<Edit>>,
+        op: edit_ops::OpType,
+        push_before: bool,
+    ) -> Result<Vec<ContentChange>, EditError> {
+        self.ensure_writable()?;
+        if push_before {
+            self.model.push_stack_element();
+        }
+        let changes = self.execute_replace_commands(commands, true)?;
+        self.prev_op = op;
+        Ok(changes)
     }
 
     /// Runs one `ReplaceCommand` per cursor (`None` for a cursor with nothing to do), as `execute_commands`.
@@ -293,14 +323,26 @@ impl Editor {
     pub fn tab(&mut self) -> Result<Vec<ContentChange>, EditError> {
         self.ensure_writable()?;
         let plans = indent::tab_plans(&self.model, &self.config, &self.cursors.selections());
-        self.execute_commands(plans, false)
+        self.execute_between_undo_stops(plans)
     }
 
     /// Monaco's Outdent command (`CoreEditingCommands.Outdent`), with the same undo stops as `tab`.
     pub fn outdent(&mut self) -> Result<Vec<ContentChange>, EditError> {
         self.ensure_writable()?;
         let plans = indent::outdent_plans(&self.model, &self.config, &self.cursors.selections());
-        self.execute_commands(plans, false)
+        self.execute_between_undo_stops(plans)
+    }
+
+    /// Runs a command with an undo stop before and after it, as Monaco's `Tab` and `Outdent` do. The stops
+    /// are explicit, so they hold even when the command changes nothing.
+    fn execute_between_undo_stops(
+        &mut self,
+        plans: Vec<Option<CommandPlan>>,
+    ) -> Result<Vec<ContentChange>, EditError> {
+        self.model.push_stack_element();
+        let changes = self.execute_commands(plans, true);
+        self.model.push_stack_element();
+        changes
     }
 
     /// Applies explicit edits. Selections are re-mapped through the edits unless
@@ -385,6 +427,7 @@ impl Editor {
             changes,
             selections,
         } = self.model.undo()?;
+        self.prev_op = edit_ops::OpType::Other;
         self.set_selections(&selections);
         Some(changes)
     }
@@ -395,6 +438,7 @@ impl Editor {
             changes,
             selections,
         } = self.model.redo()?;
+        self.prev_op = edit_ops::OpType::Other;
         self.set_selections(&selections);
         Some(changes)
     }
@@ -453,4 +497,12 @@ fn tracked_selection(
             active: Position::new(start.line, initial_start_column),
         }
     }
+}
+
+/// Whether any command's range spans more than one line, which Monaco's delete operations treat as an undo stop.
+fn spans_lines(commands: &[Option<Edit>]) -> bool {
+    commands
+        .iter()
+        .flatten()
+        .any(|e| e.range.start.line != e.range.end.line)
 }

@@ -387,6 +387,14 @@ impl RustacoEditor {
         match id {
             "tab" => self.inner.tab().map(|_| ()).map_err(edit_error),
             "outdent" => self.inner.outdent().map(|_| ()).map_err(edit_error),
+            "undo" => {
+                self.inner.undo();
+                Ok(())
+            }
+            "redo" => {
+                self.inner.redo();
+                Ok(())
+            }
             _ => {
                 self.inner.run_cursor_command(parse_command(id)?, select);
                 Ok(())
