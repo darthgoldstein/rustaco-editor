@@ -6,9 +6,38 @@
 //! shape. Content changes match `IModelContentChange`. The JavaScript layer
 //! (see `web/rustaco.js`) owns event dispatch and rendering.
 
+use js_sys::{Array, JsString, Object, Reflect};
 use rustaco_core::{ContentChange, Edit, EditError, Editor, Movement, Position, Range, Selection};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
+use wasm_bindgen::JsCast;
+
+// Text crosses the boundary as JavaScript strings read and written by UTF-16 code unit, so a lone
+// surrogate in the document or in an edit arrives in JavaScript exactly as it was sent.
+
+fn js_units(s: &JsString) -> Vec<u16> {
+    (0..s.length()).map(|i| s.char_code_at(i) as u16).collect()
+}
+
+/// Builds a JavaScript string from code units. `fromCharCode` takes its units as call arguments, so
+/// a long document is converted in chunks to stay within the engine's argument limit.
+fn to_js_string(units: &[u16]) -> JsString {
+    const CHUNK: usize = 8192;
+    let mut out = JsString::from("");
+    for chunk in units.chunks(CHUNK) {
+        let piece = JsString::from_char_code(chunk);
+        out = out.concat(piece.as_ref());
+    }
+    out
+}
+
+/// Text of an optional JavaScript value: nullish is empty, anything else is converted with `String(v)`.
+fn js_text_units(v: &JsValue) -> Vec<u16> {
+    if v.is_undefined() || v.is_null() {
+        return Vec::new();
+    }
+    js_units(&JsString::from(v.clone()))
+}
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -114,38 +143,6 @@ impl From<Selection> for SelectionOut {
     }
 }
 
-/// Monaco's `IModelContentChange`.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ChangeOut {
-    range: RangeDto,
-    range_offset: usize,
-    range_length: usize,
-    text: String,
-    force_move_markers: bool,
-}
-
-impl From<ContentChange> for ChangeOut {
-    fn from(c: ContentChange) -> Self {
-        Self {
-            range: c.range.into(),
-            range_offset: c.range_offset,
-            range_length: c.range_length,
-            text: c.text,
-            force_move_markers: false,
-        }
-    }
-}
-
-/// Monaco's `IIdentifiedSingleEditOperation`, without the identifier.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct EditIn {
-    range: RangeDto,
-    #[serde(default)]
-    text: Option<String>,
-}
-
 fn to_js<T: Serialize>(value: &T) -> Result<JsValue, JsValue> {
     serde_wasm_bindgen::to_value(value).map_err(|e| JsValue::from_str(&e.to_string()))
 }
@@ -158,9 +155,35 @@ fn edit_error(e: EditError) -> JsValue {
     JsValue::from_str(&e.to_string())
 }
 
+fn set_prop(obj: &Object, key: &str, value: &JsValue) -> Result<(), JsValue> {
+    Reflect::set(obj, &JsValue::from_str(key), value).map(|_| ())
+}
+
+/// Monaco's `IModelContentChange`, built as a plain object so that `text` keeps its code units.
+fn change_to_js(c: ContentChange) -> Result<JsValue, JsValue> {
+    let obj = Object::new();
+    set_prop(&obj, "range", &to_js(&RangeDto::from(c.range))?)?;
+    set_prop(
+        &obj,
+        "rangeOffset",
+        &JsValue::from_f64(c.range_offset as f64),
+    )?;
+    set_prop(
+        &obj,
+        "rangeLength",
+        &JsValue::from_f64(c.range_length as f64),
+    )?;
+    set_prop(&obj, "text", &to_js_string(&c.text).into())?;
+    set_prop(&obj, "forceMoveMarkers", &JsValue::FALSE)?;
+    Ok(obj.into())
+}
+
 fn changes_to_js(changes: Vec<ContentChange>) -> Result<JsValue, JsValue> {
-    let out: Vec<ChangeOut> = changes.into_iter().map(ChangeOut::from).collect();
-    to_js(&out)
+    let out = Array::new();
+    for c in changes {
+        out.push(&change_to_js(c)?);
+    }
+    Ok(out.into())
 }
 
 fn is_nullish(v: &JsValue) -> bool {
@@ -190,21 +213,21 @@ pub struct RustacoEditor {
 #[wasm_bindgen(js_class = RustacoEditor)]
 impl RustacoEditor {
     #[wasm_bindgen(constructor)]
-    pub fn new(text: &str) -> RustacoEditor {
+    pub fn new(text: JsString) -> RustacoEditor {
         RustacoEditor {
-            inner: Editor::new(text),
+            inner: Editor::new_units(&js_units(&text)),
         }
     }
 
     #[wasm_bindgen(js_name = getValue)]
-    pub fn get_value(&self) -> String {
-        self.inner.value()
+    pub fn get_value(&self) -> JsString {
+        to_js_string(&self.inner.value_units())
     }
 
     /// Replaces the document. Returns the change list for event dispatch.
     #[wasm_bindgen(js_name = setValue)]
-    pub fn set_value(&mut self, text: &str) -> Result<JsValue, JsValue> {
-        let change = self.inner.set_value(text);
+    pub fn set_value(&mut self, text: JsString) -> Result<JsValue, JsValue> {
+        let change = self.inner.set_value_units(&js_units(&text));
         changes_to_js(vec![change])
     }
 
@@ -225,11 +248,11 @@ impl RustacoEditor {
 
     /// Returns `undefined` for an out-of-range line.
     #[wasm_bindgen(js_name = getLineContent)]
-    pub fn get_line_content(&self, line_number: usize) -> Option<String> {
+    pub fn get_line_content(&self, line_number: usize) -> Option<JsString> {
         self.inner
             .model()
-            .line_content(line_number)
-            .map(str::to_owned)
+            .line_content_units(line_number)
+            .map(|u| to_js_string(&u))
     }
 
     #[wasm_bindgen(js_name = getLineMaxColumn)]
@@ -238,9 +261,11 @@ impl RustacoEditor {
     }
 
     #[wasm_bindgen(js_name = getValueInRange)]
-    pub fn get_value_in_range(&self, range: JsValue) -> Result<String, JsValue> {
+    pub fn get_value_in_range(&self, range: JsValue) -> Result<JsString, JsValue> {
         let r: RangeDto = from_js(range)?;
-        Ok(self.inner.model().value_in_range(r.into()))
+        Ok(to_js_string(
+            &self.inner.model().value_in_range_units(r.into()),
+        ))
     }
 
     #[wasm_bindgen(js_name = getOffsetAt)]
@@ -289,8 +314,11 @@ impl RustacoEditor {
     }
 
     #[wasm_bindgen(js_name = typeText)]
-    pub fn type_text(&mut self, text: &str) -> Result<JsValue, JsValue> {
-        let changes = self.inner.type_text(text).map_err(edit_error)?;
+    pub fn type_text(&mut self, text: JsString) -> Result<JsValue, JsValue> {
+        let changes = self
+            .inner
+            .type_units(&js_units(&text))
+            .map_err(edit_error)?;
         changes_to_js(changes)
     }
 
@@ -328,14 +356,18 @@ impl RustacoEditor {
         selections_after: JsValue,
         coalesce: bool,
     ) -> Result<JsValue, JsValue> {
-        let input: Vec<EditIn> = from_js(edits)?;
-        let edits: Vec<Edit> = input
-            .into_iter()
-            .map(|e| Edit {
-                range: e.range.into(),
-                text: e.text.unwrap_or_default(),
-            })
-            .collect();
+        let list: Array = edits
+            .dyn_into()
+            .map_err(|_| JsValue::from_str("edits must be an array"))?;
+        let mut edits: Vec<Edit> = Vec::with_capacity(list.length() as usize);
+        for item in list.iter() {
+            let range: RangeDto = from_js(Reflect::get(&item, &JsValue::from_str("range"))?)?;
+            let text = js_text_units(&Reflect::get(&item, &JsValue::from_str("text"))?);
+            edits.push(Edit {
+                range: range.into(),
+                text,
+            });
+        }
         let after = if is_nullish(&selections_after) {
             None
         } else {

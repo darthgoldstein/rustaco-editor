@@ -44,7 +44,7 @@ reimplemented: rewriting them would introduce divergences with no benefit to par
 
 | Component | Upstream | Decision | Reason |
 |---|---|---|---|
-| Text buffer (piece tree) | `editor/common/model/pieceTreeTextBuffer` | **Ported** | Core of the project. Replaces the current `Vec<String>`. |
+| Text buffer (piece tree) | `editor/common/model/pieceTreeTextBuffer` | **Ported** | Core of the project. `piece_tree.rs` ports `pieceTreeBase.js`, `rbTreeBase.js` and the builder; text is UTF-16. |
 | Cursor, selection, edit operations | `editor/common/cursor`, `editor/common/model/editStack` | **Ported** | Core of the project. |
 | Undo/redo stack | `editor/common/model/editStack` | **Ported** | Core of the project. |
 | Decorations, markers, models, events | `editor/common/model/*` | **Ported** | Part of the public API. |
@@ -93,9 +93,9 @@ Current entries: **3 open, 1 closed**. Each open entry is a failing conformance 
 | ID | Area | Divergence | Status |
 |---|---|---|---|
 | D-1 | Text buffer | `getPositionAt` for an offset on the `\n` of a CRLF pair. Monaco returns a column one past the end of the line's content (`a\r\nb`, offset 2 gives (1,3)). | **Closed.** Rustaco now returns the same raw column, ported from `PieceTreeBase.getPositionAt`. Covered by the CRLF cases and the exhaustive probe. |
-| D-2 | Undo and redo | Monaco keeps a delete and the insert after it as separate content changes, in its own order. Rustaco merges them. Five random cases fail. | Open. Closed by milestone 2 (`editStack.js` port). |
-| D-3 | Text storage | A JavaScript string may hold a lone surrogate. The Rust `String` in the model replaces it with U+FFFD. Fixed case `lone high surrogate is kept as a code unit` fails. | Open. Closed by milestone 1 (UTF-16 storage). |
-| D-4 | Text buffer | Inserting text that ends in a CR, into a CRLF document. Monaco drops the CR or merges it with the following `\r\n`. Of the 18 random failures, 5 are undo cases (D-2), so at most 13 are CR cases. A sample of those was checked, not all. | Open. Closed by milestone 1 (`pieceTreeBase.js` port). |
+| D-2 | Undo and redo | Undo produces the same text and state as Monaco, but the `changes` array differs in order and shape: Monaco emits a delete and an insert as separate changes, in its own order. Four random cases fail (seed 20240601, cases 37, 166, 221, 260). Only the `changes` field differs in these. | Open. Closed by milestone 2 (`editStack.js` port). |
+| D-3 | Text storage | A JavaScript string may hold a lone surrogate. Previously the Rust `String` in the model replaced it with U+FFFD. | **Closed.** The model stores UTF-16 code units, and the WASM boundary reads and writes `JsString` by code unit (`fromCharCode` in chunks). Fixed case `lone high surrogate is kept as a code unit` matches. |
+| D-4 | Text buffer | Inserting text that ends in a CR, into a CRLF document. Monaco drops the CR or merges it with the following `\r\n`. | **Closed.** Two causes, both ported: `TextModel._validateEditOperation` drops a trailing CR when the document is CRLF and the range ends at the end of its line (`validate_edit` in `model.rs`, applied by `applyEdits`, `pushEditOperations`, undo and redo); and the piece tree's CRLF repair across node boundaries (`piece_tree.rs`). All CR cases in the random suite match. |
 
 The register also holds every API declaration and feature that is not yet implemented. Those are recorded
 as **missing**, not as divergences, and each one blocks the milestone that owns it. The register must be
@@ -108,9 +108,14 @@ values, EOL, lines, offsets, positions, every `getValueInRange` pair over valid 
 changes of every step. The probe is exhaustive for each document: every offset, and every position including
 invalid ones.
 
-Current result: **312 of 331 cases match.** The 331 are 31 hand-written cases and 300 seeded random cases
-(seed 20240601). The 19 failures map to the register: D-2 (5 random cases), D-3 (1 fixed case), D-4 (at most 13
-random cases, not all checked individually). `npm test` fails until these close.
+Current result: **327 of 331 cases match.** The 331 are 31 hand-written cases and 300 seeded random cases
+(seed 20240601). The 4 failures map to the register: D-2 (4 random cases, `changes` field only). `npm test`
+fails until D-2 closes.
+
+Piece-tree consistency has a separate randomised Rust test, `crates/rustaco-core/tests/piece_tree_stress.rs`,
+that compares the model against a naive reference document over many edits, including inserts above the
+65,535-unit chunk size and CRLF documents. It passes 400 seeds locally (`STRESS_SEEDS=400`). It does not
+compare with Monaco; the harness does.
 
 Additional gates to build, in order:
 
@@ -133,7 +138,10 @@ divergences.
    status. Done for the API count (430) and the compiled line count (472,224). Still to do: the
    ported/pinned split.
 1. **Text buffer.** Piece tree ported. Gates: text-model cases and fuzzing identical; D-3 and D-4 closed.
-   D-1 is already closed.
+   D-1 is already closed. **Status: gates met** for the cases and fuzzing listed in section 6; D-3 and D-4
+   are closed. Still open under this milestone: `normalizeEOL` and `setEOL` are ported but no public API
+   reaches them, and search (`findMatches*`), snapshots and `getNearestChunk` are not ported yet. Those
+   belong to milestones 2 and 7 and are listed as not ported, not as divergences.
 2. **Edits and undo.** `executeEdits`, `pushEditOperations`, undo/redo with cursor restoration, and undo
    coalescing. Gates: edit and undo cases and fuzzing identical, including coalescing of word characters.
    Includes `editStack.js` in full (`compressConsecutiveTextChanges`, `_applyUndoRedoEdits`) to close D-2,
@@ -163,19 +171,32 @@ is a judgement about scope, not a measured estimate. Each milestone gate records
 ## 9. What is done
 
 - A text model with Monaco-shaped coordinates, batched edits, undo and redo, and multi-cursor editing,
-  built on `Vec<String>`. This is not the final buffer. It will be replaced in milestone 1.
+  built on a port of Monaco's piece tree (milestone 1). Undo still replays inverse edits rather than
+  Monaco's `editStack.js` structure (D-2).
 - Matched to Monaco's source, with conformance evidence: `getOffsetAt` relaxed validation;
   `validatePosition` and `validateRange` with surrogate-pair handling; caller ranges validated by endpoint
   role before ordering; `applyEdits` sort order, overlap rule, empty-operation skip and change order; EOL
   by majority of line breaks, re-detected by `setValue`; the single-CR builder quirk; `getPositionAt`
   inside a CRLF pair (D-1).
 - A virtualised browser layer with a hidden textarea for input. Browser e2e checks pass.
-- The conformance suite described in section 6: 312 of 331 cases matching, with the open items in
+- The conformance suite described in section 6: 327 of 331 cases matching, with the open item D-2 in
   section 5.
 - Benchmarks in `bench/`, which measure performance and are not part of parity.
 
+Deliberate differences in `piece_tree.rs`, each of which does not change any result:
+
+- Tree nodes live in an arena and refer to each other by index; index 0 is Monaco's shared sentinel.
+- Monaco's search cache (`_searchCache`) and last-visited-line cache are not ported. Lookups take the
+  uncached path, which the caches are designed to shortcut.
+- The `containsRTL`, `containsUnusualLineTerminators` and `isBasicASCII` flags are not kept; they are only
+  inputs to search and rendering, which belong to later milestones.
+- `createSnapshot` and the search functions (`findMatchesLineByLine` and related) belong to milestones 2
+  and 7 and are not ported yet.
+
 ## 10. Next step
 
-Milestone 1: port `pieceTreeBase.js`, `pieceTreeTextBufferBuilder.js`, `rbTreeBase.js` and `StringBuffer`
-line for line, replacing `Vec<String>`. That closes D-3 and D-4. Then measure the ported/pinned split
-(milestone 0), which needs no code changes.
+Milestone 2: port `editStack.js` (`compressConsecutiveTextChanges`, `_applyUndoRedoEdits`, `_applyUndo`,
+`_applyRedo`) and `_reduceOperations`, so the undo `changes` match Monaco's. That closes D-2 and the four
+failing cases. Also needed before milestone 2 is called done: add the harness coverage listed under section 6
+(chunk boundaries, 1,000 or more operations, cursor state, lone surrogates in every position, multi-cursor
+steps). Then measure the ported/pinned split (milestone 0), which needs no code changes.

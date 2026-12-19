@@ -1,7 +1,9 @@
 //! Editor state: a text model plus its selections, with the commands a
 //! code editor issues (typing, deleting, cursor movement, undo/redo).
 
-use crate::model::{map_through, ContentChange, Edit, EditError, HistoryResult, TextModel};
+use crate::model::{
+    map_through, units, units_to_string, ContentChange, Edit, EditError, HistoryResult, TextModel,
+};
 use crate::position::{Position, Range, Selection};
 
 /// Cursor movement commands.
@@ -27,8 +29,13 @@ pub struct Editor {
 
 impl Editor {
     pub fn new(text: &str) -> Self {
+        Self::new_units(&units(text))
+    }
+
+    /// `new` for UTF-16 code units, which keeps lone surrogates intact.
+    pub fn new_units(text: &[u16]) -> Self {
         Self {
-            model: TextModel::new(text),
+            model: TextModel::new_units(text),
             selections: vec![Selection::caret(Position::new(1, 1))],
             read_only: false,
         }
@@ -40,6 +47,11 @@ impl Editor {
 
     pub fn value(&self) -> String {
         self.model.value()
+    }
+
+    /// The document as UTF-16 code units.
+    pub fn value_units(&self) -> Vec<u16> {
+        self.model.value_units()
     }
 
     pub fn selections(&self) -> &[Selection] {
@@ -61,8 +73,13 @@ impl Editor {
     /// Replaces the document and resets the cursor to the start.
     /// Undo history is cleared, as in Monaco's `setValue`.
     pub fn set_value(&mut self, text: &str) -> ContentChange {
+        self.set_value_units(&units(text))
+    }
+
+    /// `set_value` for UTF-16 code units.
+    pub fn set_value_units(&mut self, text: &[u16]) -> ContentChange {
         self.selections = vec![Selection::caret(Position::new(1, 1))];
-        self.model.set_value(text)
+        self.model.set_value_units(text)
     }
 
     /// Sets selections, validating each one against the document.
@@ -82,15 +99,22 @@ impl Editor {
     /// Plain word characters coalesce into a single undo step, while
     /// whitespace and newlines start a new one.
     pub fn type_text(&mut self, text: &str) -> Result<Vec<ContentChange>, EditError> {
+        self.type_units(&units(text))
+    }
+
+    /// `type_text` for UTF-16 code units, which keeps lone surrogates intact.
+    pub fn type_units(&mut self, text: &[u16]) -> Result<Vec<ContentChange>, EditError> {
         let edits: Vec<Edit> = self
             .selections
             .iter()
             .map(|s| Edit {
                 range: s.range(),
-                text: text.to_owned(),
+                text: text.to_vec(),
             })
             .collect();
-        let coalesce = !text.contains(char::is_whitespace);
+        // Whitespace is ASCII or a non-ASCII space; a lone surrogate is never whitespace, so the lossy
+        // form gives the same answer.
+        let coalesce = !units_to_string(text).contains(char::is_whitespace);
         self.apply_and_collapse(&edits, coalesce)
     }
 
@@ -108,7 +132,7 @@ impl Editor {
                 };
                 (!range.is_empty()).then(|| Edit {
                     range,
-                    text: String::new(),
+                    text: Vec::new(),
                 })
             })
             .collect();
@@ -129,7 +153,7 @@ impl Editor {
                 };
                 (!range.is_empty()).then(|| Edit {
                     range,
-                    text: String::new(),
+                    text: Vec::new(),
                 })
             })
             .collect();

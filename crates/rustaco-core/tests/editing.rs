@@ -1,4 +1,7 @@
-use rustaco_core::{Edit, EditError, Editor, Eol, Movement, Position, Range, Selection, TextModel};
+use rustaco_core::{
+    units, units_to_string, Edit, EditError, Editor, Eol, Movement, Position, Range, Selection,
+    TextModel,
+};
 
 fn p(line: usize, column: usize) -> Position {
     Position::new(line, column)
@@ -12,7 +15,7 @@ fn caret(line: usize, column: usize) -> Selection {
 fn model_reads_lines_and_value() {
     let m = TextModel::new("alpha\nbeta\n\ngamma");
     assert_eq!(m.line_count(), 4);
-    assert_eq!(m.line_content(3), Some(""));
+    assert_eq!(m.line_content(3), Some(String::new()));
     assert_eq!(m.line_content(5), None);
     assert_eq!(m.value(), "alpha\nbeta\n\ngamma");
     assert_eq!(m.eol(), Eol::Lf);
@@ -68,7 +71,7 @@ fn single_insert_and_multi_line_insert() {
     e.execute_edits(
         &[Edit {
             range: Range::new(p(1, 6), p(1, 6)),
-            text: ",".into(),
+            text: units(","),
         }],
         None,
         false,
@@ -79,7 +82,7 @@ fn single_insert_and_multi_line_insert() {
     e.execute_edits(
         &[Edit {
             range: Range::new(p(1, 7), p(1, 7)),
-            text: "\nbig\n".into(),
+            text: units("\nbig\n"),
         }],
         None,
         false,
@@ -153,11 +156,11 @@ fn overlapping_edits_are_rejected() {
             &[
                 Edit {
                     range: Range::new(p(1, 1), p(1, 4)),
-                    text: "x".into(),
+                    text: units("x"),
                 },
                 Edit {
                     range: Range::new(p(1, 3), p(1, 5)),
-                    text: "y".into(),
+                    text: units("y"),
                 },
             ],
             false,
@@ -296,7 +299,7 @@ fn change_events_describe_offsets_and_lengths() {
         .execute_edits(
             &[Edit {
                 range: Range::new(p(1, 2), p(2, 2)),
-                text: "-".into(),
+                text: units("-"),
             }],
             None,
             false,
@@ -306,6 +309,6 @@ fn change_events_describe_offsets_and_lengths() {
     let c = &changes[0];
     assert_eq!(c.range_offset, 1);
     assert_eq!(c.range_length, 3);
-    assert_eq!(c.text, "-");
+    assert_eq!(units_to_string(&c.text), "-");
     assert_eq!(e.value(), "a-d");
 }

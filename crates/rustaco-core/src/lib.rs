@@ -6,8 +6,11 @@
 
 mod editor;
 mod model;
+mod piece_tree;
 mod position;
 
 pub use editor::{Editor, Movement};
-pub use model::{ContentChange, Edit, EditError, Eol, TextModel};
+pub use model::{
+    units, units_to_string, ContentChange, Edit, EditError, Eol, HistoryResult, TextModel,
+};
 pub use position::{map_position, Position, Range, Selection};

@@ -81,6 +81,7 @@ version = "0.1.0"
 name = "rustaco-wasm"
 version = "0.1.0"
 dependencies = [
+ "js-sys",
  "rustaco-core",
  "serde",
  "serde-wasm-bindgen",

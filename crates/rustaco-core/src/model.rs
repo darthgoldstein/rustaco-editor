@@ -1,12 +1,15 @@
-//! The text model: line storage, edits, and undo/redo history.
+//! The text model: a piece tree document, edits, and undo/redo history.
 //!
-//! Edits are applied bottom-up so that the positions of earlier edits in a
-//! batch stay valid. Each applied edit records its inverse at the moment it is
-//! applied, which lets undo replay inverses in reverse order without needing
-//! to re-map positions.
+//! Text is stored and exchanged as UTF-16 code units (`Vec<u16>`), as in Monaco, so lone surrogates
+//! are kept exactly. The `String` accessors are lossy conveniences for Rust callers.
+//!
+//! Edits are applied bottom-up so that the positions of earlier edits in a batch stay valid. Each
+//! applied edit records its inverse at the moment it is applied, which lets undo replay inverses in
+//! reverse order without needing to re-map positions.
 
 use std::fmt;
 
+use crate::piece_tree::{normalize_breaks, PieceTree};
 use crate::position::{Position, Range, Selection};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,16 +26,39 @@ impl Eol {
         }
     }
 
-    pub fn byte_len(self) -> usize {
-        self.as_str().len()
+    fn from_tree(s: &str) -> Self {
+        if s == "\r\n" {
+            Eol::CrLf
+        } else {
+            Eol::Lf
+        }
     }
 }
 
-/// A replacement of `range` with `text`. `text` may use `\n` or `\r\n`.
+/// UTF-16 code units of a Rust string.
+pub fn units(s: &str) -> Vec<u16> {
+    s.encode_utf16().collect()
+}
+
+/// Lossy conversion of UTF-16 code units to a Rust string (lone surrogates become U+FFFD).
+pub fn units_to_string(u: &[u16]) -> String {
+    String::from_utf16_lossy(u)
+}
+
+/// A replacement of `range` with `text`, as UTF-16 code units. `text` may use `\n` or `\r\n`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Edit {
     pub range: Range,
-    pub text: String,
+    pub text: Vec<u16>,
+}
+
+impl Edit {
+    pub fn new(range: Range, text: &str) -> Self {
+        Self {
+            range,
+            text: units(text),
+        }
+    }
 }
 
 /// A single applied change, shaped like Monaco's `IModelContentChange`, plus
@@ -45,8 +71,8 @@ pub struct ContentChange {
     pub range_offset: usize,
     /// UTF-16 length of the replaced text, counting EOL as the model does.
     pub range_length: usize,
-    /// Inserted text, using the model's EOL.
-    pub text: String,
+    /// Inserted text, normalised to the model's EOL.
+    pub text: Vec<u16>,
     /// Post-edit position where the inserted text ends.
     pub inserted_end: Position,
 }
@@ -91,8 +117,7 @@ pub struct HistoryResult {
 
 #[derive(Debug, Clone)]
 pub struct TextModel {
-    lines: Vec<String>,
-    eol: Eol,
+    tree: PieceTree,
     version_id: u64,
     undo_stack: Vec<HistoryEntry>,
     redo_stack: Vec<HistoryEntry>,
@@ -108,12 +133,12 @@ impl Default for TextModel {
 
 impl TextModel {
     pub fn new(text: &str) -> Self {
-        let text = builder_input(text);
-        let eol = detect_eol(&text);
-        let lines = normalize(&text).split('\n').map(str::to_owned).collect();
+        Self::new_units(&units(text))
+    }
+
+    pub fn new_units(text: &[u16]) -> Self {
         Self {
-            lines,
-            eol,
+            tree: PieceTree::from_text(&builder_input(text)),
             version_id: 1,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
@@ -122,7 +147,7 @@ impl TextModel {
     }
 
     pub fn eol(&self) -> Eol {
-        self.eol
+        Eol::from_tree(self.tree.eol())
     }
 
     pub fn version_id(&self) -> u64 {
@@ -130,78 +155,101 @@ impl TextModel {
     }
 
     pub fn line_count(&self) -> usize {
-        self.lines.len()
+        self.tree.line_count() as usize
     }
 
-    /// Content of a 1-based line, without its terminator.
-    pub fn line_content(&self, line: usize) -> Option<&str> {
-        if line >= 1 && line <= self.lines.len() {
-            Some(&self.lines[line - 1])
+    /// Length of a 1-based line in UTF-16 code units, without its break.
+    fn line_len(&self, line: usize) -> usize {
+        self.tree.get_line_length(line as i64) as usize
+    }
+
+    /// The code unit at a 0-based index of a 1-based line. Out-of-range reads give 0, as Monaco's
+    /// `getLineCharCode` does.
+    fn unit(&self, line: usize, index: usize) -> u16 {
+        self.tree.get_line_char_code(line as i64, index as i64)
+    }
+
+    /// Content of a 1-based line, without its terminator, as UTF-16 code units.
+    pub fn line_content_units(&self, line: usize) -> Option<Vec<u16>> {
+        if line >= 1 && line <= self.line_count() {
+            Some(self.tree.get_line_content(line as i64))
         } else {
             None
         }
     }
 
+    /// Lossy string form of `line_content_units`.
+    pub fn line_content(&self, line: usize) -> Option<String> {
+        self.line_content_units(line).map(|u| units_to_string(&u))
+    }
+
     /// Largest valid 1-based column on a line (one past its last UTF-16 unit).
     pub fn line_max_column(&self, line: usize) -> Option<usize> {
-        self.line_content(line).map(|s| utf16_len(s) + 1)
+        if line >= 1 && line <= self.line_count() {
+            Some(self.line_len(line) + 1)
+        } else {
+            None
+        }
     }
 
     pub fn end_position(&self) -> Position {
-        let last = self.lines.len();
-        Position::new(last, utf16_len(&self.lines[last - 1]) + 1)
+        let last = self.line_count();
+        Position::new(last, self.line_len(last) + 1)
     }
 
+    /// The whole document as UTF-16 code units, with breaks in the model's EOL.
+    pub fn value_units(&self) -> Vec<u16> {
+        let end = self.end_position();
+        self.tree
+            .get_value_in_range(1, 1, end.line as i64, end.column as i64, self.tree.eol())
+    }
+
+    /// Lossy string form of `value_units`.
     pub fn value(&self) -> String {
-        self.lines.join(self.eol.as_str())
+        units_to_string(&self.value_units())
     }
 
-    pub fn value_in_range(&self, range: Range) -> String {
+    /// The text in a range, as UTF-16 code units. The range is validated first.
+    pub fn value_in_range_units(&self, range: Range) -> Vec<u16> {
         let r = self.validate_range(range);
-        if r.start.line == r.end.line {
-            let line = &self.lines[r.start.line - 1];
-            let s = byte_index(line, r.start.column);
-            let e = byte_index(line, r.end.column);
-            return line[s..e].to_owned();
-        }
+        self.tree.get_value_in_range(
+            r.start.line as i64,
+            r.start.column as i64,
+            r.end.line as i64,
+            r.end.column as i64,
+            self.tree.eol(),
+        )
+    }
 
-        let eol = self.eol.as_str();
-        let first = &self.lines[r.start.line - 1];
-        let mut out = first[byte_index(first, r.start.column)..].to_owned();
-        for n in (r.start.line + 1)..r.end.line {
-            out.push_str(eol);
-            out.push_str(&self.lines[n - 1]);
-        }
-        let last = &self.lines[r.end.line - 1];
-        out.push_str(eol);
-        out.push_str(&last[..byte_index(last, r.end.column)]);
-        out
+    /// Lossy string form of `value_in_range_units`.
+    pub fn value_in_range(&self, range: Range) -> String {
+        units_to_string(&self.value_in_range_units(range))
     }
 
     /// Monaco's `TextModel._validatePosition` with `StringOffsetValidationType.Relaxed`: a line before
     /// the document maps to (1, 1), a line after it maps to the document end, and otherwise the column
     /// is clamped to the line. Used by `getOffsetAt`.
     pub fn validate_position_relaxed(&self, p: Position) -> Position {
-        let last = self.lines.len();
+        let last = self.line_count();
         if p.line < 1 {
             return Position::new(1, 1);
         }
         if p.line > last {
-            return Position::new(last, utf16_len(&self.lines[last - 1]) + 1);
+            return Position::new(last, self.line_len(last) + 1);
         }
-        let max = utf16_len(&self.lines[p.line - 1]) + 1;
+        let max = self.line_len(p.line) + 1;
         Position::new(p.line, p.column.clamp(1, max))
     }
 
-    /// Monaco's `validatePosition`: the relaxed rules, plus a column inside a surrogate pair moves
-    /// back in front of the pair (`StringOffsetValidationType.SurrogatePairs`).
+    /// Monaco's `validatePosition`: the relaxed rules, plus a column just after a high surrogate moves
+    /// back in front of it (`StringOffsetValidationType.SurrogatePairs`).
     pub fn validate_position(&self, p: Position) -> Position {
         let r = self.validate_position_relaxed(p);
-        let max = utf16_len(&self.lines[r.line - 1]) + 1;
+        let max = self.line_len(r.line) + 1;
         if r.column <= 1 || r.column >= max {
             return r;
         }
-        if unit_starts_astral(&self.lines[r.line - 1], r.column - 2) {
+        if is_high_surrogate(self.unit(r.line, r.column - 2)) {
             return Position::new(r.line, r.column - 1);
         }
         r
@@ -214,11 +262,11 @@ impl TextModel {
         let start = self.validate_position_relaxed(r.start);
         let end = self.validate_position_relaxed(r.end);
         let start_inside =
-            start.column > 1 && unit_starts_astral(&self.lines[start.line - 1], start.column - 2);
-        let end_line = &self.lines[end.line - 1];
-        let end_len = utf16_len(end_line);
-        let end_inside =
-            end.column > 1 && end.column <= end_len && unit_starts_astral(end_line, end.column - 2);
+            start.column > 1 && is_high_surrogate(self.unit(start.line, start.column - 2));
+        let end_len = self.line_len(end.line);
+        let end_inside = end.column > 1
+            && end.column <= end_len
+            && is_high_surrogate(self.unit(end.line, end.column - 2));
         match (start_inside, end_inside) {
             (false, false) => Range::new(start, end),
             _ if start == end => Range::new(
@@ -234,51 +282,32 @@ impl TextModel {
         }
     }
 
-    /// UTF-16 offset of a position, counting each line break as the model's EOL.
+    /// UTF-16 offset of a position, counting each line break as the model's EOL. Monaco's `getOffsetAt`.
     pub fn offset_at(&self, p: Position) -> usize {
         let p = self.validate_position_relaxed(p);
-        let eol = self.eol.byte_len();
-        let before: usize = self.lines[..p.line - 1]
-            .iter()
-            .map(|l| utf16_len(l) + eol)
-            .sum();
-        before + (p.column - 1)
+        self.tree.get_offset_at(p.line as i64, p.column as i64) as usize
     }
 
-    /// Inverse of `offset_at`, matching Monaco's `PieceTreeBase.getPositionAt`: the line is the one
-    /// whose raw text (content plus its line break) contains the offset, and the column is the raw
-    /// offset within that line plus one. An offset on the `\n` of a CRLF is therefore one column past
-    /// the line's content.
+    /// Inverse of `offset_at`, matching Monaco's `getPositionAt`, which clamps the offset to the document.
     pub fn position_at(&self, offset: usize) -> Position {
-        let eol = self.eol.byte_len();
-        let mut remaining = offset;
-        let last = self.lines.len();
-        for (i, line) in self.lines.iter().enumerate() {
-            let len = utf16_len(line);
-            if remaining <= len {
-                return Position::new(i + 1, remaining + 1);
-            }
-            if i + 1 == last {
-                break;
-            }
-            if remaining < len + eol {
-                return Position::new(i + 1, remaining + 1);
-            }
-            remaining -= len + eol;
-        }
-        self.end_position()
+        let offset = offset.min(self.tree.length() as usize) as i64;
+        let (line, column) = self.tree.get_position_at(offset);
+        Position::new(line as usize, column as usize)
     }
 
     /// Position one code point to the left, crossing line breaks.
     pub fn position_left(&self, p: Position) -> Position {
         let p = self.validate_position(p);
         if p.column > 1 {
-            let line = &self.lines[p.line - 1];
-            let ch = line[..byte_index(line, p.column)]
-                .chars()
-                .next_back()
-                .expect("column > 1 implies a preceding char");
-            Position::new(p.line, p.column - ch.len_utf16())
+            let step = if is_low_surrogate(self.unit(p.line, p.column - 2))
+                && p.column > 2
+                && is_high_surrogate(self.unit(p.line, p.column - 3))
+            {
+                2
+            } else {
+                1
+            };
+            Position::new(p.line, p.column - step)
         } else if p.line > 1 {
             Position::new(p.line - 1, self.line_max_column(p.line - 1).unwrap())
         } else {
@@ -291,13 +320,16 @@ impl TextModel {
         let p = self.validate_position(p);
         let max = self.line_max_column(p.line).unwrap();
         if p.column < max {
-            let line = &self.lines[p.line - 1];
-            let ch = line[byte_index(line, p.column)..]
-                .chars()
-                .next()
-                .expect("column < max implies a following char");
-            Position::new(p.line, p.column + ch.len_utf16())
-        } else if p.line < self.lines.len() {
+            let step = if is_high_surrogate(self.unit(p.line, p.column - 1))
+                && p.column + 1 < max
+                && is_low_surrogate(self.unit(p.line, p.column))
+            {
+                2
+            } else {
+                1
+            };
+            Position::new(p.line, p.column + step)
+        } else if p.line < self.line_count() {
             Position::new(p.line + 1, 1)
         } else {
             p
@@ -327,13 +359,8 @@ impl TextModel {
             .iter()
             .enumerate()
             .map(|(i, e)| {
-                (
-                    i,
-                    Edit {
-                        range: self.validate_range(e.range),
-                        text: e.text.clone(),
-                    },
-                )
+                let (range, text) = self.validate_edit(e.range, &e.text);
+                (i, Edit { range, text })
             })
             .collect();
         ordered.sort_by(|(ia, a), (ib, b)| {
@@ -363,11 +390,8 @@ impl TextModel {
         let mut inverse = Vec::with_capacity(ordered.len());
         // Bottom-up, the reverse of the ascending order, as Monaco's _doApplyEdits does.
         for edit in ordered.iter().rev() {
-            let (change, inv) = self.replace_range(edit.range, &edit.text, self.eol);
-            forward.push(Edit {
-                range: edit.range,
-                text: edit.text.clone(),
-            });
+            let (change, inv) = self.replace_range(edit.range, &edit.text);
+            forward.push(edit.clone());
             inverse.push(inv);
             changes.push(change);
         }
@@ -378,16 +402,33 @@ impl TextModel {
         Ok(changes)
     }
 
-    /// Replaces the whole document. This clears undo and redo history, as
-    /// Monaco's `setValue` does.
-    pub fn set_value(&mut self, text: &str) -> ContentChange {
-        let full = Range::new(Position::new(1, 1), self.end_position());
+    /// Replaces the whole document. This clears undo and redo history, as Monaco's `setValue` does.
+    /// The text is built into a new piece tree, so the EOL is detected from the new text.
+    pub fn set_value_units(&mut self, text: &[u16]) -> ContentChange {
         let text = builder_input(text);
-        let (change, _) = self.replace_range(full, &text, detect_eol(&text));
+        let end = self.end_position();
+        let full = Range::new(Position::new(1, 1), end);
+        let range_length = self.offset_at(end);
+        let new_tree = PieceTree::from_text(&text);
+        let inserted = normalize_breaks(&text, new_tree.eol());
+        let inserted_end = end_after(Position::new(1, 1), &inserted);
+        self.tree = new_tree;
         self.undo_stack.clear();
         self.redo_stack.clear();
         self.break_coalescing = true;
-        change
+        self.version_id += 1;
+        ContentChange {
+            range: full,
+            range_offset: 0,
+            range_length,
+            text: inserted,
+            inserted_end,
+        }
+    }
+
+    /// `set_value_units` for a Rust string.
+    pub fn set_value(&mut self, text: &str) -> ContentChange {
+        self.set_value_units(&units(text))
     }
 
     /// Stores the selections that follow the most recent edit, so redo can restore them.
@@ -414,7 +455,8 @@ impl TextModel {
         let entry = self.undo_stack.pop()?;
         let mut changes = Vec::with_capacity(entry.inverse.len());
         for inv in entry.inverse.iter().rev() {
-            let (change, _) = self.replace_range(inv.range, &inv.text, self.eol);
+            let (range, text) = self.validate_edit(inv.range, &inv.text);
+            let (change, _) = self.replace_range(range, &text);
             changes.push(change);
         }
         self.break_coalescing = true;
@@ -431,7 +473,8 @@ impl TextModel {
         let entry = self.redo_stack.pop()?;
         let mut changes = Vec::with_capacity(entry.forward.len());
         for edit in &entry.forward {
-            let (change, _) = self.replace_range(edit.range, &edit.text, self.eol);
+            let (range, text) = self.validate_edit(edit.range, &edit.text);
+            let (change, _) = self.replace_range(range, &text);
             changes.push(change);
         }
         self.break_coalescing = true;
@@ -467,51 +510,43 @@ impl TextModel {
         self.break_coalescing = !coalesce;
     }
 
-    /// Performs one replacement without recording history.
+    /// Monaco's `TextModel._validateEditOperation`: the range is validated, and when the document is
+    /// CRLF, the text ends with a CR and the range ends at the end of its line, that trailing CR is
+    /// dropped. Every model edit path (`applyEdits`, `pushEditOperations`, undo and redo) applies it.
+    fn validate_edit(&self, range: Range, text: &[u16]) -> (Range, Vec<u16>) {
+        let range = self.validate_range(range);
+        let mut text = text.to_vec();
+        let ends_with_cr = text.last() == Some(&13);
+        if self.eol() == Eol::CrLf
+            && ends_with_cr
+            && range.end.column == self.line_max_column(range.end.line).unwrap()
+        {
+            text.pop();
+        }
+        (range, text)
+    }
+
+    /// Performs one replacement without recording history, as Monaco's `_doApplyEdits` does for one
+    /// operation: delete the old offsets, then insert the text normalised to the document's EOL.
     /// Returns the change and the edit that would undo it.
-    /// `eol` is the line break the inserted text is normalised to; the model adopts it afterwards.
-    /// Offsets in the returned change are measured with the EOL the document had before the edit.
-    fn replace_range(&mut self, range: Range, text: &str, eol: Eol) -> (ContentChange, Edit) {
+    fn replace_range(&mut self, range: Range, text: &[u16]) -> (ContentChange, Edit) {
         let range = self.validate_range(range);
         let range_offset = self.offset_at(range.start);
         let range_length = self.offset_at(range.end) - range_offset;
-        let old_text = self.value_in_range(range);
+        let old_text = self.value_in_range_units(range);
 
-        let text = normalize(text);
-        let parts: Vec<&str> = text.split('\n').collect();
-
-        let start_line = &self.lines[range.start.line - 1];
-        let prefix = start_line[..byte_index(start_line, range.start.column)].to_owned();
-        let end_line = &self.lines[range.end.line - 1];
-        let suffix = end_line[byte_index(end_line, range.end.column)..].to_owned();
-
-        let mut new_lines: Vec<String> = Vec::with_capacity(parts.len());
-        let inserted_end = if parts.len() == 1 {
-            new_lines.push(format!("{prefix}{}{suffix}", parts[0]));
-            Position::new(
-                range.start.line,
-                utf16_len(&prefix) + utf16_len(parts[0]) + 1,
-            )
-        } else {
-            let n = parts.len();
-            new_lines.push(format!("{prefix}{}", parts[0]));
-            for mid in &parts[1..n - 1] {
-                new_lines.push((*mid).to_owned());
-            }
-            new_lines.push(format!("{}{suffix}", parts[n - 1]));
-            Position::new(range.start.line + n - 1, utf16_len(parts[n - 1]) + 1)
-        };
-
-        let inserted = text.replace('\n', eol.as_str());
-        self.lines
-            .splice((range.start.line - 1)..range.end.line, new_lines);
-        self.eol = eol;
+        let text = normalize_breaks(text, self.tree.eol());
+        self.tree.delete(range_offset as i64, range_length as i64);
+        if !text.is_empty() {
+            self.tree.insert(range_offset as i64, &text, true);
+        }
+        let inserted_end = end_after(range.start, &text);
 
         let change = ContentChange {
             range,
             range_offset,
             range_length,
-            text: inserted,
+            text,
             inserted_end,
         };
         let inverse = Edit {
@@ -529,80 +564,35 @@ pub(crate) fn map_through(p: Position, changes: &[ContentChange]) -> Position {
     })
 }
 
-/// True when an astral character starts at UTF-16 index `index` of `line`, i.e. the code unit there is
-/// a high surrogate. This is Monaco's `isHighSurrogate(getLineCharCode(line, index))`.
-pub(crate) fn unit_starts_astral(line: &str, index: usize) -> bool {
-    let mut units = 0;
-    for c in line.chars() {
-        if units == index {
-            return c.len_utf16() == 2;
-        }
-        if units > index {
-            return false;
-        }
-        units += c.len_utf16();
-    }
-    false
+fn is_high_surrogate(u: u16) -> bool {
+    (0xD800..=0xDBFF).contains(&u)
 }
 
-pub(crate) fn utf16_len(s: &str) -> usize {
-    s.chars().map(char::len_utf16).sum()
+fn is_low_surrogate(u: u16) -> bool {
+    (0xDC00..=0xDFFF).contains(&u)
 }
 
-/// Byte index of a 1-based UTF-16 column in `line`, clamped to the line.
-/// A column that falls inside a surrogate pair rounds up to the next char.
-pub(crate) fn byte_index(line: &str, column: usize) -> usize {
-    let target = column.saturating_sub(1);
-    let mut units = 0;
-    for (i, c) in line.char_indices() {
-        if units >= target {
-            return i;
-        }
-        units += c.len_utf16();
+/// The position where `text` ends when inserted at `start`, given EOL-normalised text.
+fn end_after(start: Position, text: &[u16]) -> Position {
+    let breaks = text.iter().filter(|&&u| u == b'\n' as u16).count();
+    if breaks == 0 {
+        return Position::new(start.line, start.column + text.len());
     }
-    line.len()
-}
-
-fn normalize(text: &str) -> String {
-    if text.contains('\r') {
-        text.replace("\r\n", "\n").replace('\r', "\n")
-    } else {
-        text.to_owned()
-    }
+    let last_break = text
+        .iter()
+        .rposition(|&u| u == b'\n' as u16)
+        .expect("breaks > 0");
+    Position::new(start.line + breaks, text.len() - last_break)
 }
 
 /// Text as Monaco's text buffer builder sees it when it creates a document or replaces one.
 /// A text that is a single CR is held back as a pending character and then appended a second time
 /// in `PieceTreeTextBufferBuilder._finish` (the buffer chunk is empty, so nothing else takes the CR),
 /// which gives two CRs. Other texts are unchanged.
-fn builder_input(text: &str) -> std::borrow::Cow<'_, str> {
-    if text == "\r" {
-        std::borrow::Cow::Borrowed("\r\r")
+fn builder_input(text: &[u16]) -> std::borrow::Cow<'_, [u16]> {
+    if text == [13u16] {
+        std::borrow::Cow::Owned(vec![13, 13])
     } else {
         std::borrow::Cow::Borrowed(text)
-    }
-}
-
-/// Monaco's `PieceTreeTextBufferBuilder._getEOL`: with no line breaks the default (LF) is used;
-/// otherwise CRLF wins only when more than half of the breaks are CR-based (CRLF or lone CR).
-fn detect_eol(text: &str) -> Eol {
-    let bytes = text.as_bytes();
-    let (mut cr, mut lf, mut crlf) = (0usize, 0usize, 0usize);
-    for (i, &b) in bytes.iter().enumerate() {
-        match b {
-            b'\r' if bytes.get(i + 1) == Some(&b'\n') => crlf += 1,
-            b'\r' => cr += 1,
-            b'\n' if i == 0 || bytes[i - 1] != b'\r' => lf += 1,
-            _ => {}
-        }
-    }
-    let total = cr + lf + crlf;
-    if total == 0 {
-        return Eol::Lf;
-    }
-    if 2 * (cr + crlf) > total {
-        Eol::CrLf
-    } else {
-        Eol::Lf
     }
 }
