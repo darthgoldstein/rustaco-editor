@@ -1,0 +1,92 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Monaco conformance page</title>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script>
+  // Conformance side for Monaco. Mirrors rustaco-side.cjs exactly: same probe, same result shape.
+  const range = ([sl, sc, el, ec]) => ({ startLineNumber: sl, startColumn: sc, endLineNumber: el, endColumn: ec });
+  const safe = (fn) => { try { return fn(); } catch (e) { return 'threw'; } };
+  const normalisePos = (p) => [p.lineNumber, p.column];
+
+  function probe(m) {
+    const value = m.getValue();
+    const lineCount = m.getLineCount();
+    const lines = [];
+    for (let l = 1; l <= lineCount; l++) {
+      lines.push({ content: m.getLineContent(l), maxColumn: m.getLineMaxColumn(l) });
+    }
+    const offsets = [];
+    for (let o = 0; o <= value.length; o++) offsets.push(normalisePos(m.getPositionAt(o)));
+    const positions = [];
+    for (let l = 1; l <= lineCount; l++) {
+      for (let c = 1; c <= m.getLineMaxColumn(l); c++) {
+        positions.push({ input: [l, c], offset: safe(() => m.getOffsetAt({ lineNumber: l, column: c })) });
+      }
+    }
+    const invalidPositions = [];
+    for (const l of [0, lineCount + 1]) {
+      for (const c of [0, 1, 3]) {
+        invalidPositions.push({ input: [l, c], offset: safe(() => m.getOffsetAt({ lineNumber: l, column: c })) });
+      }
+    }
+    for (let l = 1; l <= lineCount; l++) {
+      for (const c of [0, m.getLineMaxColumn(l) + 2]) {
+        invalidPositions.push({ input: [l, c], offset: safe(() => m.getOffsetAt({ lineNumber: l, column: c })) });
+      }
+    }
+    return { value, eol: m.getEOL(), lineCount, lines, offsets, positions, invalidPositions };
+  }
+
+  function normaliseChanges(changes) {
+    return (changes || []).map((c) => ({
+      range: [c.range.startLineNumber, c.range.startColumn, c.range.endLineNumber, c.range.endColumn],
+      rangeOffset: c.rangeOffset,
+      rangeLength: c.rangeLength,
+      text: c.text,
+    }));
+  }
+
+  window.ready = new Promise((resolve) => {
+    require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+    require(['vs/editor/editor.main'], () => resolve());
+  });
+
+  window.runCase = async function (c) {
+    await window.ready;
+    const monaco = window.monaco;
+    const model = monaco.editor.createModel(c.initial, 'plaintext');
+    const pending = [];
+    const sub = model.onDidChangeContent((e) => pending.push(...e.changes));
+    const initial = probe(model);
+    const steps = [];
+    for (const step of c.steps) {
+      pending.length = 0;
+      let threw = false;
+      try {
+        switch (step.do) {
+          case 'setValue':
+            model.setValue(step.text);
+            break;
+          case 'edits':
+            // pushEditOperations records the edit on the undo stack, as the editor's executeEdits does.
+            model.pushEditOperations(null, step.edits.map(([sl, sc, el, ec, text]) => ({ range: range([sl, sc, el, ec]), text })), () => null);
+            // The editor closes an undo element after each operation; a bare model does not, so do it here.
+            model.pushStackElement();
+            break;
+          case 'undo':
+            await model.undo();
+            break;
+          case 'redo':
+            await model.redo();
+            break;
+        }
+      } catch (err) {
+        threw = true;
+      }
+      steps.push({ step: step.do, threw, changes: normaliseChanges(pending), state: probe(model) });
+    }
+    sub.dispose();
+    model.dispose();
+    return { name: c.name, initial, steps };
+  };
+</script>

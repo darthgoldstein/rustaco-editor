@@ -178,10 +178,19 @@ impl TextModel {
     }
 
     /// Clamps a position into the document.
+    /// Monaco's `TextModel._validatePosition`: a line before the document maps to (1, 1),
+    /// a line after it maps to the end of the document, and otherwise the column is clamped
+    /// to the line.
     pub fn validate_position(&self, p: Position) -> Position {
-        let line = p.line.clamp(1, self.lines.len());
-        let max = utf16_len(&self.lines[line - 1]) + 1;
-        Position::new(line, p.column.clamp(1, max))
+        let last = self.lines.len();
+        if p.line < 1 {
+            return Position::new(1, 1);
+        }
+        if p.line > last {
+            return Position::new(last, utf16_len(&self.lines[last - 1]) + 1);
+        }
+        let max = utf16_len(&self.lines[p.line - 1]) + 1;
+        Position::new(p.line, p.column.clamp(1, max))
     }
 
     pub fn validate_range(&self, r: Range) -> Range {

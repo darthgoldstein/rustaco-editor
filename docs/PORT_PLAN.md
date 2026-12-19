@@ -44,16 +44,65 @@ Items 2 to 5 are where most of the effort sits, and they are what users notice w
 7. **Contrib features**, one at a time, in order of usage.
 8. **Language services**, as a separate protocol and worker design.
 
-## What is done now
+## Monaco's runtime dependencies
 
-- Milestone 1 is partly covered by `crates/rustaco-core`: line storage, UTF-16 positions, batched edits,
-  undo and redo, and multi-cursor editing. It uses a `Vec<String>` and not a piece table, and it lacks
-  most of the model's behaviour.
-- The conformance suite (milestone 1 test) does not exist yet. Building it is the next concrete step,
-  because without it "one-to-one" has no meaning.
+`monaco-editor` 0.58.0 declares three runtime dependencies. A fourth library is bundled into the ESM
+output without being declared. Where each one is used, and how hard it is to replace:
+
+| Dependency | Used by (`esm/vs`) | Replacement |
+|---|---|---|
+| `vscode-languageserver-textdocument` (bundled, undeclared) | JSON, HTML and CSS language workers; `editor.api.js` | Trivial. About 150 lines of offset/position conversion, which the Rust text model already does. |
+| `marked` 14.0.0 | `base/browser/markdownRenderer.js`, `base/common/htmlContent.js` | Moderate. Use `pulldown-cmark` in Rust. The effort is in matching Monaco's renderer hooks and link handling. |
+| `dompurify` 3.4.17 | `base/browser/domSanitize.js`, `base/browser/markdownRenderer.js` | Keep it, or use the `ammonia` crate. Do not hand-roll a sanitiser: it is a security boundary. |
+| `@vscode/diff` 0.0.2-145 | `editor/common/diff/externalLinesDiffComputer.js`, `linesDiffWithFallback.js` | Hard to match exactly. The package already ships as a WASM binary, so reuse it unchanged. A from-scratch port has to reproduce VS Code's heuristics or diff output will differ. |
+
+None of these block the text model or the editing core. They affect markdown rendering, HTML sanitising
+and the diff editor only. Licences for `@vscode/diff` and `vscode-languageserver-textdocument` are not yet
+checked.
+
+## Conformance harness
+
+`tests/conformance/` runs one set of operation scripts through Monaco and Rustaco and compares the
+results field by field:
+
+- `cases.cjs`: 30 cases covering text model reads, single and multiple edits, Unicode and surrogate pairs,
+  EOL handling, out-of-range input, overlapping edits, and undo/redo.
+- `monaco.html`: Monaco 0.58.0 (AMD build) in headless Chromium. Edits go through `pushEditOperations`,
+  which is what the editor's `executeEdits` uses, and each edit step closes an undo element.
+- `rustaco-side.cjs`: the WASM build in Node.
+- `run.cjs`: runs both sides and reports the first mismatching field of every differing step.
+
+Each step is compared on: emitted content changes, document value, EOL, line count, every line's content
+and max column, offsets for every position, positions for every offset, and invalid-position clamping.
+
+Run it with `npm run test:conformance` (after `scripts/build-wasm.sh`).
+
+**Current result: 28 of 30 cases match. Two cases are marked as known divergences.**
+
+Divergences found and resolved while building the harness:
+
+1. `validate_position` clamped an out-of-range line to the nearest valid line. Monaco instead maps a line
+   before the document to (1,1) and a line after it to the document end. An edit past the end of a
+   document landed at the start in Rustaco. Fixed in `crates/rustaco-core/src/model.rs`, with tests in
+   `crates/rustaco-core/tests/validation.rs`.
+
+Known divergence (recorded, not yet matched):
+
+2. `getPositionAt` for an offset that falls on the `\n` of a CRLF pair. Monaco returns a column one past the
+   end of the line's content (for `a\r\nb`, offset 2 gives (1,3)). Rustaco returns (1,2). The two cases
+   that cover this are `CRLF detected from first break` and `insert text with LF into CRLF document`.
+   Matching Monaco here means reproducing a quirk, so it is left for a deliberate decision.
+
+## Milestone status
+
+- Milestone 1 (text model): partly covered. Conformance covers reads, offsets and clamping, and edits.
+  Still missing: the piece table and large-document cost (the O(lines) offset computation noted in the
+  benchmark), and Monaco's CRLF offset behaviour.
+- Milestone 2 (edits and undo): covered for the cases in the harness. Missing: cursor restoration after undo,
+  and Monaco's undo grouping for typing (Rustaco coalesces word characters; the harness does not test this yet).
 
 ## Next step
 
-Build the conformance harness: a set of operation scripts, run in Monaco (in the browser, via the
-benchmark pages) and in Rustaco, with the resulting text, ranges and change events compared. Its results
-define what "parity" means for each milestone.
+Extend the harness to cursors and selections (milestone 3): `executeEdits` with `selectionsAfter`, typing and
+deletion with multiple cursors, and selection state after undo. Then fix the O(lines) offset computation in
+`model.rs` and rerun the bottom-of-document benchmark.
