@@ -27,6 +27,8 @@ use crate::word::{
 pub struct CursorConfig {
     pub tab_size: usize,
     pub indent_size: usize,
+    /// Monaco's `insertSpaces`: indentation is spaces rather than tabs.
+    pub insert_spaces: bool,
     pub use_tab_stops: bool,
     pub multi_cursor_merge_overlapping: bool,
     pub multi_cursor_limit: usize,
@@ -38,6 +40,7 @@ impl Default for CursorConfig {
         Self {
             tab_size: 4,
             indent_size: 4,
+            insert_spaces: true,
             use_tab_stops: true,
             multi_cursor_merge_overlapping: true,
             multi_cursor_limit: 10_000,
@@ -408,7 +411,7 @@ fn next_visible_column(cp: u32, visible: i64, tab_size: usize) -> i64 {
 }
 
 /// `CursorColumns.nextRenderTabStop` on a 0-based visible column.
-fn next_render_tab_stop(visible: i64, tab_size: usize) -> i64 {
+pub(crate) fn next_render_tab_stop(visible: i64, tab_size: usize) -> i64 {
     let t = tab_size as i64;
     visible + t - visible % t
 }

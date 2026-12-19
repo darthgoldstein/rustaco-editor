@@ -10,7 +10,7 @@ const MOVES = ['cursorLeft', 'cursorRight', 'cursorUp', 'cursorDown', 'cursorHom
   'cursorWordStartLeft', 'cursorWordEndLeft', 'cursorWordLeft', 'cursorWordAccessibilityLeft',
   'cursorWordStartRight', 'cursorWordEndRight', 'cursorWordRight', 'cursorWordAccessibilityRight',
   'cursorWordPartLeft', 'cursorWordPartRight'];
-const OTHERS = ['editor.action.selectAll', 'cancelSelection', 'removeSecondaryCursors',
+const OTHERS = ['tab', 'outdent', 'editor.action.selectAll', 'cancelSelection', 'removeSecondaryCursors',
   'editor.action.insertCursorAbove', 'editor.action.insertCursorBelow'];
 
 // Small deterministic PRNG (mulberry32), so every run generates the same cases.
@@ -250,7 +250,62 @@ const typingCases = [
   },
 ];
 
-const cursorCases = [...fixed, ...typingCases];
+// Tab and outdent: a caret, a blank line, a selection within a line, and selections over several lines.
+const indentCases = [
+  {
+    name: 'tab at a caret inserts spaces to the next indent stop',
+    initial: 'ab\ncd',
+    steps: [{ do: 'select', selections: [[1, 2, 1, 2]] }, { do: 'cmd', id: 'tab' }, { do: 'cmd', id: 'tab' }],
+  },
+  {
+    name: 'tab on a whitespace-only line sets one indent',
+    initial: 'x\n  \ny',
+    steps: [{ do: 'select', selections: [[2, 3, 2, 3]] }, { do: 'cmd', id: 'tab' }, { do: 'type', text: 'z' }],
+  },
+  {
+    name: 'tab on an empty line replaces it with an indent',
+    initial: 'x\n\ny',
+    steps: [{ do: 'select', selections: [[2, 1, 2, 1]] }, { do: 'cmd', id: 'tab' }],
+  },
+  {
+    name: 'tab replaces a single-line selection that is not the whole line',
+    initial: 'hello world',
+    steps: [{ do: 'select', selections: [[1, 3, 1, 6]] }, { do: 'cmd', id: 'tab' }],
+  },
+  {
+    name: 'tab indents every line of a multi-line selection',
+    initial: 'one\ntwo\nthree',
+    steps: [{ do: 'select', selections: [[1, 2, 3, 3]] }, { do: 'cmd', id: 'tab' }],
+  },
+  {
+    name: 'tab with a selection ending at column 1 leaves its last line alone',
+    initial: 'one\ntwo\nthree',
+    steps: [{ do: 'select', selections: [[1, 1, 3, 1]] }, { do: 'cmd', id: 'tab' }],
+  },
+  {
+    name: 'outdent removes one level from each line of a selection',
+    initial: '    one\n  two\n\tthree\nfour',
+    steps: [{ do: 'select', selections: [[1, 1, 4, 5]] }, { do: 'cmd', id: 'outdent' }, { do: 'cmd', id: 'outdent' }],
+  },
+  {
+    name: 'outdent on a caret in an indented line',
+    initial: '      six',
+    steps: [{ do: 'select', selections: [[1, 5, 1, 5]] }, { do: 'cmd', id: 'outdent' }],
+  },
+  {
+    name: 'tab and outdent with tab-character indentation at several cursors',
+    initial: '\tone\n   two\n\t\tthree',
+    steps: [{ do: 'select', selections: [[1, 1, 1, 1], [2, 2, 2, 2], [3, 4, 3, 4]] }, { do: 'cmd', id: 'tab' },
+      { do: 'cmd', id: 'outdent' }],
+  },
+  {
+    name: 'tab on a selection after multi-byte characters',
+    initial: '中文 text\nmore',
+    steps: [{ do: 'select', selections: [[1, 3, 2, 3]] }, { do: 'cmd', id: 'tab' }, { do: 'cmd', id: 'cursorLeft', select: true }],
+  },
+];
+
+const cursorCases = [...fixed, ...typingCases, ...indentCases];
 function randomCursorCases(seed, count) {
   const out = [];
   for (let i = 0; i < count; i++) out.push(randomCase(seed + i));

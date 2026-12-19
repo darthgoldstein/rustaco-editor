@@ -7,10 +7,12 @@
 mod cursor;
 mod edit_ops;
 mod editor;
+mod indent;
 mod model;
 mod piece_tree;
 mod position;
 mod text_change;
+mod tracking;
 mod word;
 
 pub use cursor::{Command, CursorConfig, CursorState, Cursors, SelectionStartKind};

@@ -958,8 +958,9 @@ export class StandaloneEditor {
           this.#run(() => this.#core.typeKeyboard('\n'), 'keyboard');
           break;
         case 'Tab':
-          if (!shift && !this.#options.readOnly) {
-            this.#run(() => this.#core.typeKeyboard('\t'), 'keyboard');
+          // Monaco's Tab command indents, and Shift+Tab outdents, as its keybindings do.
+          if (!this.#options.readOnly) {
+            this.#run(() => (shift ? this.#core.outdent() : this.#core.tab()), 'keyboard');
           }
           break;
         case 'Backspace':

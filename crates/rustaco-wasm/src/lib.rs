@@ -346,6 +346,18 @@ impl RustacoEditor {
         changes_to_js(changes)
     }
 
+    /// Monaco's Tab command, which returns the content changes.
+    #[wasm_bindgen(js_name = tab)]
+    pub fn tab(&mut self) -> Result<JsValue, JsValue> {
+        changes_to_js(self.inner.tab().map_err(edit_error)?)
+    }
+
+    /// Monaco's Outdent command, which returns the content changes.
+    #[wasm_bindgen(js_name = outdent)]
+    pub fn outdent(&mut self) -> Result<JsValue, JsValue> {
+        changes_to_js(self.inner.outdent().map_err(edit_error)?)
+    }
+
     /// Monaco's `type` for the keyboard source: one code point at a time, with a line break as Enter.
     #[wasm_bindgen(js_name = typeKeyboard)]
     pub fn type_keyboard(&mut self, text: JsString) -> Result<JsValue, JsValue> {
@@ -372,8 +384,14 @@ impl RustacoEditor {
     /// `editor.action.insertCursorBelow`. `select` selects the `...Select` form of a move.
     #[wasm_bindgen(js_name = runCursorCommand)]
     pub fn run_cursor_command(&mut self, id: &str, select: bool) -> Result<(), JsValue> {
-        self.inner.run_cursor_command(parse_command(id)?, select);
-        Ok(())
+        match id {
+            "tab" => self.inner.tab().map(|_| ()).map_err(edit_error),
+            "outdent" => self.inner.outdent().map(|_| ()).map_err(edit_error),
+            _ => {
+                self.inner.run_cursor_command(parse_command(id)?, select);
+                Ok(())
+            }
+        }
     }
 
     /// Applies Monaco-style edit operations `{ range, text }`.

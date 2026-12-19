@@ -2,11 +2,13 @@
 //! deleting, cursor movement, undo/redo).
 
 use crate::cursor::{run_command, CursorConfig, CursorState, Cursors};
-use crate::edit_ops;
+use crate::edit_ops::{self, After, CommandPlan};
+use crate::indent;
 use crate::model::{
     map_through, units, units_to_string, ContentChange, Edit, EditError, HistoryResult, TextModel,
 };
-use crate::position::{Range, Selection};
+use crate::position::{Position, Range, Selection};
+use crate::tracking::TrackedRange;
 
 pub use crate::cursor::Command;
 
@@ -158,21 +160,36 @@ impl Editor {
         self.execute_replace_commands(commands, false)
     }
 
-    /// Runs one `ReplaceCommand` per cursor (`None` for a cursor with nothing to do), as Monaco's
-    /// `CommandExecutor` does. Overlapping commands are resolved by the loser rule. Each surviving cursor
-    /// moves to the end of its own inserted text, and cursors that lost are removed.
+    /// Runs one `ReplaceCommand` per cursor (`None` for a cursor with nothing to do), as `execute_commands`.
     fn execute_replace_commands(
         &mut self,
         commands: Vec<Option<Edit>>,
         coalesce: bool,
     ) -> Result<Vec<ContentChange>, EditError> {
+        let plans = commands
+            .into_iter()
+            .map(|c| c.map(CommandPlan::replace))
+            .collect();
+        self.execute_commands(plans, coalesce)
+    }
+
+    /// Monaco's `CommandExecutor`. The operations of every command form one batch, and each command's cursor is
+    /// its major identifier. Overlapping commands are resolved by the loser rule. A command then places its
+    /// cursor at the end of its first inserted text, or where its selection, tracked through the batch, ends up.
+    fn execute_commands(
+        &mut self,
+        plans: Vec<Option<CommandPlan>>,
+        coalesce: bool,
+    ) -> Result<Vec<ContentChange>, EditError> {
         self.ensure_writable()?;
         let before = self.cursors.selections();
-        // Operations keep the order of their cursor, as Monaco's `identifier.major`.
-        let raw: Vec<(usize, Edit)> = commands
-            .into_iter()
+        // A batch with a tracked operation is not reduced, as `PieceTreeTextBuffer.applyEdits` checks `_isTracked`.
+        let may_reduce = !plans.iter().flatten().any(|p| p.tracked_ops);
+        let raw: Vec<(usize, Edit)> = plans
+            .iter()
             .enumerate()
-            .filter_map(|(i, c)| c.map(|e| (i, e)))
+            .filter_map(|(i, p)| p.as_ref().map(|p| (i, p)))
+            .flat_map(|(i, p)| p.edits.iter().map(move |e| (i, e.clone())))
             // Monaco skips an operation that is empty on both sides.
             .filter(|(_, e)| !(e.range.is_empty() && e.text.is_empty()))
             .collect();
@@ -192,17 +209,69 @@ impl Editor {
         if kept.is_empty() {
             return Ok(Vec::new());
         }
+        // `trackSelection` runs before the batch is applied, on the document as it is now.
+        let mut tracked: Vec<Option<TrackedRange>> = vec![None; plans.len()];
+        for (i, plan) in plans.iter().enumerate() {
+            if let Some(CommandPlan {
+                after:
+                    After::Tracked {
+                        selection,
+                        stickiness,
+                        ..
+                    },
+                ..
+            }) = plan
+            {
+                let range = selection.range();
+                tracked[i] = Some(TrackedRange::new(
+                    self.model.offset_at(range.start),
+                    self.model.offset_at(range.end),
+                    *stickiness,
+                ));
+            }
+        }
         let edits: Vec<Edit> = kept.iter().map(|(_, e)| e.clone()).collect();
-        let (changes, ends) = self.model.push_edits_with_ends(&edits, coalesce, &before)?;
+        let (changes, ends) = self
+            .model
+            .push_edits_with_ends(&edits, coalesce, &before, may_reduce)?;
+        // Each applied change moves the tracked selections, in the order the buffer applied them.
+        for change in &changes {
+            for t in tracked.iter_mut().flatten() {
+                t.accept_replace(
+                    change.range_offset,
+                    change.range_length,
+                    change.text.len(),
+                    false,
+                );
+            }
+        }
 
         let mut after = before.clone();
+        let mut placed = vec![false; before.len()];
         for (k, (cursor, edit)) in kept.iter().enumerate() {
             // The first operation of a cursor decides its state, as `inverseEditOperations[0]` does.
-            if kept[..k].iter().any(|(c, _)| c == cursor) {
+            if placed[*cursor] {
                 continue;
             }
-            let end = ends[k].unwrap_or_else(|| map_through(edit.range.end, &changes));
-            after[*cursor] = Selection::caret(end);
+            placed[*cursor] = true;
+            let plan = plans[*cursor]
+                .as_ref()
+                .expect("a kept operation belongs to a command");
+            after[*cursor] = match plan.after {
+                After::LastEdit => {
+                    let end = ends[k].unwrap_or_else(|| map_through(edit.range.end, &changes));
+                    Selection::caret(end)
+                }
+                After::Tracked {
+                    selection,
+                    stays_put,
+                    ..
+                } => {
+                    let t = tracked[*cursor].expect("a tracked command has a tracked range");
+                    let ltr = selection.anchor <= selection.active;
+                    tracked_selection(&self.model, t, ltr, selection, stays_put)
+                }
+            };
         }
         let mut survivors: Vec<Selection> = Vec::with_capacity(after.len());
         for (i, sel) in after.into_iter().enumerate() {
@@ -219,6 +288,21 @@ impl Editor {
         Ok(changes)
     }
 
+    /// Monaco's Tab command (`CoreEditingCommands.Tab`): a caret gets its indentation, and a selection is
+    /// replaced or indented. Undo stops are pushed before and after, so the command is its own undo step.
+    pub fn tab(&mut self) -> Result<Vec<ContentChange>, EditError> {
+        self.ensure_writable()?;
+        let plans = indent::tab_plans(&self.model, &self.config, &self.cursors.selections());
+        self.execute_commands(plans, false)
+    }
+
+    /// Monaco's Outdent command (`CoreEditingCommands.Outdent`), with the same undo stops as `tab`.
+    pub fn outdent(&mut self) -> Result<Vec<ContentChange>, EditError> {
+        self.ensure_writable()?;
+        let plans = indent::outdent_plans(&self.model, &self.config, &self.cursors.selections());
+        self.execute_commands(plans, false)
+    }
+
     /// Applies explicit edits. Selections are re-mapped through the edits unless
     /// `select_after` supplies new ones.
     pub fn execute_edits(
@@ -229,7 +313,10 @@ impl Editor {
     ) -> Result<Vec<ContentChange>, EditError> {
         self.ensure_writable()?;
         let before = self.cursors.selections();
-        let changes = self.model.push_edits_with_ends(edits, coalesce, &before)?.0;
+        let changes = self
+            .model
+            .push_edits_with_ends(edits, coalesce, &before, true)?
+            .0;
         match select_after {
             Some(sels) => self.set_selections(&sels),
             None => {
@@ -321,6 +408,49 @@ impl Editor {
             Err(EditError::ReadOnly)
         } else {
             Ok(())
+        }
+    }
+}
+
+/// Monaco's `getTrackedSelection`, and the start-column rule of `ShiftCommand.computeCursorState`. The tracked
+/// range keeps the direction of the selection it came from. With `stays_put`, the start column of the original
+/// selection is kept when the tracked start moved past it.
+fn tracked_selection(
+    model: &TextModel,
+    tracked: TrackedRange,
+    ltr: bool,
+    original: Selection,
+    stays_put: bool,
+) -> Selection {
+    let start = model.position_at(tracked.start);
+    let end = model.position_at(tracked.end);
+    let result = if ltr {
+        Selection {
+            anchor: start,
+            active: end,
+        }
+    } else {
+        Selection {
+            anchor: end,
+            active: start,
+        }
+    };
+    if !stays_put {
+        return result;
+    }
+    let initial_start_column = original.range().start.column;
+    if start.column <= initial_start_column {
+        return result;
+    }
+    if ltr {
+        Selection {
+            anchor: Position::new(start.line, initial_start_column),
+            active: end,
+        }
+    } else {
+        Selection {
+            anchor: end,
+            active: Position::new(start.line, initial_start_column),
         }
     }
 }

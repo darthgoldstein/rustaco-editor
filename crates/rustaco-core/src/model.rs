@@ -361,7 +361,7 @@ impl TextModel {
         coalesce: bool,
         cursor_before: &[Selection],
     ) -> Result<Vec<ContentChange>, EditError> {
-        self.apply_edits_with_ends(edits, coalesce, cursor_before)
+        self.apply_edits_with_ends(edits, coalesce, cursor_before, true)
             .map(|(changes, _)| changes)
     }
 
@@ -374,6 +374,7 @@ impl TextModel {
         edits: &[Edit],
         coalesce: bool,
         cursor_before: &[Selection],
+        may_reduce: bool,
     ) -> Result<(Vec<ContentChange>, Vec<Option<Position>>), EditError> {
         let mut ends = vec![None; edits.len()];
         if edits.is_empty() {
@@ -381,8 +382,8 @@ impl TextModel {
         }
         let before_eol = self.eol();
         let (ops, touching) = self.prepare_ops(edits)?;
-        let merged = ops.len() >= 1000;
-        let ops = self.reduce(ops);
+        let merged = may_reduce && ops.len() >= 1000;
+        let ops = if may_reduce { self.reduce(ops) } else { ops };
         // Monaco's `applyEdits` notes, before the edit, the start line of each auto whitespace insertion.
         // `None` means that line has text on it, so it can never become a trim candidate.
         let pending: Vec<(usize, Option<Vec<u16>>)> = ops
@@ -433,12 +434,13 @@ impl TextModel {
         edits: &[Edit],
         coalesce: bool,
         cursor_before: &[Selection],
+        may_reduce: bool,
     ) -> Result<(Vec<ContentChange>, Vec<Option<Position>>), EditError> {
         let mut all = edits.to_vec();
         if let Some(lines) = self.trim_auto_whitespace_lines.take() {
             all.extend(self.trim_edits(edits, cursor_before, &lines));
         }
-        self.apply_edits_with_ends(&all, coalesce, cursor_before)
+        self.apply_edits_with_ends(&all, coalesce, cursor_before, may_reduce)
     }
 
     /// Monaco's `_pushEditOperations` trim step. A line is trimmed only when every edit that touches it is an
@@ -871,7 +873,7 @@ fn history_text(units: &[u16]) -> Vec<u16> {
 }
 
 /// Index of the first unit that is not JavaScript whitespace (`\s`), as Monaco's `firstNonWhitespaceIndex`.
-fn first_non_whitespace(units: &[u16]) -> Option<usize> {
+pub(crate) fn first_non_whitespace(units: &[u16]) -> Option<usize> {
     units.iter().position(|&u| !is_js_whitespace(u))
 }
 

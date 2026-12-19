@@ -19,6 +19,42 @@ use crate::cursor::{
 };
 use crate::model::{Edit, TextModel};
 use crate::position::{Position, Range, Selection};
+use crate::tracking::Stickiness;
+
+/// Where a command leaves the selection, as Monaco's `computeCursorState` decides it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum After {
+    /// The caret goes to the end of the command's first inserted text (`inverseEditOperations[0]`).
+    LastEdit,
+    /// The selection is tracked from `selection` through the whole batch. When `stays_put`, its start column is
+    /// kept if an edit at the start of the selection inserted text after it (`_selectionStartColumnStaysPut`).
+    Tracked {
+        selection: Selection,
+        stickiness: Stickiness,
+        stays_put: bool,
+    },
+}
+
+/// One command's edits and how it places the selection afterwards, as one `ICommand` in Monaco's executor.
+#[derive(Clone, Debug)]
+pub(crate) struct CommandPlan {
+    pub edits: Vec<Edit>,
+    pub after: After,
+    /// Whether the command adds tracked edit operations. A batch with one is not reduced
+    /// (`PieceTreeTextBuffer.applyEdits` checks `_isTracked`).
+    pub tracked_ops: bool,
+}
+
+impl CommandPlan {
+    /// A `ReplaceCommand`: one edit, with the caret at its end.
+    pub fn replace(edit: Edit) -> Self {
+        Self {
+            edits: vec![edit],
+            after: After::LastEdit,
+            tracked_ops: false,
+        }
+    }
+}
 
 /// Monaco's `ReplaceCommand(selection, text)` for each selection. Entry `i` is the command for cursor `i`.
 /// A line break is Monaco's `EnterOperation`, whose command inserts auto whitespace even with auto indent off.

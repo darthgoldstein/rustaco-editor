@@ -85,3 +85,13 @@ test('setValue replaces the document and clears undo history', () => {
   assert.equal(e.getValue(), 'fresh');
   assert.equal(e.canUndo(), false);
 });
+
+test('tab indents a multi-line selection and outdent reverses it', () => {
+  const e = new RustacoEditor('one\ntwo');
+  e.setSelections([sel(1, 1, 2, 4)]);
+  const changes = e.tab();
+  assert.equal(e.getValue(), '    one\n    two');
+  assert.equal(changes.length, 2);
+  e.outdent();
+  assert.equal(e.getValue(), 'one\ntwo');
+});
