@@ -24,7 +24,13 @@
     const maxCol = Math.max(...lines.map((l) => l.maxColumn));
     const positions = [];
     for (let l = 0; l <= lineCount + 1; l++) {
-      for (let c = 0; c <= maxCol + 2; c++) {
+      // Small documents: every column up to the longest line. Large documents: the edges and midpoint of
+      // each line, so a single very long line does not multiply the work. Both sides use the same rule.
+      const lineMax = l >= 1 && l <= lineCount ? lines[l - 1].maxColumn : maxCol;
+      const columns = value.length <= 2000
+        ? Array.from({ length: maxCol + 3 }, (_, c) => c)
+        : [0, 1, 2, 3, Math.floor(lineMax / 2), lineMax, lineMax + 1, lineMax + 2];
+      for (const c of columns) {
         positions.push({ input: [l, c], offset: safe(() => m.getOffsetAt({ lineNumber: l, column: c })) });
       }
     }
@@ -33,11 +39,21 @@
       for (let c = 1; c <= lines[l - 1].maxColumn; c++) valid.push([l, c]);
     }
     const ranges = [];
-    for (const a of valid) {
-      for (const b of valid) {
-        if (a[0] < b[0] || (a[0] === b[0] && a[1] <= b[1])) {
-          ranges.push({ range: [a[0], a[1], b[0], b[1]], text: m.getValueInRange(range([a[0], a[1], b[0], b[1]])) });
-        }
+    const pushRange = (a, b) => {
+      if (a[0] < b[0] || (a[0] === b[0] && a[1] <= b[1])) {
+        ranges.push({ range: [a[0], a[1], b[0], b[1]], text: m.getValueInRange(range([a[0], a[1], b[0], b[1]])) });
+      }
+    };
+    if (value.length <= 2000) {
+      for (const a of valid) for (const b of valid) pushRange(a, b);
+    } else {
+      // Large documents: a fixed sample of pairs, the same on both sides.
+      const n = valid.length;
+      const step = Math.floor(n / 400) || 1;
+      for (let i = 0; i < n; i += step) {
+        // Short ranges near each sampled position, plus a few that span the document.
+        pushRange(valid[i], valid[Math.min(n - 1, i + ((i * 7 + 13) % 40))]);
+        if (i % (step * 20) === 0) pushRange(valid[0], valid[i]);
       }
     }
     return { value, eol: m.getEOL(), lineCount, lines, offsets, positions, ranges };

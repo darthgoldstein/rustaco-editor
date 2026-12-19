@@ -312,3 +312,21 @@ fn change_events_describe_offsets_and_lengths() {
     assert_eq!(units_to_string(&c.text), "-");
     assert_eq!(e.value(), "a-d");
 }
+
+#[test]
+fn redo_of_a_lone_surrogate_gives_replacement_char_as_monaco_does() {
+    // Monaco stores undo entries as UTF-16 and reads them back with a TextDecoder, so a redo applies
+    // U+FFFD where the edit inserted a lone low surrogate. The first insert still keeps the unit.
+    let mut m = TextModel::new("ab");
+    let edit = Edit {
+        range: Range::new(p(1, 2), p(1, 2)),
+        text: vec![0xDC00],
+    };
+    m.apply_edits(&[edit], false, &[caret(1, 2)]).unwrap();
+    assert_eq!(m.value_units(), vec![b'a' as u16, 0xDC00, b'b' as u16]);
+    m.push_stack_element();
+    m.undo().unwrap();
+    assert_eq!(m.value_units(), vec![b'a' as u16, b'b' as u16]);
+    m.redo().unwrap();
+    assert_eq!(m.value_units(), vec![b'a' as u16, 0xFFFD, b'b' as u16]);
+}

@@ -553,7 +553,7 @@ impl TextModel {
                     self.position_at(c.new_position),
                     self.position_at(c.new_end()),
                 ),
-                text: c.old_text.clone(),
+                text: history_text(&c.old_text),
             })
             .collect();
         let changes = self.apply_undo_redo(&edits, entry.before_eol);
@@ -578,7 +578,7 @@ impl TextModel {
                     self.position_at(c.old_position),
                     self.position_at(c.old_end()),
                 ),
-                text: c.new_text.clone(),
+                text: history_text(&c.new_text),
             })
             .collect();
         let changes = self.apply_undo_redo(&edits, entry.after_eol);
@@ -679,6 +679,17 @@ pub(crate) fn map_through(p: Position, changes: &[ContentChange]) -> Position {
     changes.iter().fold(p, |p, c| {
         crate::position::map_position(p, c.range, c.inserted_end)
     })
+}
+
+/// The text an undo or redo applies. Monaco stores each undo entry serialised as UTF-16 and reads it back
+/// with `decodeUTF16LE`, which uses a `TextDecoder`, so every unpaired surrogate becomes U+FFFD. Only a
+/// text that starts with a BOM code unit (U+FEFF or U+FFFE) takes Monaco's exact decoding path. The
+/// stored changes are not affected: each undo and redo decodes from the same serialised form.
+fn history_text(units: &[u16]) -> Vec<u16> {
+    match units.first() {
+        Some(&0xFEFF) | Some(&0xFFFE) => units.to_vec(),
+        _ => String::from_utf16_lossy(units).encode_utf16().collect(),
+    }
 }
 
 fn is_high_surrogate(u: u16) -> bool {

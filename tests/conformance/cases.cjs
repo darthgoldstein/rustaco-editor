@@ -119,6 +119,51 @@ const cases = [
     initial: 'a',
     steps: [{ do: 'edits', edits: [[1, 2, 1, 2, 'b']] }, { do: 'setValue', text: 'x' }, { do: 'undo' }],
   },
+
+  // ---- Batches of 1,000 or more operations (Monaco's _reduceOperations) -------
+  {
+    name: 'batch of 1100 insertions at line starts',
+    initial: Array.from({ length: 1200 }, () => 'x').join('\n'),
+    steps: [
+      { do: 'edits', edits: Array.from({ length: 1100 }, (_, i) => [i + 1, 1, i + 1, 1, 'y']) },
+      { do: 'undo' },
+      { do: 'redo' },
+    ],
+  },
+  {
+    name: 'batch of 1100 touching replacements',
+    initial: Array.from({ length: 600 }, () => 'xyz').join('\n'),
+    steps: [
+      {
+        do: 'edits',
+        edits: [
+          ...Array.from({ length: 550 }, (_, i) => [i + 1, 1, i + 1, 2, 'A']),
+          ...Array.from({ length: 550 }, (_, i) => [i + 1, 2, i + 1, 3, 'B']),
+        ],
+      },
+      { do: 'undo' },
+    ],
+  },
+
+  // ---- Documents beyond one piece tree chunk (65,535 units) -------------------
+  {
+    name: 'document beyond one chunk, with a large insert that crosses the chunk size',
+    initial: Array.from({ length: 700 }, () => 'abcdefghij'.repeat(10)).join('\n'),
+    steps: [
+      { do: 'edits', edits: [[350, 5, 350, 5, 'Q'.repeat(20000) + '\n' + 'R'.repeat(50000)]] },
+      { do: 'edits', edits: [[10, 1, 10, 3, '']] },
+      { do: 'undo' },
+      { do: 'undo' },
+      { do: 'redo' },
+    ],
+  },
+
+  // ---- Lone surrogates at every kind of position ------------------------------
+  { name: 'lone low surrogate inserted in the middle', initial: 'ab', steps: [{ do: 'edits', edits: [[1, 2, 1, 2, '\uDC00']] }, { do: 'undo' }, { do: 'redo' }] },
+  { name: 'lone high surrogate at a line end', initial: 'ab\ncd', steps: [{ do: 'edits', edits: [[1, 3, 1, 3, '\uD83D']] }, { do: 'edits', edits: [[2, 1, 2, 3, '\uDE00x']] }] },
+  { name: 'range ends between a lone high surrogate and its neighbour', initial: 'a\uD83Db\nc', steps: [{ do: 'edits', edits: [[1, 2, 1, 3, 'Z']] }, { do: 'undo' }] },
+  { name: 'lone surrogates from setValue read back', initial: '', steps: [{ do: 'setValue', text: '\uD800\uDC00\uDC00\uD800\n\uDBFF' }] },
+  { name: 'edit deletes a lone surrogate', initial: 'x\uDBFFy\uDC00z', steps: [{ do: 'edits', edits: [[1, 2, 1, 3, '']] }, { do: 'undo' }] },
 ];
 
 // Seeded random cases, so coverage is not limited to hand-written scripts.
