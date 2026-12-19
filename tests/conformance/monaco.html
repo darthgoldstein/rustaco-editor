@@ -8,6 +8,7 @@
   const safe = (fn) => { try { return fn(); } catch (e) { return 'threw'; } };
   const normalisePos = (p) => [p.lineNumber, p.column];
 
+  // Exhaustive probe; mirrors probe() in rustaco-side.cjs exactly.
   function probe(m) {
     const value = m.getValue();
     const lineCount = m.getLineCount();
@@ -16,25 +17,30 @@
       lines.push({ content: m.getLineContent(l), maxColumn: m.getLineMaxColumn(l) });
     }
     const offsets = [];
-    for (let o = 0; o <= value.length; o++) offsets.push(normalisePos(m.getPositionAt(o)));
+    for (let o = 0; o <= value.length + 2; o++) {
+      const p = m.getPositionAt(o);
+      offsets.push([p.lineNumber, p.column]);
+    }
+    const maxCol = Math.max(...lines.map((l) => l.maxColumn));
     const positions = [];
-    for (let l = 1; l <= lineCount; l++) {
-      for (let c = 1; c <= m.getLineMaxColumn(l); c++) {
+    for (let l = 0; l <= lineCount + 1; l++) {
+      for (let c = 0; c <= maxCol + 2; c++) {
         positions.push({ input: [l, c], offset: safe(() => m.getOffsetAt({ lineNumber: l, column: c })) });
       }
     }
-    const invalidPositions = [];
-    for (const l of [0, lineCount + 1]) {
-      for (const c of [0, 1, 3]) {
-        invalidPositions.push({ input: [l, c], offset: safe(() => m.getOffsetAt({ lineNumber: l, column: c })) });
-      }
-    }
+    const valid = [];
     for (let l = 1; l <= lineCount; l++) {
-      for (const c of [0, m.getLineMaxColumn(l) + 2]) {
-        invalidPositions.push({ input: [l, c], offset: safe(() => m.getOffsetAt({ lineNumber: l, column: c })) });
+      for (let c = 1; c <= lines[l - 1].maxColumn; c++) valid.push([l, c]);
+    }
+    const ranges = [];
+    for (const a of valid) {
+      for (const b of valid) {
+        if (a[0] < b[0] || (a[0] === b[0] && a[1] <= b[1])) {
+          ranges.push({ range: [a[0], a[1], b[0], b[1]], text: m.getValueInRange(range([a[0], a[1], b[0], b[1]])) });
+        }
       }
     }
-    return { value, eol: m.getEOL(), lineCount, lines, offsets, positions, invalidPositions };
+    return { value, eol: m.getEOL(), lineCount, lines, offsets, positions, ranges };
   }
 
   function normaliseChanges(changes) {

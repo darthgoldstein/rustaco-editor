@@ -32,6 +32,13 @@ impl Range {
         }
     }
 
+    /// A range exactly as the caller gave it, with `start` possibly after `end`. Monaco validates
+    /// each endpoint by its role first and orders the pair afterwards, so validation must see the
+    /// raw roles. Use `new` for ranges that are already ordered.
+    pub fn raw(start: Position, end: Position) -> Self {
+        Self { start, end }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.start == self.end
     }

@@ -108,8 +108,9 @@ impl Default for TextModel {
 
 impl TextModel {
     pub fn new(text: &str) -> Self {
-        let eol = detect_eol(text);
-        let lines = normalize(text).split('\n').map(str::to_owned).collect();
+        let text = builder_input(text);
+        let eol = detect_eol(&text);
+        let lines = normalize(&text).split('\n').map(str::to_owned).collect();
         Self {
             lines,
             eol,
@@ -177,11 +178,10 @@ impl TextModel {
         out
     }
 
-    /// Clamps a position into the document.
-    /// Monaco's `TextModel._validatePosition`: a line before the document maps to (1, 1),
-    /// a line after it maps to the end of the document, and otherwise the column is clamped
-    /// to the line.
-    pub fn validate_position(&self, p: Position) -> Position {
+    /// Monaco's `TextModel._validatePosition` with `StringOffsetValidationType.Relaxed`: a line before
+    /// the document maps to (1, 1), a line after it maps to the document end, and otherwise the column
+    /// is clamped to the line. Used by `getOffsetAt`.
+    pub fn validate_position_relaxed(&self, p: Position) -> Position {
         let last = self.lines.len();
         if p.line < 1 {
             return Position::new(1, 1);
@@ -193,16 +193,50 @@ impl TextModel {
         Position::new(p.line, p.column.clamp(1, max))
     }
 
+    /// Monaco's `validatePosition`: the relaxed rules, plus a column inside a surrogate pair moves
+    /// back in front of the pair (`StringOffsetValidationType.SurrogatePairs`).
+    pub fn validate_position(&self, p: Position) -> Position {
+        let r = self.validate_position_relaxed(p);
+        let max = utf16_len(&self.lines[r.line - 1]) + 1;
+        if r.column <= 1 || r.column >= max {
+            return r;
+        }
+        if unit_starts_astral(&self.lines[r.line - 1], r.column - 2) {
+            return Position::new(r.line, r.column - 1);
+        }
+        r
+    }
+
+    /// Monaco's `validateRange`: positions are validated relaxed, then a start or end inside a
+    /// surrogate pair is widened to cover the whole pair. A collapsed range moves instead of widening.
     pub fn validate_range(&self, r: Range) -> Range {
-        Range::new(
-            self.validate_position(r.start),
-            self.validate_position(r.end),
-        )
+        // Endpoints are validated by role; the pair is ordered only at the end, as Monaco's Range does.
+        let start = self.validate_position_relaxed(r.start);
+        let end = self.validate_position_relaxed(r.end);
+        let start_inside =
+            start.column > 1 && unit_starts_astral(&self.lines[start.line - 1], start.column - 2);
+        let end_line = &self.lines[end.line - 1];
+        let end_len = utf16_len(end_line);
+        let end_inside =
+            end.column > 1 && end.column <= end_len && unit_starts_astral(end_line, end.column - 2);
+        match (start_inside, end_inside) {
+            (false, false) => Range::new(start, end),
+            _ if start == end => Range::new(
+                Position::new(start.line, start.column - 1),
+                Position::new(end.line, end.column - 1),
+            ),
+            (true, true) => Range::new(
+                Position::new(start.line, start.column - 1),
+                Position::new(end.line, end.column + 1),
+            ),
+            (true, false) => Range::new(Position::new(start.line, start.column - 1), end),
+            (false, true) => Range::new(start, Position::new(end.line, end.column + 1)),
+        }
     }
 
     /// UTF-16 offset of a position, counting each line break as the model's EOL.
     pub fn offset_at(&self, p: Position) -> usize {
-        let p = self.validate_position(p);
+        let p = self.validate_position_relaxed(p);
         let eol = self.eol.byte_len();
         let before: usize = self.lines[..p.line - 1]
             .iter()
@@ -211,7 +245,10 @@ impl TextModel {
         before + (p.column - 1)
     }
 
-    /// Inverse of `offset_at`. Offsets inside a line break clamp to the end of that line.
+    /// Inverse of `offset_at`, matching Monaco's `PieceTreeBase.getPositionAt`: the line is the one
+    /// whose raw text (content plus its line break) contains the offset, and the column is the raw
+    /// offset within that line plus one. An offset on the `\n` of a CRLF is therefore one column past
+    /// the line's content.
     pub fn position_at(&self, offset: usize) -> Position {
         let eol = self.eol.byte_len();
         let mut remaining = offset;
@@ -225,7 +262,7 @@ impl TextModel {
                 break;
             }
             if remaining < len + eol {
-                return Position::new(i + 1, len + 1);
+                return Position::new(i + 1, remaining + 1);
             }
             remaining -= len + eol;
         }
@@ -283,34 +320,50 @@ impl TextModel {
             return Ok(Vec::new());
         }
 
-        let mut ordered: Vec<Edit> = edits
+        // Monaco's PieceTreeTextBuffer.applyEdits: validate, sort ascending by range end (then start,
+        // then input index), reject any range that starts before the previous one ends, then apply
+        // bottom-up. Touching ranges are allowed.
+        let mut ordered: Vec<(usize, Edit)> = edits
             .iter()
-            .map(|e| Edit {
-                range: self.validate_range(e.range),
-                text: e.text.clone(),
+            .enumerate()
+            .map(|(i, e)| {
+                (
+                    i,
+                    Edit {
+                        range: self.validate_range(e.range),
+                        text: e.text.clone(),
+                    },
+                )
             })
             .collect();
-        ordered.sort_by(|a, b| {
+        ordered.sort_by(|(ia, a), (ib, b)| {
             a.range
-                .start
-                .cmp(&b.range.start)
-                .then(a.range.end.cmp(&b.range.end))
+                .end
+                .cmp(&b.range.end)
+                .then(a.range.start.cmp(&b.range.start))
+                .then(ia.cmp(ib))
         });
         for pair in ordered.windows(2) {
-            if pair[0].range.end > pair[1].range.start {
+            if pair[1].1.range.start < pair[0].1.range.end {
                 return Err(EditError::Overlapping {
-                    first: pair[0].range,
-                    second: pair[1].range,
+                    first: pair[0].1.range,
+                    second: pair[1].1.range,
                 });
             }
         }
+        // Monaco skips an empty-range, empty-text operation entirely: no change, no inverse.
+        let ordered: Vec<Edit> = ordered
+            .into_iter()
+            .map(|(_, e)| e)
+            .filter(|e| !(e.range.start == e.range.end && e.text.is_empty()))
+            .collect();
 
         let mut changes = Vec::with_capacity(ordered.len());
         let mut forward = Vec::with_capacity(ordered.len());
         let mut inverse = Vec::with_capacity(ordered.len());
-        // Bottom-up so each edit's range is still valid when it is applied.
+        // Bottom-up, the reverse of the ascending order, as Monaco's _doApplyEdits does.
         for edit in ordered.iter().rev() {
-            let (change, inv) = self.replace_range(edit.range, &edit.text);
+            let (change, inv) = self.replace_range(edit.range, &edit.text, self.eol);
             forward.push(Edit {
                 range: edit.range,
                 text: edit.text.clone(),
@@ -329,7 +382,8 @@ impl TextModel {
     /// Monaco's `setValue` does.
     pub fn set_value(&mut self, text: &str) -> ContentChange {
         let full = Range::new(Position::new(1, 1), self.end_position());
-        let (change, _) = self.replace_range(full, text);
+        let text = builder_input(text);
+        let (change, _) = self.replace_range(full, &text, detect_eol(&text));
         self.undo_stack.clear();
         self.redo_stack.clear();
         self.break_coalescing = true;
@@ -360,7 +414,7 @@ impl TextModel {
         let entry = self.undo_stack.pop()?;
         let mut changes = Vec::with_capacity(entry.inverse.len());
         for inv in entry.inverse.iter().rev() {
-            let (change, _) = self.replace_range(inv.range, &inv.text);
+            let (change, _) = self.replace_range(inv.range, &inv.text, self.eol);
             changes.push(change);
         }
         self.break_coalescing = true;
@@ -377,7 +431,7 @@ impl TextModel {
         let entry = self.redo_stack.pop()?;
         let mut changes = Vec::with_capacity(entry.forward.len());
         for edit in &entry.forward {
-            let (change, _) = self.replace_range(edit.range, &edit.text);
+            let (change, _) = self.replace_range(edit.range, &edit.text, self.eol);
             changes.push(change);
         }
         self.break_coalescing = true;
@@ -415,7 +469,9 @@ impl TextModel {
 
     /// Performs one replacement without recording history.
     /// Returns the change and the edit that would undo it.
-    fn replace_range(&mut self, range: Range, text: &str) -> (ContentChange, Edit) {
+    /// `eol` is the line break the inserted text is normalised to; the model adopts it afterwards.
+    /// Offsets in the returned change are measured with the EOL the document had before the edit.
+    fn replace_range(&mut self, range: Range, text: &str, eol: Eol) -> (ContentChange, Edit) {
         let range = self.validate_range(range);
         let range_offset = self.offset_at(range.start);
         let range_length = self.offset_at(range.end) - range_offset;
@@ -446,9 +502,10 @@ impl TextModel {
             Position::new(range.start.line + n - 1, utf16_len(parts[n - 1]) + 1)
         };
 
-        let inserted = text.replace('\n', self.eol.as_str());
+        let inserted = text.replace('\n', eol.as_str());
         self.lines
             .splice((range.start.line - 1)..range.end.line, new_lines);
+        self.eol = eol;
 
         let change = ContentChange {
             range,
@@ -470,6 +527,22 @@ pub(crate) fn map_through(p: Position, changes: &[ContentChange]) -> Position {
     changes.iter().fold(p, |p, c| {
         crate::position::map_position(p, c.range, c.inserted_end)
     })
+}
+
+/// True when an astral character starts at UTF-16 index `index` of `line`, i.e. the code unit there is
+/// a high surrogate. This is Monaco's `isHighSurrogate(getLineCharCode(line, index))`.
+pub(crate) fn unit_starts_astral(line: &str, index: usize) -> bool {
+    let mut units = 0;
+    for c in line.chars() {
+        if units == index {
+            return c.len_utf16() == 2;
+        }
+        if units > index {
+            return false;
+        }
+        units += c.len_utf16();
+    }
+    false
 }
 
 pub(crate) fn utf16_len(s: &str) -> usize {
@@ -498,9 +571,38 @@ fn normalize(text: &str) -> String {
     }
 }
 
+/// Text as Monaco's text buffer builder sees it when it creates a document or replaces one.
+/// A text that is a single CR is held back as a pending character and then appended a second time
+/// in `PieceTreeTextBufferBuilder._finish` (the buffer chunk is empty, so nothing else takes the CR),
+/// which gives two CRs. Other texts are unchanged.
+fn builder_input(text: &str) -> std::borrow::Cow<'_, str> {
+    if text == "\r" {
+        std::borrow::Cow::Borrowed("\r\r")
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    }
+}
+
+/// Monaco's `PieceTreeTextBufferBuilder._getEOL`: with no line breaks the default (LF) is used;
+/// otherwise CRLF wins only when more than half of the breaks are CR-based (CRLF or lone CR).
 fn detect_eol(text: &str) -> Eol {
-    match text.find('\n') {
-        Some(i) if i > 0 && text.as_bytes()[i - 1] == b'\r' => Eol::CrLf,
-        _ => Eol::Lf,
+    let bytes = text.as_bytes();
+    let (mut cr, mut lf, mut crlf) = (0usize, 0usize, 0usize);
+    for (i, &b) in bytes.iter().enumerate() {
+        match b {
+            b'\r' if bytes.get(i + 1) == Some(&b'\n') => crlf += 1,
+            b'\r' => cr += 1,
+            b'\n' if i == 0 || bytes[i - 1] != b'\r' => lf += 1,
+            _ => {}
+        }
+    }
+    let total = cr + lf + crlf;
+    if total == 0 {
+        return Eol::Lf;
+    }
+    if 2 * (cr + crlf) > total {
+        Eol::CrLf
+    } else {
+        Eol::Lf
     }
 }

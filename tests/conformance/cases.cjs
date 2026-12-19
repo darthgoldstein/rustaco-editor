@@ -10,10 +10,6 @@
 // sample of offset<->position conversions (including out-of-range inputs).
 // Positions are 1-based lines and UTF-16 columns, as in Monaco.
 
-// Monaco's getPositionAt maps an offset that falls on the \n of a CRLF to a column past the
-// line's max column (for 'a\r\nb', offset 2 is (1,3)). Rustaco clamps it to (1,2). Not yet matched.
-const CRLF_OFFSET = 'getPositionAt inside a CRLF pair: Monaco returns a column past the line end';
-
 const cases = [
   // ---- Basic text model -------------------------------------------------
   { name: 'empty document', initial: '', steps: [{ do: 'setValue', text: 'x' }, { do: 'setValue', text: '' }] },
@@ -23,7 +19,6 @@ const cases = [
     name: 'CRLF detected from first break',
     initial: 'a\r\nb\r\nc',
     steps: [{ do: 'edits', edits: [[2, 1, 2, 1, 'X']] }],
-    known: CRLF_OFFSET,
   },
   { name: 'trailing newline counts an empty last line', initial: 'a\n', steps: [] },
 
@@ -38,7 +33,6 @@ const cases = [
     name: 'insert text with LF into CRLF document',
     initial: 'a\r\nb',
     steps: [{ do: 'edits', edits: [[1, 2, 1, 2, '\nX']] }],
-    known: CRLF_OFFSET,
   },
 
   // ---- Unicode: UTF-16 columns and surrogate pairs ---------------------
@@ -68,6 +62,9 @@ const cases = [
   { name: 'edit with column past line end', initial: 'ab\ncd', steps: [{ do: 'edits', edits: [[1, 99, 1, 99, 'Z']] }] },
   { name: 'edit with line past document end', initial: 'ab', steps: [{ do: 'edits', edits: [[5, 1, 5, 1, 'Z']] }] },
   { name: 'reversed range is normalised', initial: 'abcdef', steps: [{ do: 'edits', edits: [[1, 5, 1, 2, '-']] }] },
+
+  // ---- Lone surrogates: JavaScript strings may hold them; a Rust String cannot. Open item. -----
+  { name: 'lone high surrogate is kept as a code unit', initial: 'a\uD83Db', steps: [{ do: 'edits', edits: [[1, 3, 1, 3, 'X']] }] },
 
   // ---- Errors -----------------------------------------------------------
   {
@@ -124,4 +121,48 @@ const cases = [
   },
 ];
 
-module.exports = { cases };
+// Seeded random cases, so coverage is not limited to hand-written scripts.
+// Positions are drawn from a range that includes invalid lines and columns.
+const ALPHABET = ['a', 'b', ' ', '\n', '\r\n', '\r', 'é', '😀', '\u0301'];
+
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function randomCases(seed, count) {
+  const rnd = mulberry32(seed);
+  const int = (lo, hi) => lo + Math.floor(rnd() * (hi - lo + 1));
+  const pick = (xs) => xs[int(0, xs.length - 1)];
+  const text = (maxParts) => Array.from({ length: int(0, maxParts) }, () => pick(ALPHABET)).join('');
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    const steps = [];
+    const n = int(1, 4);
+    for (let s = 0; s < n; s++) {
+      const kind = rnd();
+      if (kind < 0.1) {
+        steps.push({ do: 'setValue', text: text(8) });
+      } else if (kind < 0.2) {
+        steps.push({ do: pick(['undo', 'redo']) });
+      } else {
+        const edits = Array.from({ length: int(1, 3) }, () => {
+          const a = [int(0, 3), int(0, 6)];
+          const b = [int(0, 3), int(0, 6)];
+          return [a[0], a[1], b[0], b[1], text(2)];
+        });
+        steps.push({ do: 'edits', edits });
+      }
+    }
+    out.push({ name: `random ${seed}/${i}`, initial: text(8), steps });
+  }
+  return out;
+}
+
+module.exports = { cases, randomCases };

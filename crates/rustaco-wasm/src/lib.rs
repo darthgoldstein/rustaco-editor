@@ -52,9 +52,10 @@ impl From<Range> for RangeDto {
     }
 }
 
+/// Caller ranges keep their endpoint roles (see `Range::raw`): Monaco validates before ordering.
 impl From<RangeDto> for Range {
     fn from(r: RangeDto) -> Self {
-        Range::new(
+        Range::raw(
             Position::new(r.start_line_number, r.start_column),
             Position::new(r.end_line_number, r.end_column),
         )

@@ -9,7 +9,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { chromium } = require('playwright');
-const { cases } = require('./cases.cjs');
+const { cases: fixedCases, randomCases } = require('./cases.cjs');
+
+const RANDOM_SEED = 20240601;
+const RANDOM_COUNT = 300;
+const cases = [...fixedCases, ...randomCases(RANDOM_SEED, RANDOM_COUNT)];
 const { runCase: runRustaco } = require('./rustaco-side.cjs');
 
 const ROOT = path.resolve(__dirname, '../..');
@@ -25,7 +29,7 @@ function diffKeys(a, b) {
 
 function describeStateDiff(a, b) {
   const out = [];
-  for (const k of ['value', 'eol', 'lineCount', 'lines', 'offsets', 'positions', 'invalidPositions']) {
+  for (const k of ['value', 'eol', 'lineCount', 'lines', 'offsets', 'positions', 'ranges']) {
     const x = a[k];
     const y = b[k];
     if (JSON.stringify(x) === JSON.stringify(y)) continue;
@@ -49,7 +53,6 @@ async function main() {
   await new Promise((r) => setTimeout(r, 500));
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   let unexpected = 0;
-  let known = 0;
   try {
     const page = await browser.newPage();
     page.on('pageerror', (e) => console.error('page error:', e.message));
@@ -79,13 +82,9 @@ async function main() {
         console.log(`pass ${c.name}`);
         continue;
       }
-      if (c.known) {
-        known++;
-        console.log(`KNOWN ${c.name}: ${c.known}`);
-      } else {
-        unexpected++;
-        console.log(`FAIL ${c.name}`);
-      }
+      unexpected++;
+      console.log(`FAIL ${c.name}`);
+      if (process.env.SHOW_CASE) console.log(`  case ${JSON.stringify(c)}`);
       for (const p of problems) {
         console.log(`  at ${p.at}`);
         for (const line of p.detail) console.log(`    ${line}`);
@@ -95,8 +94,7 @@ async function main() {
     await browser.close();
     server.kill();
   }
-  const matched = selected.length - unexpected - known;
-  console.log(`\n${matched} match, ${known} known divergence, ${unexpected} unexpected, of ${selected.length} cases`);
+  console.log(`\n${selected.length - unexpected} of ${selected.length} cases match`);
   process.exitCode = unexpected ? 1 : 0;
 }
 
