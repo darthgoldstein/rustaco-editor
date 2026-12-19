@@ -1,108 +1,162 @@
-# Port plan: Monaco to Rust/WebAssembly
+# Port plan: Monaco to Rust/WebAssembly, one-to-one
 
-Status: planning. This document separates what can be done now from what cannot.
+Status: planning. This document defines what "one-to-one" means, which parts are ported and which are
+reused unchanged, and what gates each milestone. It contains no approximations. Anything that would be an
+approximation is either a gate that must close or a named decision for the owner.
 
-## Scope, stated plainly
+## 1. Definition
 
-A 100% one-to-one port of Monaco is not feasible as a single step. The numbers below come from
-the `monaco-editor` 0.58.0 npm package, which ships compiled JavaScript, not the TypeScript source.
-Line counts are therefore compiled-output lines, and they overstate the source in some places and
-understate it in others.
+The port is one-to-one when all three hold:
 
-| Area (`esm/vs/...`) | Files | Lines (compiled JS) | Port difficulty |
+1. **API parity.** Every declaration in Monaco's public typings (`esm/vs/editor/editor.api.d.ts`, 8,859
+   lines, 430 top-level exports, pinned to `monaco-editor` 0.58.0) exists with the same signature and the
+   same observable behaviour.
+2. **Behaviour parity.** Every editor feature shipped in `esm/vs/editor` (`common`, `browser`, `contrib`)
+   and every language service it loads produces the same results as Monaco 0.58.0 for the same inputs and
+   the same event sequence.
+3. **Zero divergences.** The divergence register (section 5) is empty. The conformance suite fails on any
+   mismatch, and a known divergence is a failing test, not an accepted exception.
+
+"Observable" means: document text, offsets and positions, content change events, cursor and selection
+state, undo/redo results, DOM and ARIA structure of the rendered editor, pixel output in a fixed Chromium
+build, and the sequence of DOM and keyboard events the editor emits or handles.
+
+Performance is a separate goal, measured by `bench/`. It is not part of the one-to-one definition, and a
+faster result never counts as parity.
+
+## 2. Specification sources
+
+- **Typings** (`editor.api.d.ts`): the API surface. Machine-readable, and the list of declarations to cover.
+- **Compiled ESM** (`esm/vs`, 1,254 files, 472,224 compiled lines): the implementation to match. The npm
+  package does not include the TypeScript source, so the compiled JavaScript is the closest available
+  specification.
+- **Running Monaco 0.58.0**: the reference for behaviour. Where the compiled JavaScript is hard to read,
+  the expected behaviour is whatever the running Monaco does, captured by a conformance case.
+
+The source of truth is therefore a pinned Monaco build plus its compiled code. If Monaco is upgraded, the
+pin, the typings and the conformance results are all regenerated.
+
+## 3. Component decisions
+
+Each component is either **ported** (rewritten in Rust, with conformance gates) or **pinned** (the identical
+upstream artifact is shipped, so it is identical by construction). Pinned components are not
+reimplemented: rewriting them would introduce divergences with no benefit to parity.
+
+| Component | Upstream | Decision | Reason |
 |---|---|---|---|
-| `base` (utilities, DOM helpers, event emitters, etc.) | 193 | 51,215 | Low to medium; much of it is replaced by Rust std or a UI layer |
-| `editor/common` (text model, tokens, cursors, edits, decorations) | 216 | 48,231 | High; core of the port |
-| `editor/browser` (view, rendering, input, DOM) | 145 | 35,675 | Replaced by the renderer and input layer, not ported line by line |
-| `editor/contrib` (find, folding, suggest, hover, and so on) | 260 | 59,823 | Large; one feature at a time |
-| `platform` and `languages` (config, language registries, Monarch) | varies | varies | Medium |
-| Language workers (TypeScript, JSON, CSS, HTML) | separate packages | not in the editor core | Separate projects, not part of the core port |
-| Total `esm/vs` | 1,254 | 472,224 | Multi-year |
+| Text buffer (piece tree) | `editor/common/model/pieceTreeTextBuffer` | **Ported** | Core of the project. Replaces the current `Vec<String>`. |
+| Cursor, selection, edit operations | `editor/common/cursor`, `editor/common/model/editStack` | **Ported** | Core of the project. |
+| Undo/redo stack | `editor/common/model/editStack` | **Ported** | Core of the project. |
+| Decorations, markers, models, events | `editor/common/model/*` | **Ported** | Part of the public API. |
+| Tokenisation (Monarch) and themes | `editor/common/languages`, `languages/monarch` | **Ported** | Part of the public API. |
+| Language definitions (`basic-languages`) | `esm/vs/basic-languages` | **Pinned** | Data files. Loading them unchanged is exact. |
+| All `contrib` features | `esm/vs/editor/contrib/*` | **Ported**, one feature at a time | Observable behaviour (find, folding, suggest, hover, and so on). |
+| Rendering and input (view) | `editor/browser` | **Ported**, to the DOM | See section 4. |
+| Markdown rendering | `marked` 14.0.0 | **Pinned** | Third-party. Reimplementing it would diverge. |
+| HTML sanitising | `dompurify` 3.4.17 | **Pinned** | Security boundary. Reimplementing it would diverge. |
+| Diff engine | `@vscode/diff` 0.0.2-145 (WASM) | **Pinned** | The WASM binary is shipped unchanged. |
+| Language workers (TypeScript, JSON, CSS, HTML) | `esm/vs/language/*` | **Pinned** | Large third-party-derived services. They run unchanged in workers. |
+| `vscode-languageserver-textdocument` | bundled | **Pinned** | Bundled dependency. |
+| Codicon font, CSS | `esm/vs/base/browser/ui/codicons` and stylesheets | **Pinned** | Assets. |
 
-## What "one-to-one" would require
+Consequence: the Rust share is the editor itself. The pinned share is third-party code and assets. The
+exact size of each share has not been measured yet; measuring it is milestone 0.
 
-1. Behavioural parity with Monaco's public API (`monaco.editor.*`, models, events, options, commands).
-2. Equal results for every editing operation, including edge cases: surrogate pairs, bidi text, tabs, EOL
-   variants, undo grouping, multi-cursor merging, and so on.
-3. Feature parity for each `contrib` module: find and replace, folding, suggestions, hovers, code actions.
-4. Parity for the language-service protocol, which Monaco speaks to its workers.
-5. Accessibility, IME, and platform input on every supported browser.
+Two decisions here need the owner's confirmation before milestone 6, because they change what the project
+is:
 
-Items 2 to 5 are where most of the effort sits, and they are what users notice when they differ.
+- **Pinned third-party code.** This plan pins rather than ports the language workers and the three
+  dependencies. The alternative is to port them to Rust, which is much more work and would introduce
+  divergences.
+- **DOM renderer.** This plan uses the DOM, not GPUI or a canvas renderer. A canvas or GPU renderer changes
+  selection, IME, find-in-page, the ARIA tree and copy/paste, so it cannot be one-to-one with Monaco. The
+  earlier open question (DOM or GPUI, decided by benchmark) is closed by this decision. The benchmark still
+  measures performance, but it cannot change parity.
 
-## Milestones (each one testable against Monaco)
+## 4. Renderer parity
 
-1. **Text model.** Piece table or rope, UTF-16 coordinates, line starts, offsets, validation, EOL handling.
-   Reference: `editor/common/model/pieceTreeTextBuffer`. Test: a conformance suite that runs the same operation
-   sequences through Monaco and Rustaco and compares the resulting text, ranges and change events.
-2. **Edits and undo.** `executeEdits`, undo stack grouping, cursor state restoration.
-   Reference: `model/editStack.js`, `cursor`. Test: the same conformance suite, with undo and redo.
-3. **Cursors and selections.** Multi-cursor, column selection, word and line movement.
-4. **Tokenization.** Monarch-compatible tokenizers and the token-to-colour pipeline.
-5. **Rendering.** The renderer choice (DOM or GPUI) is still open. It's decided by the benchmark, not by this plan.
-6. **Input and accessibility.** Keyboard, mouse, IME, clipboard, and the accessibility tree.
-7. **Contrib features**, one at a time, in order of usage.
-8. **Language services**, as a separate protocol and worker design.
+The DOM renderer must produce the same observable output as Monaco:
 
-## Monaco's runtime dependencies
+- Same ARIA and DOM structure for the text area, lines, selections, cursors and gutters, checked by
+  comparing DOM snapshots for each conformance case.
+- Same geometry for every glyph run, cursor, selection and decoration, checked against Monaco in the same
+  Chromium build with pixel-exact screenshots of a fixed corpus.
+- Same event sequence for keyboard, mouse, composition (IME), clipboard and drag-and-drop input.
 
-`monaco-editor` 0.58.0 declares three runtime dependencies. A fourth library is bundled into the ESM
-output without being declared. Where each one is used, and how hard it is to replace:
+Virtualisation (already implemented in `web/rustaco.js`) changes the DOM, so it is only acceptable if the
+observable output stays the same. That gate is part of milestone 6.
 
-| Dependency | Used by (`esm/vs`) | Replacement |
-|---|---|---|
-| `vscode-languageserver-textdocument` (bundled, undeclared) | JSON, HTML and CSS language workers; `editor.api.js` | Trivial. About 150 lines of offset/position conversion, which the Rust text model already does. |
-| `marked` 14.0.0 | `base/browser/markdownRenderer.js`, `base/common/htmlContent.js` | Moderate. Use `pulldown-cmark` in Rust. The effort is in matching Monaco's renderer hooks and link handling. |
-| `dompurify` 3.4.17 | `base/browser/domSanitize.js`, `base/browser/markdownRenderer.js` | Keep it, or use the `ammonia` crate. Do not hand-roll a sanitiser: it is a security boundary. |
-| `@vscode/diff` 0.0.2-145 | `editor/common/diff/externalLinesDiffComputer.js`, `linesDiffWithFallback.js` | Hard to match exactly. The package already ships as a WASM binary, so reuse it unchanged. A from-scratch port has to reproduce VS Code's heuristics or diff output will differ. |
+## 5. Divergence register
 
-None of these block the text model or the editing core. They affect markdown rendering, HTML sanitising
-and the diff editor only. Licences for `@vscode/diff` and `vscode-languageserver-textdocument` are not yet
-checked.
+Current entries: **1**.
 
-## Conformance harness
+| ID | Area | Divergence | Status |
+|---|---|---|---|
+| D-1 | Text buffer | `getPositionAt` for an offset on the `\n` of a CRLF pair. Monaco returns a column one past the end of the line's content (`a\r\nb`, offset 2 gives (1,3)). Rustaco returns (1,2). | Open. Closed by milestone 1. |
 
-`tests/conformance/` runs one set of operation scripts through Monaco and Rustaco and compares the
-results field by field:
+The register also holds every API declaration and feature that is not yet implemented. Those are recorded
+as **missing**, not as divergences, and each one blocks the milestone that owns it. The register must be
+empty at the end of milestone 7 for the one-to-one claim to hold.
 
-- `cases.cjs`: 30 cases covering text model reads, single and multiple edits, Unicode and surrogate pairs,
-  EOL handling, out-of-range input, overlapping edits, and undo/redo.
-- `monaco.html`: Monaco 0.58.0 (AMD build) in headless Chromium. Edits go through `pushEditOperations`,
-  which is what the editor's `executeEdits` uses, and each edit step closes an undo element.
-- `rustaco-side.cjs`: the WASM build in Node.
-- `run.cjs`: runs both sides and reports the first mismatching field of every differing step.
+## 6. Conformance suite
 
-Each step is compared on: emitted content changes, document value, EOL, line count, every line's content
-and max column, offsets for every position, positions for every offset, and invalid-position clamping.
+`tests/conformance/` already runs operations through Monaco and Rustaco and compares the results. It
+currently covers the text model (reads, offsets, clamping, single and multiple edits, Unicode, EOL,
+undo/redo), with 30 cases: 28 match, 1 known divergence (D-1; the CRLF case appears twice).
 
-Run it with `npm run test:conformance` (after `scripts/build-wasm.sh`).
+Additional gates to build, in order:
 
-**Current result: 28 of 30 cases match. Two cases are marked as known divergences.**
+1. **Fuzzing.** Random edit sequences (insert, delete, replace, multi-cursor, undo, redo) over generated
+   documents, with a fixed seed, compared step by step. Gates milestones 1 and 2.
+2. **API coverage.** One test for each declaration in `editor.api.d.ts`. The count of declarations with no
+   test is reported, and must reach zero by milestone 7.
+3. **DOM snapshots and pixel screenshots** for rendering (section 4). Gates milestone 6.
+4. **Event trace comparison** for input and contrib features. Gates milestones 6 to 8.
 
-Divergences found and resolved while building the harness:
+## 7. Milestones
 
-1. `validate_position` clamped an out-of-range line to the nearest valid line. Monaco instead maps a line
-   before the document to (1,1) and a line after it to the document end. An edit past the end of a
-   document landed at the start in Rustaco. Fixed in `crates/rustaco-core/src/model.rs`, with tests in
-   `crates/rustaco-core/tests/validation.rs`.
+Each milestone closes when its gates pass with zero divergences. A milestone does not close with known
+divergences.
 
-Known divergence (recorded, not yet matched):
+0. **Measure.** Size of ported vs pinned code. Full list of declarations in `editor.api.d.ts` with coverage
+   status. Done for the API count (430) and the compiled line count (472,224). Still to do: the
+   ported/pinned split.
+1. **Text buffer.** Piece tree ported. Gates: text-model cases and fuzzing identical; D-1 closed.
+2. **Edits and undo.** `executeEdits`, `pushEditOperations`, undo/redo with cursor restoration, and undo
+   coalescing. Gates: edit and undo cases and fuzzing identical, including coalescing of word characters.
+3. **Cursors and selections.** Multi-cursor, column selection, word and line movement, every `CursorMove`
+   command. Gates: cursor cases identical, including selection state after each operation.
+4. **Models and API.** Models, decorations, markers, model events, and the declarations of `editor.api.d.ts`
+   that belong to models. Gates: API coverage for these declarations, zero divergences.
+5. **Tokenisation and themes.** Monarch ported. Gates: token output identical for every bundled language
+   definition on a fixed corpus.
+6. **View and input.** DOM renderer, scrolling, wrapping, folding, line numbers, gutters, decorations,
+   keyboard, mouse, IME, clipboard, drag-and-drop, ARIA tree. Gates: section 4 gates, zero divergences.
+7. **Contrib features**, one at a time, in the order of their usage: find and replace, folding, suggest,
+   hover, code actions, rename, formatting, and the rest of `esm/vs/editor/contrib`. Gates: per-feature
+   cases and event traces identical.
+8. **Pinned components wired in.** Language workers, markdown, sanitising, diff engine, codicons. Gates:
+   each runs unchanged and produces the same output in the Rustaco page as in Monaco.
+9. **Full API.** Every declaration in `editor.api.d.ts` covered; divergence register empty.
 
-2. `getPositionAt` for an offset that falls on the `\n` of a CRLF pair. Monaco returns a column one past the
-   end of the line's content (for `a\r\nb`, offset 2 gives (1,3)). Rustaco returns (1,2). The two cases
-   that cover this are `CRLF detected from first break` and `insert text with LF into CRLF document`.
-   Matching Monaco here means reproducing a quirk, so it is left for a deliberate decision.
+## 8. Timeline
 
-## Milestone status
+Milestone 7 alone covers 260 compiled contrib files and about 60,000 compiled lines, and milestone 6 covers
+145 browser files and about 36,000 lines. Each feature needs its own conformance cases. Two weeks cannot
+close this plan. Two weeks can close milestones 0 and 1 and make a measurable start on milestone 2. That
+is a judgement about scope, not a measured estimate. Each milestone gate records the actual progress.
 
-- Milestone 1 (text model): partly covered. Conformance covers reads, offsets and clamping, and edits.
-  Still missing: the piece table and large-document cost (the O(lines) offset computation noted in the
-  benchmark), and Monaco's CRLF offset behaviour.
-- Milestone 2 (edits and undo): covered for the cases in the harness. Missing: cursor restoration after undo,
-  and Monaco's undo grouping for typing (Rustaco coalesces word characters; the harness does not test this yet).
+## 9. What is done
 
-## Next step
+- A text model with Monaco-shaped coordinates, batched edits, undo and redo, and multi-cursor editing,
+  built on `Vec<String>`. This is not the final buffer. It will be replaced in milestone 1.
+- A virtualised browser layer with a hidden textarea for input.
+- The conformance suite described in section 6, with 28 of 30 cases matching. The two non-matching cases
+  are the CRLF divergence (D-1).
+- Benchmarks in `bench/`, which measure performance and are not part of parity.
 
-Extend the harness to cursors and selections (milestone 3): `executeEdits` with `selectionsAfter`, typing and
-deletion with multiple cursors, and selection state after undo. Then fix the O(lines) offset computation in
-`model.rs` and rerun the bottom-of-document benchmark.
+## 10. Next step
+
+Close D-1 in milestone 1. Read the compiled piece-tree code to find the exact rule for an offset inside a
+CRLF pair, port it, and add a fuzz gate for the text model so that the rule is covered beyond the two
+existing cases. Then measure the ported/pinned split (milestone 0), which needs no code changes.
