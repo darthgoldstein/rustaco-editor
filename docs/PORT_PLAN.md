@@ -260,10 +260,26 @@ divergences.
 
 ## 8. Timeline
 
-Milestone 7 alone covers 260 compiled contrib files and about 60,000 compiled lines, and milestone 6 covers
-145 browser files and about 36,000 lines. Each feature needs its own conformance cases. Two weeks cannot
-close this plan. Two weeks can close milestones 0 and 1 and make a measurable start on milestone 2. That
-is a judgement about scope, not a measured estimate. Each milestone gate records the actual progress.
+This section records measured progress. The earlier two-week estimate was a judgement made before any port work,
+and it is superseded by the measurements below.
+
+Measured from commit timestamps (`git log`, UTC):
+
+- The first commit, the Rust/WASM core with the Monaco-shaped API, is 2026-12-18 19:03.
+- The plan was redefined as a zero-divergence target at 2026-12-19 07:25, and the first port commit (the piece
+  tree) followed at 08:15.
+- Milestones 0 to 2 and milestone 3 slices A to C, and the `cursorMove` command, were committed by 2026-12-19
+  18:37. That is about 11.5 hours of port work across one calendar day, and about 23.5 hours from the first
+  commit to the latest.
+
+Commit timestamps record when work was pushed, not the hours spent on it, so these figures bound the pace
+rather than measure effort.
+
+Estimates for the remaining work are not given here. Milestones 4 to 9 are different kinds of work from
+milestones 0 to 3: rendering, DOM and input events, and about 260 contrib files, 60,000 compiled lines of which
+each feature needs its own cases and event traces. The pace of the text, cursor and edit ports does not carry
+over to them, and a figure extrapolated from it would not be a measurement. Each milestone gate records its
+actual progress, and a milestone's estimate is written once its first slice is measured.
 
 ## 9. What is done
 
