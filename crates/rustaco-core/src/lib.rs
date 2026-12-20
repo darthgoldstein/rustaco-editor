@@ -12,6 +12,7 @@ mod editor;
 mod grapheme;
 mod grapheme_table;
 mod indent;
+pub mod interval_tree;
 mod model;
 mod paste;
 mod piece_tree;
@@ -28,4 +29,5 @@ pub use model::{
     units, units_to_string, ContentChange, Edit, EditError, Eol, HistoryResult, TextModel,
 };
 pub use position::{map_position, Position, Range, Selection};
+pub use tracking::Stickiness;
 pub use word::WordNavigation;
