@@ -209,8 +209,8 @@ divergences.
    - Milestone 7 (contrib features): 34 files, including `find`, `folding`, `hover`, `suggest`, `rename`,
      `snippet`, `format`, `diffEditor`, `semanticTokens`.
    - Milestone 9 (API and aggregate): `register.all.js`, `register.all.d.ts`, `index.js`.
-   - Locale data (`vs/nls/lang`, 13 files): assigned to milestone 9 pending a decision on whether translated
-     strings are ported or pinned.
+   - Locale data (`vs/nls/lang`, 13 files): assigned to milestone 9 and ported as data, following the
+     decision to port everything that is not VS Code-only (no runtime dependence on Monaco's JavaScript).
 1. **Text buffer.** Piece tree ported. Gates: text-model cases and fuzzing identical; D-3 and D-4 closed.
    D-1 is already closed. **Status: gates met** for the cases and fuzzing listed in section 6; D-3 and D-4
    are closed. Still open under this milestone: `normalizeEOL` and `setEOL` are ported but no public API
