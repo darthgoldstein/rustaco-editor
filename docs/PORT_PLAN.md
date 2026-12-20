@@ -109,7 +109,7 @@ values, EOL, lines, offsets, positions, every `getValueInRange` pair over valid 
 changes of every step. The probe is exhaustive for each document: every offset, and every position including
 invalid ones.
 
-Current result: **342 of 342 value cases match** (`node tests/conformance/run.cjs`), and **3,086 of 3,086
+Current result: **346 of 346 value cases match** (`node tests/conformance/run.cjs`), and **3,086 of 3,086
 cursor cases match** (`node tests/conformance/cursor-run.cjs`, `CURSOR_COUNT=3000`; 486 cases at the default count).
 The random cursor cases take their seed from `CURSOR_SEED` (default 20240701); seeds 777001 and 991337 also match in full. The value cases are 39
 hand-written cases and 300 seeded random cases (seed 20240601).
@@ -218,9 +218,11 @@ divergences.
      decision to port everything that is not VS Code-only (no runtime dependence on Monaco's JavaScript).
 1. **Text buffer.** Piece tree ported. Gates: text-model cases and fuzzing identical; D-3 and D-4 closed.
    D-1 is already closed. **Status: gates met** for the cases and fuzzing listed in section 6; D-3 and D-4
-   are closed. Still open under this milestone: `normalizeEOL` and `setEOL` are ported but no public API
-   reaches them, and search (`findMatches*`), snapshots and `getNearestChunk` are not ported yet. Those
-   belong to milestones 2 and 7 and are listed as not ported, not as divergences.
+   are closed. `setEOL` is reachable from the API (`TextModel.setEOL`, with the change it emits and the undo
+   stack left alone) and is covered by four value cases. `normalizeEOL` is the piece tree's internal rewrite
+   that `setEOL` calls, so it is covered through `setEOL`. Still open under this milestone: search
+   (`findMatches*`), snapshots and `getNearestChunk` are not ported yet. Those belong to milestones 2 and 7 and
+   are listed as not ported, not as divergences.
 2. **Edits and undo.** `executeEdits`, `pushEditOperations`, undo/redo with cursor restoration, and undo
    coalescing. Gates: edit and undo cases and fuzzing identical, including coalescing of word characters.
    Includes `editStack.js` in full (`compressConsecutiveTextChanges`, `_applyUndoRedoEdits`) to close D-2,

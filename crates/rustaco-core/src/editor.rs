@@ -7,7 +7,8 @@ use crate::cursor_move::{self, CursorMoveArgs};
 use crate::edit_ops::{self, After, CommandPlan};
 use crate::indent;
 use crate::model::{
-    map_through, units, units_to_string, ContentChange, Edit, EditError, HistoryResult, TextModel,
+    map_through, units, units_to_string, ContentChange, Edit, EditError, Eol, HistoryResult,
+    TextModel,
 };
 use crate::paste;
 use crate::position::{Position, Range, Selection};
@@ -262,6 +263,11 @@ impl Editor {
     /// Monaco's `stickyTabStops` option.
     pub fn set_sticky_tab_stops(&mut self, value: bool) {
         self.config.sticky_tab_stops = value;
+    }
+
+    /// Monaco's `TextModel.setEOL`. Returns the change, or `None` when the line ending is unchanged.
+    pub fn set_eol(&mut self, eol: Eol) -> Option<ContentChange> {
+        self.model.set_eol(eol)
     }
 
     /// Monaco's `wordSeparators` option.

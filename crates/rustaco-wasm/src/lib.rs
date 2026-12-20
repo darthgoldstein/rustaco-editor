@@ -409,6 +409,17 @@ impl RustacoEditor {
     }
 
     /// Monaco's `EditorOption` layout inputs for the page size: the editor's height and line height.
+    /// Monaco's `setEOL` with `EndOfLineSequence`: 0 is LF and 1 is CRLF. Other values are LF, as Monaco.
+    #[wasm_bindgen(js_name = setEOL)]
+    pub fn set_eol(&mut self, sequence: u32) -> Result<JsValue, JsValue> {
+        let eol = if sequence == 1 {
+            rustaco_core::Eol::CrLf
+        } else {
+            rustaco_core::Eol::Lf
+        };
+        changes_to_js(self.inner.set_eol(eol).into_iter().collect())
+    }
+
     #[wasm_bindgen(js_name = setWordSeparators)]
     pub fn set_word_separators(&mut self, value: &str) {
         self.inner.set_word_separators(value);

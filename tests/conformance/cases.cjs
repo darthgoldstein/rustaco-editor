@@ -222,4 +222,27 @@ cases.push(
       { do: 'undo' }, { do: 'redo' }] },
 );
 
+cases.push(
+  {
+    name: 'setEOL to CRLF rewrites every break and keeps the undo stack',
+    initial: 'a\nb\rc\r\nd',
+    steps: [{ do: 'edits', edits: [[1, 2, 1, 2, 'X']] }, { do: 'setEOL', sequence: 1 }, { do: 'undo' }, { do: 'redo' }],
+  },
+  {
+    name: 'setEOL to LF from CRLF, then an edit uses the new break',
+    initial: 'a\r\nb\r\nc',
+    steps: [{ do: 'setEOL', sequence: 0 }, { do: 'edits', edits: [[2, 1, 2, 1, 'Q\nR']] }, { do: 'undo' }],
+  },
+  {
+    name: 'setEOL to the current EOL changes nothing',
+    initial: 'a\nb',
+    steps: [{ do: 'setEOL', sequence: 0 }, { do: 'setEOL', sequence: 1 }, { do: 'setEOL', sequence: 1 }],
+  },
+  {
+    name: 'setEOL on a single line document with no breaks',
+    initial: 'abc',
+    steps: [{ do: 'setEOL', sequence: 1 }, { do: 'edits', edits: [[1, 4, 1, 4, '\n']] }],
+  },
+);
+
 module.exports = { cases, randomCases };

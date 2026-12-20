@@ -99,6 +99,9 @@
             // pushEditOperations without a following pushStackElement: the edit joins the open undo element.
             model.pushEditOperations(null, step.edits.map(([sl, sc, el, ec, text]) => ({ range: range([sl, sc, el, ec]), text })), () => null);
             break;
+          case 'setEOL':
+            model.setEOL(step.sequence);
+            break;
           case 'undo':
             await model.undo();
             break;

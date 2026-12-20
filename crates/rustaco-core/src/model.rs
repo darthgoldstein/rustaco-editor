@@ -680,6 +680,27 @@ impl TextModel {
 
     /// Replaces the whole document. This clears undo and redo history, as Monaco's `setValue` does.
     /// The text is built into a new piece tree, so the EOL is detected from the new text.
+    /// Monaco's `TextModel.setEOL`: the buffer's line ending changes and every break is rewritten to it. The
+    /// version id moves on and one change covers the whole document, as Monaco's `eolChange` event does. The
+    /// undo stack is not touched. `None` when the line ending is already `eol`, which Monaco also reports as
+    /// nothing to do.
+    pub fn set_eol(&mut self, eol: Eol) -> Option<ContentChange> {
+        if self.eol() == eol {
+            return None;
+        }
+        let end = self.end_position();
+        let range_length = self.offset_at(end);
+        self.tree.normalize_eol(eol.as_str());
+        self.version_id += 1;
+        Some(ContentChange {
+            range: Range::new(Position::new(1, 1), end),
+            range_offset: 0,
+            range_length,
+            text: self.value_units(),
+            inserted_end: end,
+        })
+    }
+
     pub fn set_value_units(&mut self, text: &[u16]) -> ContentChange {
         self.trim_auto_whitespace_lines = None;
         let text = builder_input(text);

@@ -86,6 +86,9 @@ function runCase(c) {
         case 'setValue':
           result = e.setValue(step.text);
           break;
+        case 'setEOL':
+          result = e.setEOL(step.sequence);
+          break;
         case 'edits':
           // Joins the open undo element, then closes it, as the Monaco side does.
           result = e.executeEdits(
