@@ -313,6 +313,20 @@ divergences.
      without a message is dropped; positions are made consistent). Verified by four browser-oracle cases (360/360
      value cases). Not ported: `_filteredResources` (nothing in this build sets it) and the owner-only read,
      which the oracle does not cover because the page's marker service is global; the cases use one resource each.
+   - Milestone 4 model options, done (`indentation.rs`, `model_options.rs`): Monaco's `indentationGuesser.js`
+     (`guessIndentation` over the first 10,000 lines, `spacesDiff`, alignment rules, the 2-over-4 rule) and
+     `TextModelResolvedOptions` (`tabSize` and `indentSize` clamped to at least 1, the `'tabSize'` link,
+     `insertSpaces`, `defaultEOL`, `trimAutoWhitespace`, `bracketPairColorizationOptions`). Creation applies the
+     standalone `createModel` defaults, including `detectIndentation`; `updateOptions` keeps absent fields and
+     fires `onDidChangeOptions` only when the resolved options change (Monaco's `equals`, which also compares the
+     link flag); `detectIndentation` applies the guess with the numeric indent size. Verified by 16 browser-oracle
+     cases and the `modelOptions` and `events.options` state, so 386/386 value cases. Not wired yet: the editor's
+     cursor configuration still takes its own tab size and insert-spaces settings, so changing the model's
+     options does not yet change editing behaviour, as Monaco's editor follows the model's options.
+   - Milestone 4 still open, listed so that it is not mistaken for done: `onDidChangeMarkers` (the marker service's
+     event), the editor-level model registry (`createModel`, `getModel`, `getModels`, `onDidCreateModel`,
+     `onWillDisposeModel`), `ITextModel`'s attach and dispose events, and the editor-side wiring of model
+     options. The language parts (`setModelLanguage`, `onDidChangeModelLanguage`) belong to milestone 5.
    - Sticky tab stops, done (`cursor.rs`, `edit_ops.rs`): `AtomicTabMoveOperations.atomicPosition` for the left
      and right directions, `leftPositionAtomicSoftTabs` and `rightPositionAtomicSoftTabs`, and the `stickyTabStops`
      option (`setStickyTabStops` in the wasm API). Left and right moves and delete right honour it, as Monaco's

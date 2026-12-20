@@ -125,6 +125,12 @@ function runCase(c) {
         case 'changeOptions':
           e.changeDecorationOptions(slots[step.slot], { ...step.options });
           break;
+        case 'updateOptions':
+          e.updateModelOptions(step.options);
+          break;
+        case 'detectIndentation':
+          e.detectModelIndentation(step.insertSpaces, step.tabSize);
+          break;
         case 'setMarkers':
           e.setModelMarkers(step.owner, c.resource, step.markers);
           break;
@@ -184,12 +190,13 @@ function runCase(c) {
       decorations: step.do === 'query' ? [] : raw.filter((ev) => ev.kind === 'decorations').map((ev) => [ev.affectsMinimap, ev.affectsOverviewRuler, ev.affectsGlyphMargin, ev.affectsLineNumber]),
       lineHeight: raw.filter((ev) => ev.kind === 'lineHeight').map((ev) => ev.changes.map((c) => [slots.indexOf(c.decorationId), c.ownerId, c.lineNumber, c.lineHeight ?? null])),
       font: raw.filter((ev) => ev.kind === 'font').map((ev) => ev.changes.map((c) => [c.ownerId, c.lineNumber])),
+      options: raw.filter((ev) => ev.kind === 'options').map((ev) => [ev.tabSize, ev.indentSize, ev.insertSpaces, ev.trimAutoWhitespace]),
     };
     const decorations = slots.map((id) => {
       const r = e.getDecorationRange(id);
       return r ? [r.startLineNumber, r.startColumn, r.endLineNumber, r.endColumn] : null;
     });
-    steps.push({ step: step.do, threw, changes: normaliseChanges(result), state: { ...probe(e), decorations, query, markers: markerRead, events, options: optionsRead } });
+    steps.push({ step: step.do, threw, changes: normaliseChanges(result), state: { ...probe(e), decorations, query, markers: markerRead, events, options: optionsRead, modelOptions: e.getModelOptions() } });
   }
   return { name: c.name, initial, steps };
 }

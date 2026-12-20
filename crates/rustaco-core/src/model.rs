@@ -146,6 +146,8 @@ pub struct TextModel {
     applied_sources: Vec<usize>,
     /// The model's decorations, moved by every applied change.
     pub(crate) decorations: crate::decorations::Decorations,
+    /// The resolved options, as Monaco's `getOptions` reports them.
+    pub(crate) options: crate::model_options::ModelOptions,
 }
 
 impl Default for TextModel {
@@ -160,7 +162,15 @@ impl TextModel {
     }
 
     pub fn new_units(text: &[u16]) -> Self {
-        Self {
+        Self::with_creation_options(text, crate::model_options::CreationOptions::default())
+    }
+
+    /// Monaco's `TextModel` constructor: the options are resolved from the text when `detect_indentation`.
+    pub fn with_creation_options(
+        text: &[u16],
+        options: crate::model_options::CreationOptions,
+    ) -> Self {
+        let mut model = Self {
             tree: PieceTree::from_text(&builder_input(text)),
             version_id: 1,
             undo_stack: Vec::new(),
@@ -169,7 +179,17 @@ impl TextModel {
             trim_auto_whitespace_lines: None,
             applied_sources: Vec::new(),
             decorations: Default::default(),
-        }
+            options: crate::model_options::ModelOptions::resolve(
+                options.tab_size,
+                options.indent_size,
+                options.insert_spaces,
+                options.default_eol,
+                options.trim_auto_whitespace,
+                options.bracket_pair_colorization,
+            ),
+        };
+        model.options = model.resolve_creation_options(options);
+        model
     }
 
     pub fn eol(&self) -> Eol {

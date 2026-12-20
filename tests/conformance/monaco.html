@@ -96,7 +96,18 @@
   }
 
   // The summary of a decoration's options, with the same keys as the Rust side reports.
-  function summariseOptions(o) {
+  function summariseModelOptions(o) {
+  return {
+    tabSize: o.tabSize,
+    indentSize: o.indentSize,
+    insertSpaces: o.insertSpaces,
+    defaultEOL: o.defaultEOL,
+    trimAutoWhitespace: o.trimAutoWhitespace,
+    bracketPairColorizationOptions: { enabled: o.bracketPairColorizationOptions.enabled, independentColorPoolPerBracketType: o.bracketPairColorizationOptions.independentColorPoolPerBracketType },
+  };
+}
+
+function summariseOptions(o) {
     if (!o) return null;
     return {
       className: o.className ?? null,
@@ -175,11 +186,12 @@
     const pending = [];
     const sub = model.onDidChangeContent((e) => pending.push(...e.changes));
     // Model events for the decoration state. Decoration ids are mapped to slots after each step.
-    let events = { decorations: [], lineHeight: [], font: [] };
+    let events = { decorations: [], lineHeight: [], font: [], options: [] };
     const eventSubs = [
       model.onDidChangeDecorations((e) => events.decorations.push([e.affectsMinimap, e.affectsOverviewRuler, e.affectsGlyphMargin, e.affectsLineNumber])),
       model.onDidChangeLineHeight((e) => events.lineHeight.push(e.changes.map((c) => [c.decorationId, c.ownerId, c.lineNumber, c.lineHeightMultiplier ?? null]))),
       model.onDidChangeFont((e) => events.font.push(e.changes.map((c) => [c.ownerId, c.lineNumber]))),
+      model.onDidChangeOptions((e) => events.options.push([e.tabSize, e.indentSize, e.insertSpaces, e.trimAutoWhitespace])),
     ];
     const initial = probe(model);
     const steps = [];
@@ -220,6 +232,12 @@
           case 'changeOptions':
             model.changeDecorations((accessor) => accessor.changeDecorationOptions(slots[step.slot], monacoExtra(step.options)));
             break;
+          case 'updateOptions':
+            model.updateOptions(step.options);
+            break;
+          case 'detectIndentation':
+            model.detectIndentation(step.insertSpaces, step.tabSize);
+            break;
           case 'setMarkers':
             monaco.editor.setModelMarkers(model, step.owner, step.markers);
             break;
@@ -256,9 +274,10 @@
         decorations: step.do === 'query' ? [] : events.decorations,
         lineHeight: events.lineHeight.map((list) => list.map(([id, owner, line, height]) => [slots.indexOf(id), owner, line, height])),
         font: events.font,
+        options: events.options,
       };
-      events = { decorations: [], lineHeight: [], font: [] };
-      steps.push({ step: step.do, threw, changes: normaliseChanges(pending), state: { ...probe(model), decorations, query, markers: markerRead, events: eventState, options: optionsRead } });
+      events = { decorations: [], lineHeight: [], font: [], options: [] };
+      steps.push({ step: step.do, threw, changes: normaliseChanges(pending), state: { ...probe(model), decorations, query, markers: markerRead, events: eventState, options: optionsRead, modelOptions: summariseModelOptions(model.getOptions()) } });
     }
     sub.dispose();
     eventSubs.forEach((d) => d.dispose());

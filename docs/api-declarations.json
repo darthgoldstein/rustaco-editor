@@ -285,19 +285,19 @@
    "path": "editor.setModelMarkers",
    "kind": "function",
    "owner": 4,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.removeAllMarkers",
    "kind": "function",
    "owner": 4,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.getModelMarkers",
    "kind": "function",
    "owner": 4,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.onDidChangeMarkers",
@@ -525,13 +525,13 @@
    "path": "editor.IMarker",
    "kind": "interface",
    "owner": 4,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IMarkerData",
    "kind": "interface",
    "owner": 4,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IRelatedInformation",
@@ -573,7 +573,7 @@
    "path": "editor.ISingleEditOperation",
    "kind": "interface",
    "owner": 4,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IWordAtPosition",
@@ -621,25 +621,25 @@
    "path": "editor.IModelDecorationGlyphMarginOptions",
    "kind": "interface",
    "owner": 4,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IModelDecorationOverviewRulerOptions",
    "kind": "interface",
    "owner": 4,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IModelDecorationMinimapOptions",
    "kind": "interface",
    "owner": 4,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IModelDecorationOptions",
    "kind": "interface",
    "owner": 4,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.TextDirection",
@@ -663,43 +663,43 @@
    "path": "editor.IModelDeltaDecoration",
    "kind": "interface",
    "owner": 4,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IModelDecoration",
    "kind": "interface",
    "owner": 4,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.EndOfLinePreference",
    "kind": "enum",
    "owner": 4,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.DefaultEndOfLine",
    "kind": "enum",
    "owner": 4,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.EndOfLineSequence",
    "kind": "enum",
    "owner": 4,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IIdentifiedSingleEditOperation",
    "kind": "interface",
    "owner": 4,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IValidEditOperation",
    "kind": "interface",
    "owner": 4,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.ICursorStateComputer",
@@ -723,7 +723,7 @@
    "path": "editor.ITextModelUpdateOptions",
    "kind": "interface",
    "owner": 4,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.FindMatch",
@@ -735,7 +735,7 @@
    "path": "editor.TrackedRangeStickiness",
    "kind": "enum",
    "owner": 4,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.ITextSnapshot",
@@ -747,7 +747,7 @@
    "path": "editor.ITextModel",
    "kind": "interface",
    "owner": 4,
-   "status": "not ported"
+   "status": "partly ported"
   },
   {
    "path": "editor.PositionAffinity",
@@ -915,7 +915,7 @@
    "path": "editor.IModelContentChangedEvent",
    "kind": "interface",
    "owner": 4,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.ISerializedModelContentChangedEvent",
@@ -927,19 +927,19 @@
    "path": "editor.IModelDecorationsChangedEvent",
    "kind": "interface",
    "owner": 4,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IModelOptionsChangedEvent",
    "kind": "interface",
    "owner": 4,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IModelContentChange",
    "kind": "interface",
    "owner": 4,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.CursorChangeReason",
@@ -1569,7 +1569,7 @@
    "path": "editor.IReadOnlyModel",
    "kind": "type",
    "owner": 4,
-   "status": "not ported"
+   "status": "partly ported"
   },
   {
    "path": "editor.IModel",

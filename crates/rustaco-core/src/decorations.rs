@@ -314,6 +314,8 @@ pub enum ModelEvent {
     /// The injected-text content change, which Monaco sends to the view models only. The lines are the
     /// affected lines, in the order they were recorded.
     InjectedTextChanged(Vec<usize>),
+    /// `onDidChangeOptions`: which of the tab size, indent size, insert spaces and trim-auto-whitespace changed.
+    OptionsChanged(crate::model_options::OptionsChange),
 }
 
 const NORMAL_TREE: usize = 0;
@@ -330,7 +332,7 @@ struct Entry {
 
 /// Monaco's `DidChangeDecorationsEmitter`.
 #[derive(Clone, Debug, Default)]
-struct DecorationsEmitter {
+pub(crate) struct DecorationsEmitter {
     deferred: u32,
     should_fire_deferred: bool,
     affects_minimap: bool,
@@ -340,7 +342,7 @@ struct DecorationsEmitter {
     affected_injected_text_lines: Option<Vec<usize>>,
     affected_line_heights: Option<Vec<LineHeightChange>>,
     affected_font_lines: Option<Vec<FontChange>>,
-    events: Vec<ModelEvent>,
+    pub(crate) events: Vec<ModelEvent>,
 }
 
 impl DecorationsEmitter {
@@ -469,7 +471,7 @@ pub(crate) struct Decorations {
     trees: [IntervalTree; 3],
     entries: HashMap<u64, Entry>,
     last_id: u64,
-    emitter: DecorationsEmitter,
+    pub(crate) emitter: DecorationsEmitter,
 }
 
 impl Decorations {

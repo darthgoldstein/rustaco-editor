@@ -400,6 +400,69 @@ enum ModelEventDto {
     InjectedText {
         lines: Vec<usize>,
     },
+    Options {
+        tab_size: bool,
+        indent_size: bool,
+        insert_spaces: bool,
+        trim_auto_whitespace: bool,
+    },
+}
+
+/// Monaco's `TextModelResolvedOptions` as `getOptions` reports it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ModelOptionsDto {
+    tab_size: i64,
+    indent_size: i64,
+    insert_spaces: bool,
+    #[serde(rename = "defaultEOL")]
+    default_eol: i64,
+    trim_auto_whitespace: bool,
+    bracket_pair_colorization_options: BracketPairDto,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BracketPairDto {
+    enabled: bool,
+    independent_color_pool_per_bracket_type: bool,
+}
+
+impl From<rustaco_core::model_options::BracketPairColorizationOptions> for BracketPairDto {
+    fn from(b: rustaco_core::model_options::BracketPairColorizationOptions) -> Self {
+        Self {
+            enabled: b.enabled,
+            independent_color_pool_per_bracket_type: b.independent_color_pool_per_bracket_type,
+        }
+    }
+}
+
+impl From<BracketPairDto> for rustaco_core::model_options::BracketPairColorizationOptions {
+    fn from(b: BracketPairDto) -> Self {
+        Self {
+            enabled: b.enabled,
+            independent_color_pool_per_bracket_type: b.independent_color_pool_per_bracket_type,
+        }
+    }
+}
+
+/// `indentSize` as JavaScript gives it: a number, or the string `'tabSize'`.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum IndentSizeInput {
+    Size(i64),
+    Text(String),
+}
+
+/// Monaco's `updateOptions` argument.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct UpdateOptionsInput {
+    tab_size: Option<i64>,
+    indent_size: Option<IndentSizeInput>,
+    insert_spaces: Option<bool>,
+    trim_auto_whitespace: Option<bool>,
+    bracket_colorization_options: Option<BracketPairDto>,
 }
 
 #[derive(Serialize)]
@@ -453,6 +516,12 @@ impl From<ModelEvent> for ModelEventDto {
                     .collect(),
             },
             ModelEvent::InjectedTextChanged(lines) => ModelEventDto::InjectedText { lines },
+            ModelEvent::OptionsChanged(c) => ModelEventDto::Options {
+                tab_size: c.tab_size,
+                indent_size: c.indent_size,
+                insert_spaces: c.insert_spaces,
+                trim_auto_whitespace: c.trim_auto_whitespace,
+            },
         }
     }
 }
@@ -994,6 +1063,58 @@ impl RustacoEditor {
     }
 
     /// The model events raised since the last call, in the order Monaco fires them.
+    /// Monaco's `getOptions` on the model.
+    #[wasm_bindgen(js_name = getModelOptions)]
+    pub fn get_model_options(&self) -> Result<JsValue, JsValue> {
+        let o = self.inner.model().options();
+        to_js(&ModelOptionsDto {
+            tab_size: o.tab_size,
+            indent_size: o.indent_size,
+            insert_spaces: o.insert_spaces,
+            default_eol: o.default_eol,
+            trim_auto_whitespace: o.trim_auto_whitespace,
+            bracket_pair_colorization_options: o.bracket_pair_colorization.into(),
+        })
+    }
+
+    /// Monaco's `updateOptions` on the model. Absent fields keep their values.
+    #[wasm_bindgen(js_name = updateModelOptions)]
+    pub fn update_model_options(&mut self, options: JsValue) -> Result<(), JsValue> {
+        let input: UpdateOptionsInput = from_js(options)?;
+        let indent_size = match input.indent_size {
+            None => None,
+            Some(IndentSizeInput::Size(n)) => {
+                Some(rustaco_core::model_options::IndentSize::Size(n))
+            }
+            Some(IndentSizeInput::Text(t)) if t == "tabSize" => {
+                Some(rustaco_core::model_options::IndentSize::TabSize)
+            }
+            Some(IndentSizeInput::Text(_)) => {
+                return Err(JsValue::from_str(
+                    "indentSize must be a number or 'tabSize'",
+                ))
+            }
+        };
+        self.inner
+            .model_mut()
+            .update_options(rustaco_core::model_options::UpdateOptions {
+                tab_size: input.tab_size,
+                indent_size,
+                insert_spaces: input.insert_spaces,
+                trim_auto_whitespace: input.trim_auto_whitespace,
+                bracket_pair_colorization: input.bracket_colorization_options.map(Into::into),
+            });
+        Ok(())
+    }
+
+    /// Monaco's `detectIndentation(defaultInsertSpaces, defaultTabSize)` on the model.
+    #[wasm_bindgen(js_name = detectModelIndentation)]
+    pub fn detect_model_indentation(&mut self, default_insert_spaces: bool, default_tab_size: i32) {
+        self.inner
+            .model_mut()
+            .detect_indentation(default_insert_spaces, i64::from(default_tab_size));
+    }
+
     #[wasm_bindgen(js_name = takeModelEvents)]
     pub fn take_model_events(&mut self) -> Result<JsValue, JsValue> {
         let events: Vec<ModelEventDto> = self

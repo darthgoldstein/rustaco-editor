@@ -1,0 +1,209 @@
+//! Monaco's `TextModelResolvedOptions` and the model option updates (`textModel.js`: `resolveOptions`,
+//! `updateOptions`, `detectIndentation`).
+
+use crate::indentation::guess_indentation;
+use crate::model::TextModel;
+
+/// `EDITOR_MODEL_DEFAULTS.bracketPairColorizationOptions` and the shape of the resolved option.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BracketPairColorizationOptions {
+    pub enabled: bool,
+    pub independent_color_pool_per_bracket_type: bool,
+}
+
+impl Default for BracketPairColorizationOptions {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            independent_color_pool_per_bracket_type: false,
+        }
+    }
+}
+
+/// Monaco's `indentSize`, which may be the string `'tabSize'` to follow `tabSize`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IndentSize {
+    TabSize,
+    Size(i64),
+}
+
+/// Monaco's `TextModelResolvedOptions`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModelOptions {
+    pub tab_size: i64,
+    /// The numeric indent size, equal to `tab_size` when the size follows `tabSize`.
+    pub indent_size: i64,
+    indent_size_is_tab_size: bool,
+    pub insert_spaces: bool,
+    pub default_eol: i64,
+    pub trim_auto_whitespace: bool,
+    pub bracket_pair_colorization: BracketPairColorizationOptions,
+}
+
+/// Monaco's `TextModelResolvedOptions.createChangeEvent` result: which of the four fields changed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OptionsChange {
+    pub tab_size: bool,
+    pub indent_size: bool,
+    pub insert_spaces: bool,
+    pub trim_auto_whitespace: bool,
+}
+
+impl ModelOptions {
+    /// Monaco's `new TextModelResolvedOptions(src)`: clamps sizes to at least 1 and truncates to integers.
+    pub fn resolve(
+        tab_size: i64,
+        indent_size: IndentSize,
+        insert_spaces: bool,
+        default_eol: i64,
+        trim_auto_whitespace: bool,
+        bracket_pair_colorization: BracketPairColorizationOptions,
+    ) -> Self {
+        let tab_size = tab_size.max(1);
+        let (indent_size, indent_size_is_tab_size) = match indent_size {
+            IndentSize::TabSize => (tab_size, true),
+            IndentSize::Size(n) => (n.max(1), false),
+        };
+        Self {
+            tab_size,
+            indent_size,
+            indent_size_is_tab_size,
+            insert_spaces,
+            default_eol,
+            trim_auto_whitespace,
+            bracket_pair_colorization,
+        }
+    }
+
+    /// Monaco's `originalIndentSize`: `'tabSize'` when the size follows `tabSize`.
+    pub fn original_indent_size(&self) -> IndentSize {
+        if self.indent_size_is_tab_size {
+            IndentSize::TabSize
+        } else {
+            IndentSize::Size(self.indent_size)
+        }
+    }
+
+    /// Monaco's `createChangeEvent(newOpts)`.
+    pub fn change_to(&self, new: &ModelOptions) -> OptionsChange {
+        OptionsChange {
+            tab_size: self.tab_size != new.tab_size,
+            indent_size: self.indent_size != new.indent_size,
+            insert_spaces: self.insert_spaces != new.insert_spaces,
+            trim_auto_whitespace: self.trim_auto_whitespace != new.trim_auto_whitespace,
+        }
+    }
+}
+
+/// Monaco's `TextModel.DEFAULT_CREATION_OPTIONS` as the standalone `createModel` applies it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CreationOptions {
+    pub tab_size: i64,
+    pub indent_size: IndentSize,
+    pub insert_spaces: bool,
+    pub detect_indentation: bool,
+    pub default_eol: i64,
+    pub trim_auto_whitespace: bool,
+    pub bracket_pair_colorization: BracketPairColorizationOptions,
+}
+
+impl Default for CreationOptions {
+    fn default() -> Self {
+        Self {
+            tab_size: 4,
+            indent_size: IndentSize::Size(4),
+            insert_spaces: true,
+            detect_indentation: true,
+            default_eol: 1,
+            trim_auto_whitespace: true,
+            bracket_pair_colorization: BracketPairColorizationOptions::default(),
+        }
+    }
+}
+
+/// Monaco's `updateOptions` argument. An absent field keeps the current value.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UpdateOptions {
+    pub tab_size: Option<i64>,
+    pub indent_size: Option<IndentSize>,
+    pub insert_spaces: Option<bool>,
+    pub trim_auto_whitespace: Option<bool>,
+    pub bracket_pair_colorization: Option<BracketPairColorizationOptions>,
+}
+
+impl TextModel {
+    /// Monaco's `TextModel.resolveOptions`: with `detectIndentation`, the tab size and insert-spaces come from
+    /// the guesser, using the creation values as defaults.
+    pub(crate) fn resolve_creation_options(&self, o: CreationOptions) -> ModelOptions {
+        if o.detect_indentation {
+            let (insert_spaces, tab_size) = guess_indentation(self, o.tab_size, o.insert_spaces);
+            return ModelOptions::resolve(
+                tab_size,
+                IndentSize::TabSize,
+                insert_spaces,
+                o.default_eol,
+                o.trim_auto_whitespace,
+                o.bracket_pair_colorization,
+            );
+        }
+        ModelOptions::resolve(
+            o.tab_size,
+            o.indent_size,
+            o.insert_spaces,
+            o.default_eol,
+            o.trim_auto_whitespace,
+            o.bracket_pair_colorization,
+        )
+    }
+
+    /// Monaco's `getOptions`.
+    pub fn options(&self) -> ModelOptions {
+        self.options
+    }
+
+    /// Monaco's `updateOptions`. Fires `OptionsChanged` only when the resolved options change.
+    pub fn update_options(&mut self, update: UpdateOptions) {
+        let tab_size = update.tab_size.unwrap_or(self.options.tab_size);
+        let indent_size = update
+            .indent_size
+            .unwrap_or_else(|| self.options.original_indent_size());
+        let insert_spaces = update.insert_spaces.unwrap_or(self.options.insert_spaces);
+        let trim_auto_whitespace = update
+            .trim_auto_whitespace
+            .unwrap_or(self.options.trim_auto_whitespace);
+        let bracket = update
+            .bracket_pair_colorization
+            .unwrap_or(self.options.bracket_pair_colorization);
+        let new = ModelOptions::resolve(
+            tab_size,
+            indent_size,
+            insert_spaces,
+            self.options.default_eol,
+            trim_auto_whitespace,
+            bracket,
+        );
+        if new == self.options {
+            return;
+        }
+        let change = self.options.change_to(&new);
+        self.options = new;
+        self.decorations
+            .emitter
+            .events
+            .push(crate::decorations::ModelEvent::OptionsChanged(change));
+    }
+
+    /// Monaco's `detectIndentation(defaultInsertSpaces, defaultTabSize)`: re-guesses the indentation from the
+    /// text and applies it as an update.
+    pub fn detect_indentation(&mut self, default_insert_spaces: bool, default_tab_size: i64) {
+        let (insert_spaces, tab_size) =
+            guess_indentation(self, default_tab_size, default_insert_spaces);
+        self.update_options(UpdateOptions {
+            tab_size: Some(tab_size),
+            // Monaco's detectIndentation sets the indent size to the guessed tab size as a number.
+            indent_size: Some(IndentSize::Size(tab_size)),
+            insert_spaces: Some(insert_spaces),
+            ..Default::default()
+        });
+    }
+}

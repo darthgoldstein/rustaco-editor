@@ -164,6 +164,66 @@ const cases = [
   { name: 'range ends between a lone high surrogate and its neighbour', initial: 'a\uD83Db\nc', steps: [{ do: 'edits', edits: [[1, 2, 1, 3, 'Z']] }, { do: 'undo' }] },
   { name: 'lone surrogates from setValue read back', initial: '', steps: [{ do: 'setValue', text: '\uD800\uDC00\uDC00\uD800\n\uDBFF' }] },
   { name: 'edit deletes a lone surrogate', initial: 'x\uDBFFy\uDC00z', steps: [{ do: 'edits', edits: [[1, 2, 1, 3, '']] }, { do: 'undo' }] },
+
+  // ---- Model options (milestone 4: TextModelResolvedOptions) -------------
+  { name: 'model options default to detected indentation (spaces, width 2)', initial: 'if x:\n  a\n  b\n    c\n', steps: [] },
+  { name: 'model options default to tabs when the text is tab-indented', initial: 'a\n\tb\n\tc\n\t\td\n', steps: [] },
+  { name: 'model options with no indentation keep the defaults', initial: 'plain\ntext\n', steps: [] },
+  { name: 'model options report 4 spaces for a 4-space document', initial: 'x\n    y\n    z\n        w\n', steps: [] },
+  { name: 'model options prefer 2 over 4 at two thirds of the occurrences', initial: 'a\n  b\n    c\n  d\n  e\n    f\n  g\n', steps: [] },
+  { name: 'model options ignore empty and blank lines when guessing', initial: 'a\n\n   \n  b\n\n  c\n', steps: [] },
+  { name: 'model options: alignment continuation lines are not hints', initial: 'call(a,\n     b)\nx\n  y\n', steps: [] },
+  {
+    name: 'updateOptions changes tab size and fires an event',
+    initial: 'a\nb',
+    steps: [{ do: 'updateOptions', options: { tabSize: 2 } }, { do: 'options' }],
+  },
+  {
+    name: 'updateOptions with no real change fires nothing',
+    initial: 'a',
+    steps: [{ do: 'updateOptions', options: { tabSize: 4, insertSpaces: true } }],
+  },
+  {
+    name: 'updateOptions: indentSize follows tabSize when given the string',
+    initial: 'a',
+    steps: [{ do: 'updateOptions', options: { indentSize: 3 } }, { do: 'updateOptions', options: { tabSize: 6, indentSize: 'tabSize' } }],
+  },
+  {
+    name: 'updateOptions: indentSize string keeps following tabSize on later updates',
+    initial: 'a',
+    steps: [{ do: 'updateOptions', options: { indentSize: 'tabSize' } }, { do: 'updateOptions', options: { tabSize: 8 } }],
+  },
+  {
+    name: 'updateOptions: trimAutoWhitespace and insertSpaces change independently',
+    initial: 'a',
+    steps: [{ do: 'updateOptions', options: { trimAutoWhitespace: false } }, { do: 'updateOptions', options: { insertSpaces: false } }],
+  },
+  {
+    name: 'updateOptions: bracket colorization options are replaced',
+    initial: 'a',
+    steps: [{ do: 'updateOptions', options: { bracketColorizationOptions: { enabled: false, independentColorPoolPerBracketType: true } } }],
+  },
+  {
+    name: 'updateOptions: an edit after an options change keeps the options',
+    initial: 'a',
+    steps: [{ do: 'updateOptions', options: { tabSize: 3 } }, { do: 'edits', edits: [[1, 2, 1, 2, '\tx']] }],
+  },
+  {
+    name: 'detectIndentation applies the guess as an update',
+    initial: 'a\n\tb\n\tc\n',
+    steps: [{ do: 'detectIndentation', insertSpaces: true, tabSize: 4 }],
+  },
+  {
+    name: 'detectIndentation on a flat document uses the defaults',
+    initial: 'a\nb\n',
+    steps: [{ do: 'detectIndentation', insertSpaces: false, tabSize: 6 }],
+  },
+  {
+    name: 'updateOptions with a non-positive tab size clamps to 1',
+    initial: 'a',
+    steps: [{ do: 'updateOptions', options: { tabSize: 0 } }],
+  },
+
 ];
 
 // Seeded random cases, so coverage is not limited to hand-written scripts.
