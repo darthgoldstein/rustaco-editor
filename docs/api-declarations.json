@@ -1,0 +1,2805 @@
+{
+ "source": "monaco-editor 0.58.0 vs/editor/editor.api.d.ts",
+ "total": 465,
+ "byMilestone": {
+  "1": 12,
+  "4": 35,
+  "5": 12,
+  "6": 184,
+  "7": 199,
+  "8": 3,
+  "9": 20
+ },
+ "declarations": [
+  {
+   "path": "global.MonacoEnvironment",
+   "kind": "const",
+   "owner": 9,
+   "status": "not ported"
+  },
+  {
+   "path": "Thenable",
+   "kind": "type",
+   "owner": 9,
+   "status": "not ported"
+  },
+  {
+   "path": "Environment",
+   "kind": "interface",
+   "owner": 9,
+   "status": "not ported"
+  },
+  {
+   "path": "ITrustedTypePolicyOptions",
+   "kind": "interface",
+   "owner": 9,
+   "status": "not ported"
+  },
+  {
+   "path": "ITrustedTypePolicy",
+   "kind": "interface",
+   "owner": 9,
+   "status": "not ported"
+  },
+  {
+   "path": "IDisposable",
+   "kind": "interface",
+   "owner": 9,
+   "status": "not ported"
+  },
+  {
+   "path": "IEvent",
+   "kind": "interface",
+   "owner": 9,
+   "status": "not ported"
+  },
+  {
+   "path": "Emitter",
+   "kind": "class",
+   "owner": 1,
+   "status": "not ported"
+  },
+  {
+   "path": "MarkerTag",
+   "kind": "enum",
+   "owner": 1,
+   "status": "not ported"
+  },
+  {
+   "path": "MarkerSeverity",
+   "kind": "enum",
+   "owner": 1,
+   "status": "not ported"
+  },
+  {
+   "path": "CancellationTokenSource",
+   "kind": "class",
+   "owner": 1,
+   "status": "not ported"
+  },
+  {
+   "path": "CancellationToken",
+   "kind": "interface",
+   "owner": 9,
+   "status": "not ported"
+  },
+  {
+   "path": "Uri",
+   "kind": "class",
+   "owner": 1,
+   "status": "not ported"
+  },
+  {
+   "path": "UriComponents",
+   "kind": "interface",
+   "owner": 9,
+   "status": "not ported"
+  },
+  {
+   "path": "KeyCode",
+   "kind": "enum",
+   "owner": 1,
+   "status": "not ported"
+  },
+  {
+   "path": "KeyMod",
+   "kind": "class",
+   "owner": 1,
+   "status": "not ported"
+  },
+  {
+   "path": "IMarkdownString",
+   "kind": "interface",
+   "owner": 9,
+   "status": "not ported"
+  },
+  {
+   "path": "MarkdownStringTrustedOptions",
+   "kind": "interface",
+   "owner": 9,
+   "status": "not ported"
+  },
+  {
+   "path": "IKeyboardEvent",
+   "kind": "interface",
+   "owner": 9,
+   "status": "not ported"
+  },
+  {
+   "path": "IMouseEvent",
+   "kind": "interface",
+   "owner": 9,
+   "status": "not ported"
+  },
+  {
+   "path": "IScrollEvent",
+   "kind": "interface",
+   "owner": 9,
+   "status": "not ported"
+  },
+  {
+   "path": "IPosition",
+   "kind": "interface",
+   "owner": 9,
+   "status": "not ported"
+  },
+  {
+   "path": "Position",
+   "kind": "class",
+   "owner": 1,
+   "status": "not ported"
+  },
+  {
+   "path": "IRange",
+   "kind": "interface",
+   "owner": 9,
+   "status": "not ported"
+  },
+  {
+   "path": "Range",
+   "kind": "class",
+   "owner": 1,
+   "status": "not ported"
+  },
+  {
+   "path": "ISelection",
+   "kind": "interface",
+   "owner": 9,
+   "status": "not ported"
+  },
+  {
+   "path": "Selection",
+   "kind": "class",
+   "owner": 1,
+   "status": "not ported"
+  },
+  {
+   "path": "SelectionDirection",
+   "kind": "enum",
+   "owner": 1,
+   "status": "not ported"
+  },
+  {
+   "path": "Token",
+   "kind": "class",
+   "owner": 1,
+   "status": "not ported"
+  },
+  {
+   "path": "editor",
+   "kind": "namespace",
+   "owner": 9,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.create",
+   "kind": "function",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.onDidCreateEditor",
+   "kind": "function",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.onDidCreateDiffEditor",
+   "kind": "function",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.getEditors",
+   "kind": "function",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.getDiffEditors",
+   "kind": "function",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.createDiffEditor",
+   "kind": "function",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.createMultiFileDiffEditor",
+   "kind": "function",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.ICommandDescriptor",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.addCommand",
+   "kind": "function",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.addEditorAction",
+   "kind": "function",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IKeybindingRule",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.addKeybindingRule",
+   "kind": "function",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.addKeybindingRules",
+   "kind": "function",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.createModel",
+   "kind": "function",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.setModelLanguage",
+   "kind": "function",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.setModelMarkers",
+   "kind": "function",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.removeAllMarkers",
+   "kind": "function",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.getModelMarkers",
+   "kind": "function",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.onDidChangeMarkers",
+   "kind": "function",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.getModel",
+   "kind": "function",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.getModels",
+   "kind": "function",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.onDidCreateModel",
+   "kind": "function",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.onWillDisposeModel",
+   "kind": "function",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.onDidChangeModelLanguage",
+   "kind": "function",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.createWebWorker",
+   "kind": "function",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.colorizeElement",
+   "kind": "function",
+   "owner": 5,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.colorize",
+   "kind": "function",
+   "owner": 5,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.colorizeModelLine",
+   "kind": "function",
+   "owner": 5,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.tokenize",
+   "kind": "function",
+   "owner": 5,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.defineTheme",
+   "kind": "function",
+   "owner": 5,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.setTheme",
+   "kind": "function",
+   "owner": 5,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.remeasureFonts",
+   "kind": "function",
+   "owner": 5,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.registerCommand",
+   "kind": "function",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.ILinkOpener",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.registerLinkOpener",
+   "kind": "function",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.ICodeEditorOpener",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.registerEditorOpener",
+   "kind": "function",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.BuiltinTheme",
+   "kind": "type",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IStandaloneThemeData",
+   "kind": "interface",
+   "owner": 5,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IColors",
+   "kind": "type",
+   "owner": 5,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.ITokenThemeRule",
+   "kind": "interface",
+   "owner": 5,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.MonacoWebWorker",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IInternalWebWorkerOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IActionDescriptor",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IGlobalEditorOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IStandaloneEditorConstructionOptions",
+   "kind": "interface",
+   "owner": 5,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IStandaloneDiffEditorConstructionOptions",
+   "kind": "interface",
+   "owner": 5,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IStandaloneCodeEditor",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IStandaloneDiffEditor",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.ICommandHandler",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.ILocalizedString",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.ICommandMetadata",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IContextKey",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.ContextKeyValue",
+   "kind": "type",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IEditorOverrideServices",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IMarker",
+   "kind": "interface",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IMarkerData",
+   "kind": "interface",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IRelatedInformation",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IColorizerOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IColorizerElementOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.ScrollbarVisibility",
+   "kind": "enum",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.ThemeColor",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.ThemeIcon",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.ISingleEditOperation",
+   "kind": "interface",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IWordAtPosition",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.OverviewRulerLane",
+   "kind": "enum",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.GlyphMarginLane",
+   "kind": "enum",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IGlyphMarginLanesModel",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.MinimapPosition",
+   "kind": "enum",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.MinimapSectionHeaderStyle",
+   "kind": "enum",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IDecorationOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IModelDecorationGlyphMarginOptions",
+   "kind": "interface",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IModelDecorationOverviewRulerOptions",
+   "kind": "interface",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IModelDecorationMinimapOptions",
+   "kind": "interface",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IModelDecorationOptions",
+   "kind": "interface",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.TextDirection",
+   "kind": "enum",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.InjectedTextOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.InjectedTextCursorStops",
+   "kind": "enum",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IModelDeltaDecoration",
+   "kind": "interface",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IModelDecoration",
+   "kind": "interface",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.EndOfLinePreference",
+   "kind": "enum",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.DefaultEndOfLine",
+   "kind": "enum",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.EndOfLineSequence",
+   "kind": "enum",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IIdentifiedSingleEditOperation",
+   "kind": "interface",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IValidEditOperation",
+   "kind": "interface",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.ICursorStateComputer",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.TextModelResolvedOptions",
+   "kind": "class",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.BracketPairColorizationOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.ITextModelUpdateOptions",
+   "kind": "interface",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.FindMatch",
+   "kind": "class",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.TrackedRangeStickiness",
+   "kind": "enum",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.ITextSnapshot",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.ITextModel",
+   "kind": "interface",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.PositionAffinity",
+   "kind": "enum",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IChange",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.ICharChange",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.ILineChange",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IDimension",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IEditOperationBuilder",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.ICursorStateComputerData",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.ICommand",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IDiffEditorModel",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IDiffEditorViewModel",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IModelChangedEvent",
+   "kind": "interface",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IContentSizeChangedEvent",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.INewScrollPosition",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IEditorAction",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IEditorModel",
+   "kind": "type",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.ICursorState",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IViewState",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.ICodeEditorViewState",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IDiffEditorViewState",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IEditorViewState",
+   "kind": "type",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.ScrollType",
+   "kind": "enum",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IEditor",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IEditorDecorationsCollection",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IEditorContribution",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.EditorType",
+   "kind": "const",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IModelLanguageChangedEvent",
+   "kind": "interface",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IModelLanguageConfigurationChangedEvent",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IModelContentChangedEvent",
+   "kind": "interface",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.ISerializedModelContentChangedEvent",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IModelDecorationsChangedEvent",
+   "kind": "interface",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IModelOptionsChangedEvent",
+   "kind": "interface",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IModelContentChange",
+   "kind": "interface",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.CursorChangeReason",
+   "kind": "enum",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.ICursorPositionChangedEvent",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.ICursorSelectionChangedEvent",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.AccessibilitySupport",
+   "kind": "enum",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.EditorAutoClosingStrategy",
+   "kind": "type",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.EditorAutoSurroundStrategy",
+   "kind": "type",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.EditorAutoClosingEditStrategy",
+   "kind": "type",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.EditorAutoIndentStrategy",
+   "kind": "enum",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IEditorOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.DiffEditorViewMode",
+   "kind": "type",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IDiffEditorBaseOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IDiffEditorOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.ConfigurationChangedEvent",
+   "kind": "class",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IComputedEditorOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IEditorOption",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.ApplyUpdateResult",
+   "kind": "class",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IEditorCommentsOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.TextEditorCursorBlinkingStyle",
+   "kind": "enum",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.TextEditorCursorStyle",
+   "kind": "enum",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IEditorFindOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.GoToLocationValues",
+   "kind": "type",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IGotoLocationOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IEditorHoverOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IEditorMarkdownImagesOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.OverviewRulerPosition",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.RenderMinimap",
+   "kind": "enum",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.EditorLayoutInfo",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.EditorMinimapLayoutInfo",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.ShowLightbulbIconMode",
+   "kind": "enum",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IEditorLightbulbOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IEditorStickyScrollOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IEditorInlayHintsOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IEditorMinimapOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IEditorPaddingOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IEditorParameterHintOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.QuickSuggestionsValue",
+   "kind": "type",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IQuickSuggestionsOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.InternalQuickSuggestionsOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.LineNumbersType",
+   "kind": "type",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.RenderLineNumbersType",
+   "kind": "enum",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.InternalEditorRenderLineNumbersOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IRulerOption",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IEditorScrollbarOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.InternalEditorScrollbarOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.InUntrustedWorkspace",
+   "kind": "type",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IUnicodeHighlightOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IInlineSuggestOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.RequiredRecursive",
+   "kind": "type",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IBracketPairColorizationOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IGuidesOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.ISuggestOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.ISmartSelectOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.WrappingIndent",
+   "kind": "enum",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.EditorWrappingInfo",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IDropIntoEditorOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IPasteAsOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.EditorOption",
+   "kind": "enum",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.EditorOptions",
+   "kind": "const",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.EditorOptionsType",
+   "kind": "type",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.FindEditorOptionsKeyById",
+   "kind": "type",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.ComputedEditorOptionValue",
+   "kind": "type",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.FindComputedEditorOptionValueById",
+   "kind": "type",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.MouseMiddleClickAction",
+   "kind": "type",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IEditorConstructionOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IViewZone",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IViewZoneChangeAccessor",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.ContentWidgetPositionPreference",
+   "kind": "enum",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IContentWidgetPosition",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IContentWidget",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IContentWidgetRenderedCoordinate",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.OverlayWidgetPositionPreference",
+   "kind": "enum",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IOverlayWidgetPositionCoordinates",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IOverlayWidgetPosition",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IOverlayWidget",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IGlyphMarginWidget",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IGlyphMarginWidgetPosition",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.MouseTargetType",
+   "kind": "enum",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IBaseMouseTarget",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IMouseTargetUnknown",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IMouseTargetTextarea",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IMouseTargetMarginData",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IMouseTargetMargin",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IMouseTargetViewZoneData",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IMouseTargetViewZone",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IMouseTargetContentTextData",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IMouseTargetContentText",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IMouseTargetContentEmptyData",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IMouseTargetContentEmpty",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IMouseTargetContentWidget",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IMouseTargetOverlayWidget",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IMouseTargetScrollbar",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IMouseTargetOverviewRuler",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IMouseTargetOutsideEditor",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IMouseTarget",
+   "kind": "type",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IEditorMouseEvent",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IPartialEditorMouseEvent",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IPasteEvent",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IDiffEditorConstructionOptions",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.ICodeEditor",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IDiffEditor",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.FontInfo",
+   "kind": "class",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.BareFontInfo",
+   "kind": "class",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.EditorZoom",
+   "kind": "const",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IEditorZoom",
+   "kind": "interface",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IReadOnlyModel",
+   "kind": "type",
+   "owner": 4,
+   "status": "not ported"
+  },
+  {
+   "path": "editor.IModel",
+   "kind": "type",
+   "owner": 6,
+   "status": "not ported"
+  },
+  {
+   "path": "languages",
+   "kind": "namespace",
+   "owner": 9,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.EditDeltaInfo",
+   "kind": "class",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.IRelativePattern",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.LanguageSelector",
+   "kind": "type",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.LanguageFilter",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.register",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.getLanguages",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.getEncodedLanguageId",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.score",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.onLanguage",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.onLanguageEncountered",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.setLanguageConfiguration",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.IToken",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.ILineTokens",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.IEncodedLineTokens",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.TokensProviderFactory",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.TokensProvider",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.EncodedTokensProvider",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.setColorMap",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.registerTokensProviderFactory",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.setTokensProvider",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.setMonarchTokensProvider",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.registerReferenceProvider",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.registerRenameProvider",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.registerNewSymbolNameProvider",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.registerSignatureHelpProvider",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.registerHoverProvider",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.registerDocumentSymbolProvider",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.registerDocumentHighlightProvider",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.registerLinkedEditingRangeProvider",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.registerDefinitionProvider",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.registerImplementationProvider",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.registerTypeDefinitionProvider",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.registerCodeLensProvider",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.registerCodeActionProvider",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.registerDocumentFormattingEditProvider",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.registerDocumentRangeFormattingEditProvider",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.registerOnTypeFormattingEditProvider",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.registerLinkProvider",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.registerCompletionItemProvider",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.registerColorProvider",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.registerFoldingRangeProvider",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.registerDeclarationProvider",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.registerSelectionRangeProvider",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.registerDocumentSemanticTokensProvider",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.registerDocumentRangeSemanticTokensProvider",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.registerInlineCompletionsProvider",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.registerInlayHintsProvider",
+   "kind": "function",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.CodeActionContext",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.CodeActionProvider",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.CodeActionProviderMetadata",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.LineCommentConfig",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.CommentRule",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.LanguageConfiguration",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.IndentationRule",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.FoldingMarkers",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.FoldingRules",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.OnEnterRule",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.IDocComment",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.CharacterPair",
+   "kind": "type",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.IAutoClosingPair",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.IAutoClosingPairConditional",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.IndentAction",
+   "kind": "enum",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.EnterAction",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.SyntaxNode",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.QueryCapture",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.IState",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.ProviderResult",
+   "kind": "type",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.Hover",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.HoverProvider",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.HoverContext",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.HoverVerbosityRequest",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.HoverVerbosityAction",
+   "kind": "enum",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.CompletionItemKind",
+   "kind": "enum",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.CompletionItemLabel",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.CompletionItemTag",
+   "kind": "enum",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.CompletionItemInsertTextRule",
+   "kind": "enum",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.CompletionItemRanges",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.CompletionItem",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.CompletionList",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.PartialAcceptInfo",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.PartialAcceptTriggerKind",
+   "kind": "enum",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.CompletionTriggerKind",
+   "kind": "enum",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.CompletionContext",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.CompletionItemProvider",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.InlineCompletionTriggerKind",
+   "kind": "enum",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.IInlineCompletionChangeHint",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.InlineCompletionContext",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.IInlineCompletionModelInfo",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.IInlineCompletionModel",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.IInlineCompletionProviderOption",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.IInlineCompletionProviderOptionValue",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.SelectedSuggestionInfo",
+   "kind": "class",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.InlineCompletion",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.InlineCompletionWarning",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.InlineCompletionHintStyle",
+   "kind": "enum",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.IInlineCompletionHint",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.IconPath",
+   "kind": "type",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.InlineCompletions",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.InlineCompletionCommand",
+   "kind": "type",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.InlineCompletionProviderGroupId",
+   "kind": "type",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.InlineCompletionsProvider",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.InlineCompletionsDisposeReason",
+   "kind": "type",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.InlineCompletionEndOfLifeReasonKind",
+   "kind": "enum",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.InlineCompletionEndOfLifeReason",
+   "kind": "type",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.LifetimeSummary",
+   "kind": "type",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.CodeAction",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.CodeActionTriggerType",
+   "kind": "enum",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.CodeActionList",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.ParameterInformation",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.SignatureInformation",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.SignatureHelp",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.SignatureHelpResult",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.SignatureHelpTriggerKind",
+   "kind": "enum",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.SignatureHelpContext",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.SignatureHelpProvider",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.DocumentHighlightKind",
+   "kind": "enum",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.DocumentHighlight",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.MultiDocumentHighlight",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.DocumentHighlightProvider",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.MultiDocumentHighlightProvider",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.LinkedEditingRangeProvider",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.LinkedEditingRanges",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.ReferenceContext",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.ReferenceProvider",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.Location",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.LocationLink",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.Definition",
+   "kind": "type",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.DefinitionProvider",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.DeclarationProvider",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.ImplementationProvider",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.TypeDefinitionProvider",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.SymbolKind",
+   "kind": "enum",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.SymbolTag",
+   "kind": "enum",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.DocumentSymbol",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.DocumentSymbolProvider",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.TextEdit",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.FormattingOptions",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.DocumentFormattingEditProvider",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.DocumentRangeFormattingEditProvider",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.OnTypeFormattingEditProvider",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.ILink",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.ILinksList",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.LinkProvider",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.IColor",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.IColorPresentation",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.IColorInformation",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.DocumentColorProvider",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.SelectionRange",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.SelectionRangeProvider",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.FoldingContext",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.FoldingRangeProvider",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.FoldingRange",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.FoldingRangeKind",
+   "kind": "class",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.WorkspaceEditMetadata",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.WorkspaceFileEditOptions",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.IWorkspaceFileEdit",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.IWorkspaceTextEdit",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.WorkspaceEdit",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.ICustomEdit",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.Rejection",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.RenameLocation",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.RenameProvider",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.NewSymbolNameTag",
+   "kind": "enum",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.NewSymbolNameTriggerKind",
+   "kind": "enum",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.NewSymbolName",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.NewSymbolNamesProvider",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.Command",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.CommentThreadRevealOptions",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.CommentAuthorInformation",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.PendingCommentThread",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.PendingComment",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.CodeLens",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.CodeLensList",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.CodeLensProvider",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.InlayHintKind",
+   "kind": "enum",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.InlayHintLabelPart",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.InlayHint",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.InlayHintList",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.InlayHintsProvider",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.SemanticTokensLegend",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.SemanticTokens",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.SemanticTokensEdit",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.SemanticTokensEdits",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.DocumentSemanticTokensProvider",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.DocumentRangeSemanticTokensProvider",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.ILanguageExtensionPoint",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.IMonarchLanguage",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.IShortMonarchLanguageRule1",
+   "kind": "type",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.IShortMonarchLanguageRule2",
+   "kind": "type",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.IExpandedMonarchLanguageRule",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.IMonarchLanguageRule",
+   "kind": "type",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.IShortMonarchLanguageAction",
+   "kind": "type",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.IExpandedMonarchLanguageAction",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.IMonarchLanguageAction",
+   "kind": "type",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.IMonarchLanguageBracket",
+   "kind": "interface",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "worker",
+   "kind": "namespace",
+   "owner": 9,
+   "status": "not ported"
+  },
+  {
+   "path": "worker.IMirrorTextModel",
+   "kind": "interface",
+   "owner": 8,
+   "status": "not ported"
+  },
+  {
+   "path": "worker.IMirrorModel",
+   "kind": "interface",
+   "owner": 8,
+   "status": "not ported"
+  },
+  {
+   "path": "worker.IWorkerContext",
+   "kind": "interface",
+   "owner": 8,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.css",
+   "kind": "const",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.html",
+   "kind": "const",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.json",
+   "kind": "const",
+   "owner": 7,
+   "status": "not ported"
+  },
+  {
+   "path": "languages.typescript",
+   "kind": "const",
+   "owner": 7,
+   "status": "not ported"
+  }
+ ]
+}

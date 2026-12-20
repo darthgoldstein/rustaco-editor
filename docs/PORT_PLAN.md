@@ -170,8 +170,12 @@ Each milestone closes when its gates pass with zero divergences. A milestone doe
 divergences.
 
 0. **Measure.** Size of ported vs pinned code. Full list of declarations in `editor.api.d.ts` with coverage
-   status. Done for the API count (430) and the compiled line count (472,224). The ported/pinned split is
-   measured below (from the installed `monaco-editor` 0.58.0 `esm/vs` tree, JavaScript lines unless marked).
+   status. Done. The declarations are listed in `docs/api-declarations.json` by `scripts/api-declarations.cjs`,
+   which walks the TypeScript AST: 465 in total, 433 inside the `editor`, `languages` and `worker` namespaces,
+   and 31 top-level or global. Each has its owning milestone; all 465 are `not ported`, because the wasm API is
+   the core editor, not the Monaco declaration surface. The earlier figure of 430 was an approximation of the
+   namespace members. The compiled line count is 472,224. The ported/pinned split is measured below (from the
+   installed `monaco-editor` 0.58.0 `esm/vs` tree, JavaScript lines unless marked).
 
    | Bucket | What it is | Files | Lines |
    |---|---|---|---|
@@ -182,17 +186,18 @@ divergences.
    | Pinned | `vs/basic-languages`, `vs/language` (entry-point stubs that re-export the two folders above) | 9 | 94 |
    | Pinned | Codicon assets (`base/browser/ui/codicons`, `features/codicon`: CSS and font) | 5 | 156,414 bytes |
    | Pinned | Third-party packages (`marked` 14.0.0, `dompurify`, `@vscode/diff`), size in bytes of their JS, CSS and WASM | 3 | 236,737 + 849,216 + 316,242 bytes |
-   | Not yet classified | `vs/base` (support utilities), `vs/platform` (services), `vs/nls`, `vs/internal`, `vs/features`, and the three top-level files | 402 | 77,659 |
+   | Pinned | `vscode-languageserver-textdocument` (bundled at `esm/external/vscode-languageserver-textdocument`, 1 file) | 1 | 251 lines, 9,742 bytes |
+   | Assigned | `vs/base` and `vs/platform` reached from the editor and worker entries, assigned per file in `docs/base-platform-assignments.json` | 319 | (per file) |
+   | Assigned | `vs/features` (minus pinned `codicon`), `vs/index.js`, `vs/nls`, assigned in the list below | 78 | 77,659 less the above (see the list) |
 
    Not yet classified means the plan has no decision for it. `base` and `platform` are Monaco's own support
    code, not third-party code, so the component table in section 3 does not cover them. Decided by the owner:
    they are **ported to Rust**, not pinned, so the port has no runtime dependency on Monaco's JavaScript for
    them. Browser-facing parts (DOM, events, clipboard) are ported against `web-sys`. Code that only the full
    VS Code app uses is not part of this port's early milestones and is moved to milestone 10. This milestone
-   closes once every file in the 402 is assigned to milestone 1 to 9 or to milestone 10. The plan's sections 3 and
-   7 name the pinned set; `vscode-languageserver-textdocument` is listed as pinned there but is not installed in
-   `node_modules`, so it is unmeasured. The `vs/languages/definitions` path is the current name of the
-   `basic-languages` data that section 3 names.
+   Every file in the 402 is now assigned. `vscode-languageserver-textdocument` is measured in the table above; it
+   is bundled inside `monaco-editor` and needs no separate install. The `vs/languages/definitions` path is the
+   current name of the `basic-languages` data that section 3 names.
    Second pass, from the import graph of `esm/vs` (static `import` and `export ... from` only): all 319 `base`
    and `platform` files are reached from the editor entry points `editor.api.js`, `editor.main.js` and the two
    worker entries (`editor.worker.js`, `editor.worker.start.js`). None is reached only from `vs/index.js` or

@@ -1,0 +1,1608 @@
+{
+ "source": "monaco-editor 0.58.0 esm/vs, reached from editor and worker entries",
+ "total": 319,
+ "byMilestone": {
+  "1": 70,
+  "4": 124,
+  "6": 79,
+  "7": 35,
+  "8": 11
+ },
+ "files": [
+  {
+   "file": "vs/base/browser/animatedValue.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/browser.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/canIUse.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/contextmenu.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/cssValue.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/dnd.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/dom.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/dompurify/dompurify.js",
+   "milestone": 8,
+   "why": "pinned component"
+  },
+  {
+   "file": "vs/base/browser/domSanitize.js",
+   "milestone": 8,
+   "why": "markdown and sanitising"
+  },
+  {
+   "file": "vs/base/browser/domStylesheets.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/event.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/fastDomNode.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/fonts.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/formattedTextRenderer.js",
+   "milestone": 8,
+   "why": "markdown and sanitising"
+  },
+  {
+   "file": "vs/base/browser/globalPointerMoveMonitor.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/iframe.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/keyboardEvent.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/markdownRenderer.js",
+   "milestone": 8,
+   "why": "markdown and sanitising"
+  },
+  {
+   "file": "vs/base/browser/mouseEvent.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/performance.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/pixelRatio.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/touch.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/trustedTypes.js",
+   "milestone": 8,
+   "why": "markdown and sanitising"
+  },
+  {
+   "file": "vs/base/browser/ui/actionbar/actionbar.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/actionbar/actionViewItems.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/animations/animations.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/aria/aria.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/button/button.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/contextview/contextview.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/contextview/windowControlsOverlay.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/countBadge/countBadge.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/dnd/dnd.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/dropdown/dropdown.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/dropdown/dropdownActionViewItem.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/findinput/findInput.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/findinput/findInputToggles.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/findinput/replaceInput.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/highlightedlabel/highlightedLabel.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/hover/hover.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/hover/hoverDelegate2.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/hover/hoverDelegateFactory.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/hover/hoverWidget.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/iconLabel/iconLabel.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/iconLabel/iconLabels.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/inputbox/inputBox.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/keybindingLabel/keybindingLabel.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/list/list.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/list/listPaging.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/list/listView.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/list/listWidget.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/list/rangeMap.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/list/rowCache.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/list/splice.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/menu/menu.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/mouseCursor/mouseCursor.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/progressbar/progressbar.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/resizable/resizable.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/sash/sash.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/scrollbar/abstractScrollbar.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/scrollbar/horizontalScrollbar.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/scrollbar/scrollableElement.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/scrollbar/scrollbarArrow.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/scrollbar/scrollbarState.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/scrollbar/scrollbarVisibilityController.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/scrollbar/verticalScrollbar.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/selectBox/selectBox.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/selectBox/selectBoxCustom.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/selectBox/selectBoxNative.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/severityIcon/severityIcon.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/splitview/splitview.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/table/tableWidget.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/toggle/switch.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/toggle/toggle.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/toolbar/toolbar.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/tree/abstractTree.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/tree/asyncDataTree.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/tree/compressedObjectTreeModel.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/tree/dataTree.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/tree/indexTreeModel.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/tree/objectTree.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/tree/objectTreeModel.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/tree/tree.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/ui/widget.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/browser/window.js",
+   "milestone": 6,
+   "why": "view and input"
+  },
+  {
+   "file": "vs/base/common/actions.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/arrays.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/arraysFind.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/assert.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/async.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/buffer.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/cache.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/cancellation.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/codicons.js",
+   "milestone": 8,
+   "why": "pinned component"
+  },
+  {
+   "file": "vs/base/common/codiconsLibrary.js",
+   "milestone": 8,
+   "why": "pinned component"
+  },
+  {
+   "file": "vs/base/common/codiconsUtil.js",
+   "milestone": 8,
+   "why": "pinned component"
+  },
+  {
+   "file": "vs/base/common/collections.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/color.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/comparers.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/dataTransfer.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/date.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/decorators.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/diff/diff.js",
+   "milestone": 7,
+   "why": "diff editor"
+  },
+  {
+   "file": "vs/base/common/diff/diffChange.js",
+   "milestone": 7,
+   "why": "diff editor"
+  },
+  {
+   "file": "vs/base/common/equals.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/errorMessage.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/errors.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/event.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/extpath.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/filters.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/functional.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/fuzzyScorer.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/glob.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/hash.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/hierarchicalKind.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/history.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/hotReloadHelpers.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/htmlContent.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/iconLabels.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/idGenerator.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/ime.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/iterator.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/json.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/keybindingLabels.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/keybindings.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/keyCodes.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/labels.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/layout.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/lazy.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/lifecycle.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/linkedList.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/linkedText.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/map.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/marked/marked.js",
+   "milestone": 8,
+   "why": "pinned component"
+  },
+  {
+   "file": "vs/base/common/marshalling.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/mime.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/naturalLanguage/korean.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/navigator.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/network.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/normalization.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/numbers.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/objects.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/observableInternal/base.js",
+   "milestone": 4,
+   "why": "observable state used by models"
+  },
+  {
+   "file": "vs/base/common/observableInternal/changeTracker.js",
+   "milestone": 4,
+   "why": "observable state used by models"
+  },
+  {
+   "file": "vs/base/common/observableInternal/debugLocation.js",
+   "milestone": 4,
+   "why": "observable state used by models"
+  },
+  {
+   "file": "vs/base/common/observableInternal/debugName.js",
+   "milestone": 4,
+   "why": "observable state used by models"
+  },
+  {
+   "file": "vs/base/common/observableInternal/experimental/reducer.js",
+   "milestone": 4,
+   "why": "observable state used by models"
+  },
+  {
+   "file": "vs/base/common/observableInternal/experimental/utils.js",
+   "milestone": 4,
+   "why": "observable state used by models"
+  },
+  {
+   "file": "vs/base/common/observableInternal/index.js",
+   "milestone": 4,
+   "why": "observable state used by models"
+  },
+  {
+   "file": "vs/base/common/observableInternal/logging/consoleObservableLogger.js",
+   "milestone": 4,
+   "why": "observable state used by models"
+  },
+  {
+   "file": "vs/base/common/observableInternal/logging/debugger/debuggerRpc.js",
+   "milestone": 4,
+   "why": "observable state used by models"
+  },
+  {
+   "file": "vs/base/common/observableInternal/logging/debugger/devToolsLogger.js",
+   "milestone": 4,
+   "why": "observable state used by models"
+  },
+  {
+   "file": "vs/base/common/observableInternal/logging/debugger/rpc.js",
+   "milestone": 4,
+   "why": "observable state used by models"
+  },
+  {
+   "file": "vs/base/common/observableInternal/logging/debugger/utils.js",
+   "milestone": 4,
+   "why": "observable state used by models"
+  },
+  {
+   "file": "vs/base/common/observableInternal/logging/logging.js",
+   "milestone": 4,
+   "why": "observable state used by models"
+  },
+  {
+   "file": "vs/base/common/observableInternal/observables/baseObservable.js",
+   "milestone": 4,
+   "why": "observable state used by models"
+  },
+  {
+   "file": "vs/base/common/observableInternal/observables/constObservable.js",
+   "milestone": 4,
+   "why": "observable state used by models"
+  },
+  {
+   "file": "vs/base/common/observableInternal/observables/derived.js",
+   "milestone": 4,
+   "why": "observable state used by models"
+  },
+  {
+   "file": "vs/base/common/observableInternal/observables/derivedImpl.js",
+   "milestone": 4,
+   "why": "observable state used by models"
+  },
+  {
+   "file": "vs/base/common/observableInternal/observables/lazyObservableValue.js",
+   "milestone": 4,
+   "why": "observable state used by models"
+  },
+  {
+   "file": "vs/base/common/observableInternal/observables/observableFromEvent.js",
+   "milestone": 4,
+   "why": "observable state used by models"
+  },
+  {
+   "file": "vs/base/common/observableInternal/observables/observableSignal.js",
+   "milestone": 4,
+   "why": "observable state used by models"
+  },
+  {
+   "file": "vs/base/common/observableInternal/observables/observableSignalFromEvent.js",
+   "milestone": 4,
+   "why": "observable state used by models"
+  },
+  {
+   "file": "vs/base/common/observableInternal/observables/observableValue.js",
+   "milestone": 4,
+   "why": "observable state used by models"
+  },
+  {
+   "file": "vs/base/common/observableInternal/observables/observableValueOpts.js",
+   "milestone": 4,
+   "why": "observable state used by models"
+  },
+  {
+   "file": "vs/base/common/observableInternal/reactions/autorun.js",
+   "milestone": 4,
+   "why": "observable state used by models"
+  },
+  {
+   "file": "vs/base/common/observableInternal/reactions/autorunImpl.js",
+   "milestone": 4,
+   "why": "observable state used by models"
+  },
+  {
+   "file": "vs/base/common/observableInternal/transaction.js",
+   "milestone": 4,
+   "why": "observable state used by models"
+  },
+  {
+   "file": "vs/base/common/observableInternal/utils/promise.js",
+   "milestone": 4,
+   "why": "observable state used by models"
+  },
+  {
+   "file": "vs/base/common/observableInternal/utils/runOnChange.js",
+   "milestone": 4,
+   "why": "observable state used by models"
+  },
+  {
+   "file": "vs/base/common/observableInternal/utils/utils.js",
+   "milestone": 4,
+   "why": "observable state used by models"
+  },
+  {
+   "file": "vs/base/common/observableInternal/utils/utilsCancellation.js",
+   "milestone": 4,
+   "why": "observable state used by models"
+  },
+  {
+   "file": "vs/base/common/path.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/platform.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/process.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/range.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/resources.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/scrollable.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/search.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/severity.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/stopwatch.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/strings.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/symbols.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/ternarySearchTree.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/tfIdf.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/themables.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/types.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/uint.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/uri.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/uuid.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/validation.js",
+   "milestone": 1,
+   "why": "base utilities"
+  },
+  {
+   "file": "vs/base/common/worker/webWorker.js",
+   "milestone": 8,
+   "why": "worker infrastructure"
+  },
+  {
+   "file": "vs/base/common/worker/webWorkerBootstrap.js",
+   "milestone": 8,
+   "why": "worker infrastructure"
+  },
+  {
+   "file": "vs/base/parts/storage/common/storage.js",
+   "milestone": 4,
+   "why": "storage parts"
+  },
+  {
+   "file": "vs/platform/accessibility/browser/accessibilityService.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/accessibility/browser/accessibleViewRegistry.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/accessibility/common/accessibility.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/accessibilitySignal/browser/accessibilitySignalService.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/action/common/action.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/action/common/actionCommonCategories.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/actions/browser/actionViewItemService.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/actions/browser/menuEntryActionViewItem.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/actions/browser/toolbar.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/actions/common/actions.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/actions/common/menuService.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/actionWidget/browser/actionList.js",
+   "milestone": 7,
+   "why": "contrib UI services"
+  },
+  {
+   "file": "vs/platform/actionWidget/browser/actionWidget.js",
+   "milestone": 7,
+   "why": "contrib UI services"
+  },
+  {
+   "file": "vs/platform/actionWidget/browser/actionWidgetMotion.js",
+   "milestone": 7,
+   "why": "contrib UI services"
+  },
+  {
+   "file": "vs/platform/clipboard/browser/clipboardService.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/clipboard/common/clipboardService.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/commands/common/commands.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/configuration/common/configuration.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/configuration/common/configurationModels.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/configuration/common/configurationRegistry.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/configuration/common/configurations.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/contextkey/browser/contextKeyService.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/contextkey/common/contextkey.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/contextkey/common/contextkeys.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/contextkey/common/scanner.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/contextview/browser/contextMenuHandler.js",
+   "milestone": 7,
+   "why": "contrib UI services"
+  },
+  {
+   "file": "vs/platform/contextview/browser/contextMenuService.js",
+   "milestone": 7,
+   "why": "contrib UI services"
+  },
+  {
+   "file": "vs/platform/contextview/browser/contextView.js",
+   "milestone": 7,
+   "why": "contrib UI services"
+  },
+  {
+   "file": "vs/platform/contextview/browser/contextViewService.js",
+   "milestone": 7,
+   "why": "contrib UI services"
+  },
+  {
+   "file": "vs/platform/dataChannel/browser/forwardingTelemetryService.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/dataChannel/common/dataChannel.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/defaultAccount/common/defaultAccount.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/dialogs/common/dialogs.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/dnd/browser/dnd.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/editor/common/editor.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/environment/common/environment.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/extensions/common/extensions.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/files/common/files.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/history/browser/contextScopedHistoryWidget.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/history/browser/historyWidgetKeybindingHint.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/hover/browser/hover.js",
+   "milestone": 7,
+   "why": "contrib UI services"
+  },
+  {
+   "file": "vs/platform/hover/browser/hoverService.js",
+   "milestone": 7,
+   "why": "contrib UI services"
+  },
+  {
+   "file": "vs/platform/hover/browser/hoverWidget.js",
+   "milestone": 7,
+   "why": "contrib UI services"
+  },
+  {
+   "file": "vs/platform/hover/browser/updatableHoverWidget.js",
+   "milestone": 7,
+   "why": "contrib UI services"
+  },
+  {
+   "file": "vs/platform/instantiation/common/descriptors.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/instantiation/common/extensions.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/instantiation/common/graph.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/instantiation/common/instantiation.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/instantiation/common/instantiationService.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/instantiation/common/serviceCollection.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/jsonschemas/common/jsonContributionRegistry.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/keybinding/common/abstractKeybindingService.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/keybinding/common/baseResolvedKeybinding.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/keybinding/common/keybinding.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/keybinding/common/keybindingResolver.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/keybinding/common/keybindingsRegistry.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/keybinding/common/resolvedKeybindingItem.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/keybinding/common/usLayoutResolvedKeybinding.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/label/common/label.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/layout/browser/layoutService.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/list/browser/listService.js",
+   "milestone": 7,
+   "why": "contrib UI services"
+  },
+  {
+   "file": "vs/platform/log/common/log.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/log/common/logService.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/markdown/browser/markdownRenderer.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/markers/common/markers.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/markers/common/markerService.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/notification/common/notification.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/notification/common/notificationMessage.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/observable/common/platformObservableUtils.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/observable/common/wrapInHotClass.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/observable/common/wrapInReloadableClass.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/opener/browser/link.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/opener/common/opener.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/product/common/product.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/progress/common/progress.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/quickinput/browser/commandsQuickAccess.js",
+   "milestone": 7,
+   "why": "contrib UI services"
+  },
+  {
+   "file": "vs/platform/quickinput/browser/helpQuickAccess.js",
+   "milestone": 7,
+   "why": "contrib UI services"
+  },
+  {
+   "file": "vs/platform/quickinput/browser/pickerQuickAccess.js",
+   "milestone": 7,
+   "why": "contrib UI services"
+  },
+  {
+   "file": "vs/platform/quickinput/browser/quickAccess.js",
+   "milestone": 7,
+   "why": "contrib UI services"
+  },
+  {
+   "file": "vs/platform/quickinput/browser/quickInput.js",
+   "milestone": 7,
+   "why": "contrib UI services"
+  },
+  {
+   "file": "vs/platform/quickinput/browser/quickInputActions.js",
+   "milestone": 7,
+   "why": "contrib UI services"
+  },
+  {
+   "file": "vs/platform/quickinput/browser/quickInputBox.js",
+   "milestone": 7,
+   "why": "contrib UI services"
+  },
+  {
+   "file": "vs/platform/quickinput/browser/quickInputController.js",
+   "milestone": 7,
+   "why": "contrib UI services"
+  },
+  {
+   "file": "vs/platform/quickinput/browser/quickInputList.js",
+   "milestone": 7,
+   "why": "contrib UI services"
+  },
+  {
+   "file": "vs/platform/quickinput/browser/quickInputService.js",
+   "milestone": 7,
+   "why": "contrib UI services"
+  },
+  {
+   "file": "vs/platform/quickinput/browser/quickInputUtils.js",
+   "milestone": 7,
+   "why": "contrib UI services"
+  },
+  {
+   "file": "vs/platform/quickinput/browser/tree/quickInputDelegate.js",
+   "milestone": 7,
+   "why": "contrib UI services"
+  },
+  {
+   "file": "vs/platform/quickinput/browser/tree/quickInputTree.js",
+   "milestone": 7,
+   "why": "contrib UI services"
+  },
+  {
+   "file": "vs/platform/quickinput/browser/tree/quickInputTreeAccessibilityProvider.js",
+   "milestone": 7,
+   "why": "contrib UI services"
+  },
+  {
+   "file": "vs/platform/quickinput/browser/tree/quickInputTreeController.js",
+   "milestone": 7,
+   "why": "contrib UI services"
+  },
+  {
+   "file": "vs/platform/quickinput/browser/tree/quickInputTreeFilter.js",
+   "milestone": 7,
+   "why": "contrib UI services"
+  },
+  {
+   "file": "vs/platform/quickinput/browser/tree/quickInputTreeRenderer.js",
+   "milestone": 7,
+   "why": "contrib UI services"
+  },
+  {
+   "file": "vs/platform/quickinput/browser/tree/quickInputTreeSorter.js",
+   "milestone": 7,
+   "why": "contrib UI services"
+  },
+  {
+   "file": "vs/platform/quickinput/browser/tree/quickTree.js",
+   "milestone": 7,
+   "why": "contrib UI services"
+  },
+  {
+   "file": "vs/platform/quickinput/common/quickAccess.js",
+   "milestone": 7,
+   "why": "contrib UI services"
+  },
+  {
+   "file": "vs/platform/quickinput/common/quickInput.js",
+   "milestone": 7,
+   "why": "contrib UI services"
+  },
+  {
+   "file": "vs/platform/registry/common/platform.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/storage/common/storage.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/telemetry/common/telemetry.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/theme/browser/defaultStyles.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/theme/browser/iconsStyleSheet.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/theme/common/colors/baseColors.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/theme/common/colors/chartsColors.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/theme/common/colors/confettiColors.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/theme/common/colors/editorColors.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/theme/common/colors/inputColors.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/theme/common/colors/listColors.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/theme/common/colors/menuColors.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/theme/common/colors/minimapColors.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/theme/common/colors/miscColors.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/theme/common/colors/quickpickColors.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/theme/common/colors/searchColors.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/theme/common/colorUtils.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/theme/common/iconRegistry.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/theme/common/theme.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/theme/common/themeService.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/undoRedo/common/undoRedo.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/undoRedo/common/undoRedoService.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/userInteraction/browser/userInteractionService.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/userInteraction/browser/userInteractionServiceImpl.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/webWorker/browser/webWorkerDescriptor.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/webWorker/browser/webWorkerService.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/webWorker/browser/webWorkerServiceImpl.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/window/common/window.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/workspace/common/workspace.js",
+   "milestone": 4,
+   "why": "editor services"
+  },
+  {
+   "file": "vs/platform/workspace/common/workspaceTrust.js",
+   "milestone": 4,
+   "why": "editor services"
+  }
+ ]
+}
