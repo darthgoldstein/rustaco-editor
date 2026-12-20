@@ -20,6 +20,45 @@ use crate::tracking::Stickiness;
 /// Monaco's `LINE_HEIGHT_CEILING`: a larger line height is clamped to it.
 const LINE_HEIGHT_CEILING: f64 = 300.0;
 
+/// Monaco's `ModelDecorationOverviewRulerOptions`. `position` is the lane, which the caller defaults to Monaco's
+/// `OverviewRulerLane.Center` (2) when it is absent.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct OverviewRulerOptions {
+    pub color: String,
+    pub dark_color: String,
+    pub position: i64,
+}
+
+/// Monaco's `ModelDecorationMinimapOptions`. `position` is kept as given.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct MinimapOptions {
+    pub color: String,
+    pub dark_color: String,
+    pub position: Option<i64>,
+    pub section_header_style: Option<String>,
+    pub section_header_text: Option<String>,
+}
+
+/// Monaco's `ModelDecorationGlyphMarginOptions`. The lane defaults to `GlyphMarginLane.Center` (2) when absent.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GlyphMarginOptions {
+    pub position: i64,
+    pub persist_lane: Option<bool>,
+}
+
+/// Monaco's `ModelDecorationInjectedTextOptions`, without the tokens and the attached data, which the model
+/// does not read.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct InjectedTextOptions {
+    pub content: String,
+    pub inline_class_name: Option<String>,
+    pub inline_class_name_affects_letter_spacing: bool,
+    /// Monaco keeps the width only when it is a finite number of zero or more.
+    pub width_in_em: Option<f64>,
+    /// Monaco's `cursorStops`, where zero (`Both`) is kept as absent.
+    pub cursor_stops: Option<i64>,
+}
+
 /// The parts of Monaco's `ModelDecorationOptions` that the model reads. Options that only the view reads
 /// (hover messages, colours, the minimap's section header) are not stored.
 #[derive(Clone, Debug, PartialEq)]
@@ -38,9 +77,18 @@ pub struct DecorationOptions {
     pub font_family: Option<String>,
     pub font_weight: Option<String>,
     pub font_style: Option<String>,
-    /// Monaco's `overviewRuler.color`. A decoration with a colour lives in the overview-ruler tree.
+    /// Monaco's `overviewRuler` object. Its colour decides the tree.
+    pub overview_ruler: Option<OverviewRulerOptions>,
+    /// Monaco's `minimap` object. Its position decides whether a change affects the minimap.
+    pub minimap: Option<MinimapOptions>,
+    /// Monaco's `glyphMargin` object, present when the glyph margin class name is set.
+    pub glyph_margin: Option<GlyphMarginOptions>,
+    /// Monaco's `after` and `before` injected text. Either one puts the decoration in the injected-text tree.
+    pub after_text: Option<InjectedTextOptions>,
+    pub before_text: Option<InjectedTextOptions>,
+    /// The overview-ruler colour, the minimap position, and whether there is `after` or `before` text, as
+    /// `normalised` derives them from the objects above.
     pub overview_ruler_color: Option<String>,
-    /// Monaco's `minimap.position`. Only its truthiness matters to the model.
     pub minimap_position: Option<i64>,
     /// Monaco's `lineHeight`, clamped to 300. `None` when absent or zero.
     pub line_height: Option<f64>,
@@ -61,6 +109,19 @@ pub struct DecorationOptions {
     pub show_if_collapsed: bool,
     pub inline_class_name_affects_letter_spacing: bool,
     pub z_index: i64,
+    /// Monaco's `description`, as given.
+    pub description: Option<String>,
+    pub block_does_not_collapse: Option<bool>,
+    pub block_is_after_end: Option<bool>,
+    pub block_padding: Option<i64>,
+    pub should_fill_line_on_line_break: Option<bool>,
+    /// Monaco's hover messages, kept when they are strings. `None` when absent or empty.
+    pub hover_message: Option<String>,
+    pub glyph_margin_hover_message: Option<String>,
+    pub line_number_hover_message: Option<String>,
+    pub hide_in_comment_tokens: bool,
+    pub hide_in_string_tokens: bool,
+    pub text_direction: Option<String>,
 }
 
 impl Default for DecorationOptions {
@@ -77,6 +138,11 @@ impl Default for DecorationOptions {
             font_family: None,
             font_weight: None,
             font_style: None,
+            overview_ruler: None,
+            minimap: None,
+            glyph_margin: None,
+            after_text: None,
+            before_text: None,
             overview_ruler_color: None,
             minimap_position: None,
             line_height: None,
@@ -93,6 +159,17 @@ impl Default for DecorationOptions {
             show_if_collapsed: false,
             inline_class_name_affects_letter_spacing: false,
             z_index: 0,
+            description: None,
+            block_does_not_collapse: None,
+            block_is_after_end: None,
+            block_padding: None,
+            should_fill_line_on_line_break: None,
+            hover_message: None,
+            glyph_margin_hover_message: None,
+            line_number_hover_message: None,
+            hide_in_comment_tokens: false,
+            hide_in_string_tokens: false,
+            text_direction: None,
         }
     }
 }
@@ -112,12 +189,35 @@ impl DecorationOptions {
         self.first_line_decoration_class_name =
             clean_class_name(self.first_line_decoration_class_name);
         self.block_class_name = clean_class_name(self.block_class_name);
+        self.hover_message = non_empty(self.hover_message);
+        self.glyph_margin_hover_message = non_empty(self.glyph_margin_hover_message);
+        self.line_number_hover_message = non_empty(self.line_number_hover_message);
+        self.text_direction = non_empty(self.text_direction);
         self.font_size = non_empty(self.font_size);
         self.font_family = non_empty(self.font_family);
         self.font_weight = non_empty(self.font_weight);
         self.font_style = non_empty(self.font_style);
-        self.overview_ruler_color = non_empty(self.overview_ruler_color);
-        self.minimap_position = self.minimap_position.filter(|&p| p != 0);
+        self.overview_ruler_color = self
+            .overview_ruler
+            .as_ref()
+            .and_then(|o| non_empty(Some(o.color.clone())));
+        self.minimap_position = self
+            .minimap
+            .as_ref()
+            .and_then(|m| m.position)
+            .filter(|&p| p != 0);
+        self.glyph_margin = if self.glyph_margin_class_name.is_some() {
+            Some(self.glyph_margin.take().unwrap_or(GlyphMarginOptions {
+                position: 2,
+                persist_lane: None,
+            }))
+        } else {
+            None
+        };
+        self.after = self.after_text.is_some();
+        self.before = self.before_text.is_some();
+        self.after_text = self.after_text.take().map(normalised_injected);
+        self.before_text = self.before_text.take().map(normalised_injected);
         self.line_height = self
             .line_height
             .filter(|h| *h != 0.0 && !h.is_nan())
@@ -146,6 +246,15 @@ impl DecorationOptions {
             NORMAL_TREE
         }
     }
+}
+
+/// Monaco's `ModelDecorationInjectedTextOptions` constructor: an empty content is `''`, and a zero cursor stop
+/// is absent.
+fn normalised_injected(mut t: InjectedTextOptions) -> InjectedTextOptions {
+    t.inline_class_name = non_empty(t.inline_class_name);
+    t.width_in_em = t.width_in_em.filter(|w| w.is_finite() && *w >= 0.0);
+    t.cursor_stops = t.cursor_stops.filter(|&c| c != 0);
+    t
 }
 
 fn non_empty(value: Option<String>) -> Option<String> {

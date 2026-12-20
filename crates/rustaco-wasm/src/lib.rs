@@ -8,10 +8,12 @@
 
 use js_sys::{Array, JsString, Object, Reflect};
 use rustaco_core::markers::{MarkerInput, MarkerService};
-use rustaco_core::ModelEvent;
 use rustaco_core::{
     ColumnMove, Command, ContentChange, CursorMoveArgs, DecorationOptions, Edit, EditError, Editor,
     NewDecoration, Position, Range, Selection, Stickiness, WordNavigation,
+};
+use rustaco_core::{
+    GlyphMarginOptions, InjectedTextOptions, MinimapOptions, ModelEvent, OverviewRulerOptions,
 };
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
@@ -84,12 +86,13 @@ struct DecorationDto {
     class_name: Option<String>,
     glyph_margin_class_name: Option<String>,
     font_size: Option<String>,
-    overview_ruler_color: Option<String>,
+    overview_ruler: Option<OverviewDto>,
     line_height: Option<f64>,
     line_number_class_name: Option<String>,
-    minimap_position: Option<i64>,
-    injected_after: Option<bool>,
-    injected_before: Option<bool>,
+    minimap: Option<MinimapDto>,
+    glyph_margin: Option<GlyphDto>,
+    after: Option<InjectedDto>,
+    before: Option<InjectedDto>,
     inline_class_name: Option<String>,
     before_content_class_name: Option<String>,
     after_content_class_name: Option<String>,
@@ -102,6 +105,83 @@ struct DecorationDto {
     inline_class_name_affects_letter_spacing: Option<bool>,
     z_index: Option<i64>,
     collapse_on_replace_edit: Option<bool>,
+    description: Option<String>,
+    block_does_not_collapse: Option<bool>,
+    block_is_after_end: Option<bool>,
+    block_padding: Option<i64>,
+    should_fill_line_on_line_break: Option<bool>,
+    hover_message: Option<String>,
+    glyph_margin_hover_message: Option<String>,
+    line_number_hover_message: Option<String>,
+    hide_in_comment_tokens: Option<bool>,
+    hide_in_string_tokens: Option<bool>,
+    text_direction: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OverviewDto {
+    color: Option<String>,
+    dark_color: Option<String>,
+    position: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MinimapDto {
+    color: Option<String>,
+    dark_color: Option<String>,
+    position: Option<i64>,
+    section_header_style: Option<String>,
+    section_header_text: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GlyphDto {
+    position: Option<i64>,
+    persist_lane: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InjectedDto {
+    content: Option<String>,
+    inline_class_name: Option<String>,
+    inline_class_name_affects_letter_spacing: Option<bool>,
+    width_in_em: Option<f64>,
+    cursor_stops: Option<i64>,
+}
+
+fn overview_from(d: &OverviewDto) -> OverviewRulerOptions {
+    OverviewRulerOptions {
+        color: d.color.clone().unwrap_or_default(),
+        dark_color: d.dark_color.clone().unwrap_or_default(),
+        // Monaco's default lane when the position is not a number.
+        position: d.position.unwrap_or(2),
+    }
+}
+
+fn minimap_from(d: &MinimapDto) -> MinimapOptions {
+    MinimapOptions {
+        color: d.color.clone().unwrap_or_default(),
+        dark_color: d.dark_color.clone().unwrap_or_default(),
+        position: d.position,
+        section_header_style: d.section_header_style.clone(),
+        section_header_text: d.section_header_text.clone(),
+    }
+}
+
+fn injected_from(d: &InjectedDto) -> InjectedTextOptions {
+    InjectedTextOptions {
+        content: d.content.clone().unwrap_or_default(),
+        inline_class_name: d.inline_class_name.clone(),
+        inline_class_name_affects_letter_spacing: d
+            .inline_class_name_affects_letter_spacing
+            .unwrap_or(false),
+        width_in_em: d.width_in_em,
+        cursor_stops: d.cursor_stops,
+    }
 }
 
 /// The options as `getDecorationOptions` reports them: the same keys on both sides of the oracle.
@@ -125,9 +205,69 @@ struct OptionsSummaryDto {
     stickiness: u32,
     line_height: Option<f64>,
     inline_class_name_affects_letter_spacing: bool,
-    minimap_position: Option<i64>,
-    overview_ruler_color: Option<String>,
+    overview_ruler: Option<OverviewSummary>,
+    minimap: Option<MinimapSummary>,
+    glyph_margin: Option<GlyphSummary>,
+    after: Option<InjectedSummary>,
+    before: Option<InjectedSummary>,
     affects_font: bool,
+    font_size: Option<String>,
+    description: Option<String>,
+    block_does_not_collapse: Option<bool>,
+    block_is_after_end: Option<bool>,
+    block_padding: Option<i64>,
+    should_fill_line_on_line_break: Option<bool>,
+    hover_message: Option<String>,
+    glyph_margin_hover_message: Option<String>,
+    line_number_hover_message: Option<String>,
+    hide_in_comment_tokens: bool,
+    hide_in_string_tokens: bool,
+    text_direction: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OverviewSummary {
+    color: String,
+    dark_color: String,
+    position: i64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MinimapSummary {
+    color: String,
+    dark_color: String,
+    position: Option<i64>,
+    section_header_style: Option<String>,
+    section_header_text: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GlyphSummary {
+    position: i64,
+    persist_lane: Option<bool>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InjectedSummary {
+    content: String,
+    inline_class_name: Option<String>,
+    inline_class_name_affects_letter_spacing: bool,
+    width_in_em: Option<f64>,
+    cursor_stops: Option<i64>,
+}
+
+fn injected_summary(t: &InjectedTextOptions) -> InjectedSummary {
+    InjectedSummary {
+        content: t.content.clone(),
+        inline_class_name: t.inline_class_name.clone(),
+        inline_class_name_affects_letter_spacing: t.inline_class_name_affects_letter_spacing,
+        width_in_em: t.width_in_em,
+        cursor_stops: t.cursor_stops,
+    }
 }
 
 fn stickiness_value(s: Stickiness) -> u32 {
@@ -158,9 +298,37 @@ fn summary_of(o: &DecorationOptions) -> OptionsSummaryDto {
         stickiness: stickiness_value(o.stickiness),
         line_height: o.line_height,
         inline_class_name_affects_letter_spacing: o.inline_class_name_affects_letter_spacing,
-        minimap_position: o.minimap_position,
-        overview_ruler_color: o.overview_ruler_color.clone(),
+        overview_ruler: o.overview_ruler.as_ref().map(|r| OverviewSummary {
+            color: r.color.clone(),
+            dark_color: r.dark_color.clone(),
+            position: r.position,
+        }),
+        minimap: o.minimap.as_ref().map(|m| MinimapSummary {
+            color: m.color.clone(),
+            dark_color: m.dark_color.clone(),
+            position: m.position,
+            section_header_style: m.section_header_style.clone(),
+            section_header_text: m.section_header_text.clone(),
+        }),
+        glyph_margin: o.glyph_margin.as_ref().map(|g| GlyphSummary {
+            position: g.position,
+            persist_lane: g.persist_lane,
+        }),
+        after: o.after_text.as_ref().map(injected_summary),
+        before: o.before_text.as_ref().map(injected_summary),
         affects_font: o.affects_font(),
+        font_size: o.font_size.clone(),
+        description: o.description.clone(),
+        block_does_not_collapse: o.block_does_not_collapse,
+        block_is_after_end: o.block_is_after_end,
+        block_padding: o.block_padding,
+        should_fill_line_on_line_break: o.should_fill_line_on_line_break,
+        hover_message: o.hover_message.clone(),
+        glyph_margin_hover_message: o.glyph_margin_hover_message.clone(),
+        line_number_hover_message: o.line_number_hover_message.clone(),
+        hide_in_comment_tokens: o.hide_in_comment_tokens,
+        hide_in_string_tokens: o.hide_in_string_tokens,
+        text_direction: o.text_direction.clone(),
     }
 }
 
@@ -180,16 +348,31 @@ fn options_from_dto(d: &DecorationDto) -> DecorationOptions {
             .unwrap_or(false),
         z_index: d.z_index.unwrap_or(0),
         collapse_on_replace_edit: d.collapse_on_replace_edit.unwrap_or(false),
+        description: d.description.clone(),
+        block_does_not_collapse: d.block_does_not_collapse,
+        block_is_after_end: d.block_is_after_end,
+        block_padding: d.block_padding,
+        should_fill_line_on_line_break: d.should_fill_line_on_line_break,
+        hover_message: d.hover_message.clone(),
+        glyph_margin_hover_message: d.glyph_margin_hover_message.clone(),
+        line_number_hover_message: d.line_number_hover_message.clone(),
+        hide_in_comment_tokens: d.hide_in_comment_tokens.unwrap_or(false),
+        hide_in_string_tokens: d.hide_in_string_tokens.unwrap_or(false),
+        text_direction: d.text_direction.clone(),
+        font_size: d.font_size.clone(),
         stickiness: stickiness_from(d.stickiness),
         class_name: d.class_name.clone(),
         glyph_margin_class_name: d.glyph_margin_class_name.clone(),
         line_number_class_name: d.line_number_class_name.clone(),
-        font_size: d.font_size.clone(),
-        overview_ruler_color: d.overview_ruler_color.clone(),
-        minimap_position: d.minimap_position,
+        overview_ruler: d.overview_ruler.as_ref().map(overview_from),
+        minimap: d.minimap.as_ref().map(minimap_from),
+        glyph_margin: d.glyph_margin.as_ref().map(|g| GlyphMarginOptions {
+            position: g.position.unwrap_or(2),
+            persist_lane: g.persist_lane,
+        }),
+        after_text: d.after.as_ref().map(injected_from),
+        before_text: d.before.as_ref().map(injected_from),
         line_height: d.line_height,
-        after: d.injected_after.unwrap_or(false),
-        before: d.injected_before.unwrap_or(false),
         ..Default::default()
     }
 }

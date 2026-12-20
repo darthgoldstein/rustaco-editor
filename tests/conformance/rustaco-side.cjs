@@ -64,6 +64,14 @@ function probe(e) {
   return { value, eol: e.getEOL(), lineCount, lines, offsets, positions, ranges };
 }
 
+// Absent fields come back as undefined; the Monaco side reports them as null, at every level.
+function deepNull(v) {
+  if (v === undefined || v === null) return null;
+  if (Array.isArray(v)) return v.map(deepNull);
+  if (typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deepNull(x)]));
+  return v;
+}
+
 // The same normalisation as the Monaco side: missing optional fields become null, and the resource is a string.
 function normaliseMarker(m) {
   return {
@@ -130,7 +138,7 @@ function runCase(c) {
           optionsRead = slots.map((id) => {
             const o = e.getDecorationOptions(id);
             // Absent fields come back as undefined; the Monaco side reports them as null.
-            return o ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v ?? null])) : null;
+            return o ? deepNull(o) : null;
           });
           break;
         case 'query':

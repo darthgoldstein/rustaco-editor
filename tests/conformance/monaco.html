@@ -78,8 +78,22 @@
   const PASS_THROUGH = [
     'inlineClassName', 'beforeContentClassName', 'afterContentClassName', 'marginClassName', 'linesDecorationsClassName',
     'firstLineDecorationClassName', 'blockClassName', 'isWholeLine', 'showIfCollapsed', 'inlineClassNameAffectsLetterSpacing',
-    'zIndex', 'collapseOnReplaceEdit',
+    'overviewRuler', 'minimap', 'glyphMargin', 'after', 'before',
+    'zIndex', 'collapseOnReplaceEdit', 'description', 'blockDoesNotCollapse', 'blockIsAfterEnd', 'blockPadding',
+    'shouldFillLineOnLineBreak', 'hoverMessage', 'glyphMarginHoverMessage', 'lineNumberHoverMessage', 'hideInCommentTokens',
+    'hideInStringTokens', 'textDirection',
   ];
+
+  function summariseInjected(t) {
+    if (!t) return null;
+    return {
+      content: t.content,
+      inlineClassName: t.inlineClassName ?? null,
+      inlineClassNameAffectsLetterSpacing: t.inlineClassNameAffectsLetterSpacing,
+      widthInEm: t.widthInEm ?? null,
+      cursorStops: t.cursorStops ?? null,
+    };
+  }
 
   // The summary of a decoration's options, with the same keys as the Rust side reports.
   function summariseOptions(o) {
@@ -102,9 +116,26 @@
       stickiness: o.stickiness,
       lineHeight: o.lineHeight ?? null,
       inlineClassNameAffectsLetterSpacing: o.inlineClassNameAffectsLetterSpacing,
-      minimapPosition: o.minimap?.position ?? null,
-      overviewRulerColor: o.overviewRuler?.color ?? null,
+      overviewRuler: o.overviewRuler ? { color: o.overviewRuler.color, darkColor: o.overviewRuler.darkColor, position: o.overviewRuler.position } : null,
+      minimap: o.minimap
+        ? { color: o.minimap.color, darkColor: o.minimap.darkColor, position: o.minimap.position ?? null, sectionHeaderStyle: o.minimap.sectionHeaderStyle ?? null, sectionHeaderText: o.minimap.sectionHeaderText ?? null }
+        : null,
+      glyphMargin: o.glyphMargin ? { position: o.glyphMargin.position, persistLane: o.glyphMargin.persistLane ?? null } : null,
+      after: summariseInjected(o.after),
+      before: summariseInjected(o.before),
       affectsFont: o.affectsFont,
+      fontSize: o.fontSize ?? null,
+      description: o.description ?? null,
+      blockDoesNotCollapse: o.blockDoesNotCollapse ?? null,
+      blockIsAfterEnd: o.blockIsAfterEnd ?? null,
+      blockPadding: o.blockPadding ?? null,
+      shouldFillLineOnLineBreak: o.shouldFillLineOnLineBreak ?? null,
+      hoverMessage: o.hoverMessage ?? null,
+      glyphMarginHoverMessage: o.glyphMarginHoverMessage ?? null,
+      lineNumberHoverMessage: o.lineNumberHoverMessage ?? null,
+      hideInCommentTokens: o.hideInCommentTokens,
+      hideInStringTokens: o.hideInStringTokens,
+      textDirection: o.textDirection ?? null,
     };
   }
 
@@ -114,12 +145,8 @@
     if (x.className) o.className = x.className;
     if (x.glyphMarginClassName) o.glyphMarginClassName = x.glyphMarginClassName;
     if (x.fontSize) o.fontSize = x.fontSize;
-    if (x.overviewRulerColor) o.overviewRuler = { color: x.overviewRulerColor, position: 4 };
     if (x.lineHeight !== undefined) o.lineHeight = x.lineHeight;
     if (x.lineNumberClassName) o.lineNumberClassName = x.lineNumberClassName;
-    if (x.minimapPosition !== undefined) o.minimap = { position: x.minimapPosition };
-    if (x.injectedAfter) o.after = { content: '>' };
-    if (x.injectedBefore) o.before = { content: '<' };
     return o;
   }
 

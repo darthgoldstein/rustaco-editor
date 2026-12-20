@@ -307,7 +307,7 @@ cases.push(
     name: 'queries filter by owner, validation, and font, and list overview-ruler decorations last',
     initial: 'abcdefghijklmnop',
     steps: [
-      { do: 'delta', owner: 1, old: [], add: [[1, 1, 1, 5, 1, { className: 'squiggly-error' }], [1, 2, 1, 6, 1, { overviewRulerColor: 'red' }], [1, 3, 1, 7, 1]] },
+      { do: 'delta', owner: 1, old: [], add: [[1, 1, 1, 5, 1, { className: 'squiggly-error' }], [1, 2, 1, 6, 1, { overviewRuler: { color: 'red' } }], [1, 3, 1, 7, 1]] },
       { do: 'delta', owner: 2, old: [], add: [[1, 4, 1, 8, 1, { fontSize: '12px' }], [1, 1, 1, 9, 1, { glyphMarginClassName: 'g' }]] },
       { do: 'query', range: [1, 1, 1, 17] },
       { do: 'query', range: [1, 1, 1, 17], owner: 1 },
@@ -324,7 +324,7 @@ cases.push(
     steps: [
       { do: 'delta', old: [], add: [[1, 1, 1, 5, 1], [1, 2, 1, 6, 1]] },
       { do: 'query', range: [1, 1, 1, 17] },
-      { do: 'changeOptions', slot: 0, options: { overviewRulerColor: 'blue' } },
+      { do: 'changeOptions', slot: 0, options: { overviewRuler: { color: 'blue' } } },
       { do: 'query', range: [1, 1, 1, 17] },
       { do: 'changeOptions', slot: 1, options: { className: 'squiggly-info' } },
       { do: 'query', range: [1, 1, 1, 17], filterOut: true },
@@ -425,17 +425,17 @@ cases.push(
     initial: 'abc\ndef',
     steps: [
       { do: 'delta', old: [], add: [[1, 1, 1, 2, 1, { lineNumberClassName: 'ln' }]] },
-      { do: 'delta', old: [], add: [[1, 2, 1, 3, 1, { minimapPosition: 1 }]] },
-      { do: 'delta', old: [], add: [[1, 2, 1, 3, 1, { minimapPosition: 0 }]] },
+      { do: 'delta', old: [], add: [[1, 2, 1, 3, 1, { minimap: { position: 1 } }]] },
+      { do: 'delta', old: [], add: [[1, 2, 1, 3, 1, { minimap: { position: 0 } }]] },
     ],
   },
   {
     name: 'injected text decorations are routed and report their lines',
     initial: 'hello world',
     steps: [
-      { do: 'delta', old: [], add: [[1, 6, 1, 6, 1, { injectedAfter: true }], [1, 2, 1, 4, 1, { overviewRulerColor: 'red' }]] },
+      { do: 'delta', old: [], add: [[1, 6, 1, 6, 1, { after: { content: '>' } }], [1, 2, 1, 4, 1, { overviewRuler: { color: 'red' } }]] },
       { do: 'query', range: [1, 1, 1, 12] },
-      { do: 'changeOptions', slot: 0, options: { injectedAfter: false } },
+      { do: 'changeOptions', slot: 0, options: {} },
       { do: 'query', range: [1, 1, 1, 12] },
     ],
   },
@@ -476,6 +476,43 @@ cases.push(
       { do: 'options' },
       { do: 'changeOptions', slot: 0, options: {} },
       { do: 'options' },
+    ],
+  },
+);
+
+cases.push(
+  {
+    name: 'plain descriptive options are stored and reported',
+    initial: 'abcdef',
+    steps: [
+      {
+        do: 'delta',
+        old: [],
+        add: [
+          [1, 1, 1, 3, 1, { description: 'd1', hoverMessage: 'hover', glyphMarginHoverMessage: 'gh', lineNumberHoverMessage: 'lh', hideInCommentTokens: true, textDirection: 'rtl', shouldFillLineOnLineBreak: true }],
+          [1, 2, 1, 5, 1, { blockDoesNotCollapse: true, blockIsAfterEnd: false, blockPadding: 4, fontSize: '11px', hideInStringTokens: true }],
+        ],
+      },
+      { do: 'options' },
+      { do: 'changeOptions', slot: 1, options: { description: '', hoverMessage: '' } },
+      { do: 'options' },
+    ],
+  },
+);
+
+cases.push(
+  {
+    name: 'object-valued options: lanes, injected text fields, and their defaults are reported',
+    initial: 'abcdef',
+    steps: [
+      { do: 'delta', old: [], add: [
+        [1, 1, 1, 3, 1, { glyphMarginClassName: 'g', glyphMargin: {} }],
+        [1, 2, 1, 4, 1, { overviewRuler: { color: '', darkColor: 'x', position: 1 }, minimap: { color: 'c' } }],
+        [1, 3, 1, 5, 1, { after: { content: '!', inlineClassName: 'i c', inlineClassNameAffectsLetterSpacing: true, widthInEm: 2, cursorStops: 0 } }],
+        [1, 4, 1, 6, 1, { before: { content: '?', widthInEm: -1, cursorStops: 2 }, overviewRuler: { color: 'red' } }],
+      ] },
+      { do: 'options' },
+      { do: 'query', range: [1, 1, 1, 7] },
     ],
   },
 );
