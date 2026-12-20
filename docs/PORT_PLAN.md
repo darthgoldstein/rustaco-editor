@@ -302,10 +302,11 @@ divergences.
      `removeDecoration`, `removeAllDecorationsWithOwnerId`, `getDecorationRange`, `getDecorationOptions` and
      `getDecorationsInRange` are ported. Every applied change calls `acceptReplace`, bottom-up as the piece tree
      applies them, and `Edit.force_move_markers` carries the cursor command's `forceMoveMarkers` flag from the
-     editor. Verified by `tests/decorations.rs` (8 tests), not yet by a browser oracle. Open: the visual options
+     editor. Verified by `tests/decorations.rs` (8 tests) and by the browser oracle: seven value-suite cases with a
+     `delta` step, which compare every decoration's range after each step (353/353 value cases). Open: the visual options
      (class names, hover, overview ruler, injected text, line height), the decoration change events, the
      `range` cache, the `_reduceOperations` force flag (the merged op is set to false), and the browser-oracle
-     conformance for decorations, which is the next step.
+     conformance for the visual options and events, which come next.
    - Sticky tab stops, done (`cursor.rs`, `edit_ops.rs`): `AtomicTabMoveOperations.atomicPosition` for the left
      and right directions, `leftPositionAtomicSoftTabs` and `rightPositionAtomicSoftTabs`, and the `stickyTabStops`
      option (`setStickyTabStops` in the wasm API). Left and right moves and delete right honour it, as Monaco's

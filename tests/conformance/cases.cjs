@@ -245,4 +245,52 @@ cases.push(
   },
 );
 
+// Decorations. Stickiness: 0 always grows, 1 never grows, 2 grows only before, 3 grows only after.
+cases.push(
+  {
+    name: 'decoration moves with an insert before it, then undo and redo',
+    initial: 'hello world',
+    steps: [{ do: 'delta', old: [], add: [[1, 7, 1, 10, 1]] }, { do: 'edits', edits: [[1, 1, 1, 1, 'XX']] }, { do: 'undo' }, { do: 'redo' }],
+  },
+  {
+    name: 'decoration grows with an insert inside it when always-grows',
+    initial: 'hello world',
+    steps: [{ do: 'delta', old: [], add: [[1, 7, 1, 10, 0]] }, { do: 'edits', edits: [[1, 8, 1, 8, 'ZZ']] }],
+  },
+  {
+    name: 'stickiness decides edge inserts for each mode',
+    initial: 'hello world',
+    steps: [
+      { do: 'delta', old: [], add: [[1, 7, 1, 10, 0], [1, 7, 1, 10, 1], [1, 7, 1, 10, 2], [1, 7, 1, 10, 3]] },
+      { do: 'edits', edits: [[1, 7, 1, 7, 'A']] },
+      { do: 'edits', edits: [[1, 12, 1, 12, 'B']] },
+      { do: 'edits', edits: [[1, 1, 1, 1, 'C']] },
+    ],
+  },
+  {
+    name: 'deleting the decorated text collapses the decoration',
+    initial: 'abcdefgh',
+    steps: [{ do: 'delta', old: [], add: [[1, 3, 1, 6, 1]] }, { do: 'edits', edits: [[1, 2, 1, 7, '']] }, { do: 'undo' }],
+  },
+  {
+    name: 'delta reuses the id at the same index and removes surplus',
+    initial: 'abcdef',
+    steps: [
+      { do: 'delta', old: [], add: [[1, 1, 1, 2, 1], [1, 3, 1, 4, 1]] },
+      { do: 'delta', old: [0], add: [[1, 5, 1, 6, 1]] },
+      { do: 'delta', old: [1, 2], add: [] },
+    ],
+  },
+  {
+    name: 'decorations on multi-line text move across line breaks',
+    initial: 'ab\ncd\nef',
+    steps: [{ do: 'delta', old: [], add: [[1, 2, 3, 2, 1]] }, { do: 'edits', edits: [[2, 1, 2, 1, 'X\nY']] }, { do: 'undo' }],
+  },
+  {
+    name: 'out-of-document and reversed decoration ranges are clamped and normalised',
+    initial: 'abc',
+    steps: [{ do: 'delta', old: [], add: [[1, 50, 1, 60, 1], [1, 3, 1, 1, 1]], owner: 2 }],
+  },
+);
+
 module.exports = { cases, randomCases };

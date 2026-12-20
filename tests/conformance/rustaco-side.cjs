@@ -78,11 +78,19 @@ function runCase(c) {
   const e = new RustacoEditor(c.initial);
   const initial = probe(e);
   const steps = [];
+  // Decoration ids are per side; each slot keeps the id of a decoration the case has added, in order.
+  const slots = [];
   for (const step of c.steps) {
     let result;
     let threw = false;
     try {
       switch (step.do) {
+        case 'delta': {
+          const oldIds = step.old.map((i) => slots[i]);
+          const added = step.add.map(([sl, sc, el, ec, stickiness]) => ({ range: range([sl, sc, el, ec]), stickiness }));
+          for (const id of e.deltaDecorations(step.owner || 0, oldIds, added)) slots.push(id);
+          break;
+        }
         case 'setValue':
           result = e.setValue(step.text);
           break;
@@ -117,7 +125,11 @@ function runCase(c) {
     } catch {
       threw = true;
     }
-    steps.push({ step: step.do, threw, changes: normaliseChanges(result), state: probe(e) });
+    const decorations = slots.map((id) => {
+      const r = e.getDecorationRange(id);
+      return r ? [r.startLineNumber, r.startColumn, r.endLineNumber, r.endColumn] : null;
+    });
+    steps.push({ step: step.do, threw, changes: normaliseChanges(result), state: { ...probe(e), decorations } });
   }
   return { name: c.name, initial, steps };
 }

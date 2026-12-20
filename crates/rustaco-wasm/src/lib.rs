@@ -8,8 +8,8 @@
 
 use js_sys::{Array, JsString, Object, Reflect};
 use rustaco_core::{
-    ColumnMove, Command, ContentChange, CursorMoveArgs, Edit, EditError, Editor, Position, Range,
-    Selection, WordNavigation,
+    ColumnMove, Command, ContentChange, CursorMoveArgs, DecorationOptions, Edit, EditError, Editor,
+    NewDecoration, Position, Range, Selection, Stickiness, WordNavigation,
 };
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
@@ -71,6 +71,23 @@ struct RangeDto {
     start_column: usize,
     end_line_number: usize,
     end_column: usize,
+}
+
+#[derive(Deserialize)]
+struct DecorationDto {
+    range: RangeDto,
+    #[serde(default)]
+    stickiness: u32,
+}
+
+/// Monaco's `TrackedRangeStickiness` values: 0 always grows, 1 never grows, 2 grows only before, 3 grows only after.
+fn stickiness_from(value: u32) -> Stickiness {
+    match value {
+        0 => Stickiness::AlwaysGrowsWhenTypingAtEdges,
+        2 => Stickiness::GrowsOnlyWhenTypingBefore,
+        3 => Stickiness::GrowsOnlyWhenTypingAfter,
+        _ => Stickiness::NeverGrowsWhenTypingAtEdges,
+    }
 }
 
 impl From<Range> for RangeDto {
@@ -418,6 +435,45 @@ impl RustacoEditor {
             rustaco_core::Eol::Lf
         };
         changes_to_js(self.inner.set_eol(eol).into_iter().collect())
+    }
+
+    /// Monaco's `deltaDecorations`. `added` is a list of `{ range, stickiness? }` where `stickiness` is
+    /// `TrackedRangeStickiness` (0 to 3). Returns the id of each added decoration, in order.
+    #[wasm_bindgen(js_name = deltaDecorations)]
+    pub fn delta_decorations(
+        &mut self,
+        owner_id: u32,
+        old_ids: Vec<f64>,
+        added: JsValue,
+    ) -> Result<Vec<f64>, JsValue> {
+        let added: Vec<DecorationDto> = from_js(added)?;
+        let new: Vec<NewDecoration> = added
+            .into_iter()
+            .map(|d| NewDecoration {
+                range: d.range.into(),
+                options: DecorationOptions {
+                    stickiness: stickiness_from(d.stickiness),
+                    ..Default::default()
+                },
+            })
+            .collect();
+        let old: Vec<u64> = old_ids.iter().map(|&id| id as u64).collect();
+        Ok(self
+            .inner
+            .model_mut()
+            .delta_decorations(owner_id, &old, &new)
+            .into_iter()
+            .map(|id| id as f64)
+            .collect())
+    }
+
+    /// Monaco's `getDecorationRange(id)` as a range object, or `null` for an unknown id.
+    #[wasm_bindgen(js_name = getDecorationRange)]
+    pub fn get_decoration_range(&self, id: f64) -> Result<JsValue, JsValue> {
+        match self.inner.model().decoration_range(id as u64) {
+            Some(r) => to_js(&RangeDto::from(r)),
+            None => Ok(JsValue::NULL),
+        }
     }
 
     #[wasm_bindgen(js_name = setWordSeparators)]

@@ -77,6 +77,8 @@
     await window.ready;
     const monaco = window.monaco;
     const model = monaco.editor.createModel(c.initial, 'plaintext');
+    // Decoration ids are per side; each slot keeps the id of a decoration the case has added, in order.
+    const slots = [];
     const pending = [];
     const sub = model.onDidChangeContent((e) => pending.push(...e.changes));
     const initial = probe(model);
@@ -102,6 +104,13 @@
           case 'setEOL':
             model.setEOL(step.sequence);
             break;
+          case 'delta': {
+            // Old decorations are given by slot; the new ones take the next slots in order.
+            const oldIds = step.old.map((i) => slots[i]);
+            const added = step.add.map(([sl, sc, el, ec, stickiness]) => ({ range: range([sl, sc, el, ec]), options: { stickiness } }));
+            for (const id of model.deltaDecorations(oldIds, added, step.owner || 0)) slots.push(id);
+            break;
+          }
           case 'undo':
             await model.undo();
             break;
@@ -112,7 +121,11 @@
       } catch (err) {
         threw = true;
       }
-      steps.push({ step: step.do, threw, changes: normaliseChanges(pending), state: probe(model) });
+      const decorations = slots.map((id) => {
+        const r = model.getDecorationRange(id);
+        return r ? [r.startLineNumber, r.startColumn, r.endLineNumber, r.endColumn] : null;
+      });
+      steps.push({ step: step.do, threw, changes: normaliseChanges(pending), state: { ...probe(model), decorations } });
     }
     sub.dispose();
     model.dispose();

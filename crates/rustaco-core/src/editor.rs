@@ -50,6 +50,10 @@ impl Editor {
         }
     }
 
+    pub fn model_mut(&mut self) -> &mut TextModel {
+        &mut self.model
+    }
+
     pub fn model(&self) -> &TextModel {
         &self.model
     }
