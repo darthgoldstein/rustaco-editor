@@ -210,4 +210,16 @@ function randomCases(seed, count) {
   return out;
 }
 
+// Edits pushed without a stop after them: consecutive pushes share one undo element, and undo reverts them together.
+cases.push(
+  { name: 'pushed edits with no stop between them undo together', initial: 'abc\ndef',
+    steps: [{ do: 'editsNoStop', edits: [[1, 1, 1, 1, 'X']] }, { do: 'editsNoStop', edits: [[2, 2, 2, 2, 'Y']] }, { do: 'undo' }] },
+  { name: 'pushed edits with no stop, then a stop, then more edits', initial: 'abc',
+    steps: [{ do: 'editsNoStop', edits: [[1, 1, 1, 1, 'X']] }, { do: 'edits', edits: [[1, 4, 1, 4, 'Z']] },
+      { do: 'editsNoStop', edits: [[1, 1, 1, 1, 'Q']] }, { do: 'undo' }, { do: 'undo' }] },
+  { name: 'a run of no-stop pushes, redone after undo', initial: 'one',
+    steps: [{ do: 'editsNoStop', edits: [[1, 4, 1, 4, ' two']] }, { do: 'editsNoStop', edits: [[1, 1, 1, 1, '>']] },
+      { do: 'undo' }, { do: 'redo' }] },
+);
+
 module.exports = { cases, randomCases };

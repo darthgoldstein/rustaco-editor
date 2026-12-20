@@ -87,10 +87,19 @@ function runCase(c) {
           result = e.setValue(step.text);
           break;
         case 'edits':
+          // Joins the open undo element, then closes it, as the Monaco side does.
           result = e.executeEdits(
             step.edits.map(([sl, sc, el, ec, text]) => ({ range: range([sl, sc, el, ec]), text })),
             undefined,
-            false,
+            true,
+          );
+          e.pushUndoStop();
+          break;
+        case 'editsNoStop':
+          result = e.executeEdits(
+            step.edits.map(([sl, sc, el, ec, text]) => ({ range: range([sl, sc, el, ec]), text })),
+            undefined,
+            true,
           );
           break;
         case 'undo':

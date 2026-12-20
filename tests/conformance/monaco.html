@@ -95,6 +95,10 @@
             // The editor closes an undo element after each operation; a bare model does not, so do it here.
             model.pushStackElement();
             break;
+          case 'editsNoStop':
+            // pushEditOperations without a following pushStackElement: the edit joins the open undo element.
+            model.pushEditOperations(null, step.edits.map(([sl, sc, el, ec, text]) => ({ range: range([sl, sc, el, ec]), text })), () => null);
+            break;
           case 'undo':
             await model.undo();
             break;

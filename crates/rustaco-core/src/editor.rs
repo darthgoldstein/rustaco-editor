@@ -450,8 +450,12 @@ impl Editor {
         changes
     }
 
-    /// Applies explicit edits. Selections are re-mapped through the edits unless
-    /// `select_after` supplies new ones.
+    /// Applies explicit edits, as Monaco's `pushEditOperations` does. Selections are re-mapped through the
+    /// edits unless `select_after` supplies new ones.
+    ///
+    /// The edits join the open undo element, as they do in Monaco, which only closes it with
+    /// `pushStackElement`. `coalesce == false` closes the element first, so these edits start a new one.
+    /// `coalesce == true` joins whatever is open, including the edits of earlier calls.
     pub fn execute_edits(
         &mut self,
         edits: &[Edit],
@@ -459,10 +463,13 @@ impl Editor {
         coalesce: bool,
     ) -> Result<Vec<ContentChange>, EditError> {
         self.ensure_writable()?;
+        if !coalesce {
+            self.model.push_stack_element();
+        }
         let before = self.cursors.selections();
         let changes = self
             .model
-            .push_edits_with_ends(edits, coalesce, &before, true)?
+            .push_edits_with_ends(edits, true, &before, true)?
             .0;
         match select_after {
             Some(sels) => self.set_selections(&sels),

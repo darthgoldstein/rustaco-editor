@@ -109,7 +109,7 @@ values, EOL, lines, offsets, positions, every `getValueInRange` pair over valid 
 changes of every step. The probe is exhaustive for each document: every offset, and every position including
 invalid ones.
 
-Current result: **339 of 339 value cases match** (`node tests/conformance/run.cjs`), and **3,082 of 3,082
+Current result: **342 of 342 value cases match** (`node tests/conformance/run.cjs`), and **3,082 of 3,082
 cursor cases match** (`node tests/conformance/cursor-run.cjs`, `CURSOR_COUNT=3000`; 482 cases at the default count).
 The random cursor cases take their seed from `CURSOR_SEED` (default 20240701); seeds 777001 and 991337 also match in full. The value cases are 39
 hand-written cases and 300 seeded random cases (seed 20240601).
@@ -293,7 +293,7 @@ actual progress, and a milestone's estimate is written once its first slice is m
   by majority of line breaks, re-detected by `setValue`; the single-CR builder quirk; `getPositionAt`
   inside a CRLF pair (D-1).
 - A virtualised browser layer with a hidden textarea for input. Browser e2e checks pass.
-- The conformance suite described in section 6: 339 of 339 value cases and 3,082 of 3,082 cursor cases matching (482 at the default count).
+- The conformance suite described in section 6: 342 of 342 value cases and 3,082 of 3,082 cursor cases matching (482 at the default count).
 - The `cursorMove` command (milestone 3): `cursor_move.rs`, with the view-coordinate state in `cursor.rs`, and its
   harness step and cases (`cursor-cases.cjs`, `cursor-page.html`, `cursor-side.cjs`). Viewport directions are not ported.
 - Paste, column selection and page moves (milestone 3, slice C): `paste.rs`, `column_select.rs`, and the page and column commands in `editor.rs`.
@@ -324,5 +324,7 @@ Deliberate differences in `piece_tree.rs`, each of which does not change any res
 
 Milestone 3, slice C, is complete apart from its deferred items. The electric character re-indent is the
 largest open divergence in the typing path and is listed as deferred in milestone 3; the harness keeps it out
-by using a language without electric characters, which has to be lifted when it is ported. Two small items for milestone 2 remain: harness cases for `pushEditOperations` runs without
-`pushStackElement` (the merging path), and the milestone 0 ported/pinned split.
+by using a language without electric characters, which has to be lifted when it is ported. One small item remains: the milestone 0 ported/pinned split. The milestone 2 item is closed. Harness cases for
+pushed edits with no stop (`editsNoStop`) found that `executeEdits` opened a new undo element on every call,
+where Monaco's `pushEditOperations` joins the open element until `pushStackElement`. `executeEdits` now joins
+the open element, and `coalesce == false` closes it first.
