@@ -13,6 +13,7 @@ function runCursorCase(c) {
   // The layout the Monaco harness page uses: a 600 px high editor with a 19 px line height.
   e.setLayout(600, 19);
   if (c.stickyTabStops) e.setStickyTabStops(true);
+  if (c.trimWhitespaceOnDelete) e.setTrimWhitespaceOnDelete(true);
   const initial = { selections: selectionsOf(e), value: e.getValue() };
   const steps = [];
   for (const step of c.steps) {

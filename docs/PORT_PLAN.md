@@ -254,7 +254,7 @@ divergences.
    - Slice C, done (`edit_ops.rs`, and the push path in `model.rs`): keyboard `type` with the typing
      interceptors off (`TypeOperations.typeWithInterceptors`), `ReplaceCommand` cursor placement with the
      `CommandExecutor` loser rule, `deleteLeft` and `deleteRight` with indentation tab stops (`getDeleteLeftRange`,
-     `getDeleteRightRange`, `trimWhitespaceOnDelete` off), Enter with `autoIndent` none, and the
+     `getDeleteRightRange`), Enter with `autoIndent` none, and the
      `trimAutoWhitespace` trim that `_pushEditOperations` applies before each pushed batch. The non-keyboard
      `type` (`typeWithoutInterceptors`) is `typeText`, one command for the whole text.
    - Tab and outdent, done (`indent.rs`, `tracking.rs`): `TabOperation`, `ShiftCommand` with and without tab
@@ -275,6 +275,10 @@ divergences.
      are `_moveUpByViewLines` and `_moveDownByViewLines` with the page size; `setLayout` takes the editor height
      and line height, as `CursorConfiguration` does. With word wrap and folding off, view lines are model lines.
    - Slice C is now complete apart from the deferred items below.
+   - `trimWhitespaceOnDelete`, done (`edit_ops.rs`, `cursor.rs`, `editor.rs`, the wasm `setTrimWhitespaceOnDelete`):
+     at a line end, delete right removes up to the first non-whitespace column of the next line, when the current
+     line has content and the next line has some, as Monaco's `getDeleteRightRange` does. Verified by four fixed
+     cases and the random cases where it is on for every third case.
    - Sticky tab stops, done (`cursor.rs`, `edit_ops.rs`): `AtomicTabMoveOperations.atomicPosition` for the left
      and right directions, `leftPositionAtomicSoftTabs` and `rightPositionAtomicSoftTabs`, and the `stickyTabStops`
      option (`setStickyTabStops` in the wasm API). Left and right moves and delete right honour it, as Monaco's

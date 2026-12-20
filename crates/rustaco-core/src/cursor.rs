@@ -40,6 +40,8 @@ pub struct CursorConfig {
     pub page_size: usize,
     /// Monaco's `stickyTabStops`: left and right moves in leading whitespace step over whole tab stops.
     pub sticky_tab_stops: bool,
+    /// Monaco's `trimWhitespaceOnDelete`: delete right at a line end also removes the next line's indentation.
+    pub trim_whitespace_on_delete: bool,
 }
 
 impl Default for CursorConfig {
@@ -55,6 +57,7 @@ impl Default for CursorConfig {
             multi_cursor_paste_spread: true,
             page_size: 1,
             sticky_tab_stops: false,
+            trim_whitespace_on_delete: false,
         }
     }
 }

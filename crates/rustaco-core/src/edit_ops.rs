@@ -14,7 +14,7 @@
 //! those settings, so the result is the same as Monaco's.
 
 use crate::cursor::{
-    column_from_visible_column, is_emoji_imprecise, right_position,
+    column_from_visible_column, first_non_whitespace_column, is_emoji_imprecise, right_position,
     right_position_atomic_soft_tabs, visible_column_from_column, CursorConfig,
 };
 use crate::model::{Edit, TextModel};
@@ -299,6 +299,15 @@ fn delete_right_range(model: &TextModel, config: &CursorConfig, selection: Selec
     } else {
         right_position(model, position.line, position.column)
     };
+    // Monaco's `getDeleteRightRange` with `trimWhitespaceOnDelete`: at a line end, delete up to the first
+    // non-whitespace column of the next line, when the current line has content and the next line has some.
+    if config.trim_whitespace_on_delete && right.line != position.line {
+        let current_has_content = first_non_whitespace_column(model, position.line) > 0;
+        let first = first_non_whitespace_column(model, right.line);
+        if current_has_content && first > 0 {
+            return Range::new(position, Position::new(right.line, first));
+        }
+    }
     Range::new(right, position)
 }
 

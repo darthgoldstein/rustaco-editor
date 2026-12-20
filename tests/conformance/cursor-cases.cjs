@@ -702,6 +702,29 @@ stickyCases.push({
     { do: 'cmd', id: 'cursorRight', select: true }, { do: 'cmd', id: 'cursorRight' }],
 });
 
+stickyCases.push(
+  {
+    name: 'trimWhitespaceOnDelete: delete at a line end removes the next line indentation',
+    initial: 'foo   \n    bar\n  baz', trimWhitespaceOnDelete: true,
+    steps: [{ do: 'select', selections: [[1, 7, 1, 7]] }, { do: 'delete', dir: 'right' }, { do: 'delete', dir: 'right' }],
+  },
+  {
+    name: 'trimWhitespaceOnDelete off: the same delete joins the lines',
+    initial: 'foo   \n    bar', trimWhitespaceOnDelete: false,
+    steps: [{ do: 'select', selections: [[1, 7, 1, 7]] }, { do: 'delete', dir: 'right' }],
+  },
+  {
+    name: 'trimWhitespaceOnDelete: next line with no content is joined normally',
+    initial: 'a\n   \nb', trimWhitespaceOnDelete: true,
+    steps: [{ do: 'select', selections: [[1, 2, 1, 2]] }, { do: 'delete', dir: 'right' }],
+  },
+  {
+    name: 'trimWhitespaceOnDelete: a whitespace-only current line is joined normally',
+    initial: '  \n    x', trimWhitespaceOnDelete: true,
+    steps: [{ do: 'select', selections: [[1, 3, 1, 3]] }, { do: 'delete', dir: 'right' }],
+  },
+);
+
 const cursorCases = [...fixed, ...typingCases, ...indentCases, ...historyCases, ...pasteCases, ...columnCases, ...moveCases, ...surrogateCases, ...graphemeCases, ...stickyCases];
 function randomCursorCases(seed, count) {
   const out = [];
@@ -709,6 +732,8 @@ function randomCursorCases(seed, count) {
     const c = randomCase(seed + i);
     // A deterministic third of the cases run with stickyTabStops on.
     c.stickyTabStops = (seed + i) % 3 === 0;
+    // A deterministic third of the cases run with trimWhitespaceOnDelete on.
+    c.trimWhitespaceOnDelete = (seed + i) % 3 === 1;
     out.push(c);
   }
   return out;

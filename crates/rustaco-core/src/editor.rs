@@ -264,6 +264,11 @@ impl Editor {
         self.config.sticky_tab_stops = value;
     }
 
+    /// Monaco's `trimWhitespaceOnDelete` option.
+    pub fn set_trim_whitespace_on_delete(&mut self, value: bool) {
+        self.config.trim_whitespace_on_delete = value;
+    }
+
     /// Runs one `ReplaceCommand` per cursor (`None` for a cursor with nothing to do), as `execute_commands`.
     fn execute_replace_commands(
         &mut self,
