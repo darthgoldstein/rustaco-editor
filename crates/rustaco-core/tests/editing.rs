@@ -73,6 +73,7 @@ fn single_insert_and_multi_line_insert() {
             range: Range::new(p(1, 6), p(1, 6)),
             text: units(","),
             auto_whitespace: false,
+            force_move_markers: false,
         }],
         None,
         false,
@@ -85,6 +86,7 @@ fn single_insert_and_multi_line_insert() {
             range: Range::new(p(1, 7), p(1, 7)),
             text: units("\nbig\n"),
             auto_whitespace: false,
+            force_move_markers: false,
         }],
         None,
         false,
@@ -160,11 +162,13 @@ fn overlapping_edits_are_rejected() {
                     range: Range::new(p(1, 1), p(1, 4)),
                     text: units("x"),
                     auto_whitespace: false,
+                    force_move_markers: false,
                 },
                 Edit {
                     range: Range::new(p(1, 3), p(1, 5)),
                     text: units("y"),
                     auto_whitespace: false,
+                    force_move_markers: false,
                 },
             ],
             false,
@@ -309,6 +313,7 @@ fn change_events_describe_offsets_and_lengths() {
                 range: Range::new(p(1, 2), p(2, 2)),
                 text: units("-"),
                 auto_whitespace: false,
+                force_move_markers: false,
             }],
             None,
             false,
@@ -331,6 +336,7 @@ fn redo_of_a_lone_surrogate_gives_replacement_char_as_monaco_does() {
         range: Range::new(p(1, 2), p(1, 2)),
         text: vec![0xDC00],
         auto_whitespace: false,
+        force_move_markers: false,
     };
     m.apply_edits(&[edit], false, &[caret(1, 2)]).unwrap();
     assert_eq!(m.value_units(), vec![b'a' as u16, 0xDC00, b'b' as u16]);

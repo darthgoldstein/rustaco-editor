@@ -536,6 +536,7 @@ impl RustacoEditor {
                 range: range.into(),
                 text,
                 auto_whitespace: false,
+                force_move_markers: false,
             });
         }
         let after = if is_nullish(&selections_after) {

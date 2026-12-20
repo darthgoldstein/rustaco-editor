@@ -297,6 +297,15 @@ divergences.
      the document; two deliberate mutations are caught. Not ported yet: the `range` cache that Monaco keeps on each
      node (it belongs to decorations) and `setOptions`' class-name derivation, which takes the derived flags from
      the caller. Decorations and the model's use of the tree are next.
+   - Milestone 4 slice B, partly done (`decorations.rs`): the model owns a decoration store over the interval
+     tree. `deltaDecorations` (id reuse at the same index, as Monaco), `changeDecoration` range and options,
+     `removeDecoration`, `removeAllDecorationsWithOwnerId`, `getDecorationRange`, `getDecorationOptions` and
+     `getDecorationsInRange` are ported. Every applied change calls `acceptReplace`, bottom-up as the piece tree
+     applies them, and `Edit.force_move_markers` carries the cursor command's `forceMoveMarkers` flag from the
+     editor. Verified by `tests/decorations.rs` (8 tests), not yet by a browser oracle. Open: the visual options
+     (class names, hover, overview ruler, injected text, line height), the decoration change events, the
+     `range` cache, the `_reduceOperations` force flag (the merged op is set to false), and the browser-oracle
+     conformance for decorations, which is the next step.
    - Sticky tab stops, done (`cursor.rs`, `edit_ops.rs`): `AtomicTabMoveOperations.atomicPosition` for the left
      and right directions, `leftPositionAtomicSoftTabs` and `rightPositionAtomicSoftTabs`, and the `stickyTabStops`
      option (`setStickyTabStops` in the wasm API). Left and right moves and delete right honour it, as Monaco's

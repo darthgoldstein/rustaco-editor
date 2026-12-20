@@ -135,6 +135,7 @@ pub fn replace_commands(selections: &[Selection], text: &[u16]) -> Vec<Option<Ed
                 range: s.range(),
                 text: text.to_vec(),
                 auto_whitespace: enter,
+                force_move_markers: false,
             };
             Some(edit)
         })
@@ -160,6 +161,7 @@ pub fn delete_left_commands(
                 range,
                 text: Vec::new(),
                 auto_whitespace: false,
+                force_move_markers: false,
             })
         })
         .collect()
@@ -180,6 +182,7 @@ pub fn delete_right_commands(
                 range,
                 text: Vec::new(),
                 auto_whitespace: false,
+                force_move_markers: false,
             })
         })
         .collect()

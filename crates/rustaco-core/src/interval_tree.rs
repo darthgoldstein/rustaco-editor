@@ -395,6 +395,12 @@ impl IntervalTree {
     /// `resolveNode(node, cachedVersionId)`: the absolute offsets of a node that is in the tree, from the
     /// deltas of its ancestors.
     pub fn resolve_node(&mut self, node: usize, cached_version_id: u64) {
+        let (start, end) = self.resolved_offsets(node);
+        self.set_cached_offsets(node, start, end, cached_version_id);
+    }
+
+    /// The absolute offsets of a node, computed without touching its cache.
+    pub fn resolved_offsets(&self, node: usize) -> (i64, i64) {
         let mut current = node;
         let mut delta: i64 = 0;
         while current != self.root {
@@ -404,9 +410,7 @@ impl IntervalTree {
             }
             current = parent;
         }
-        let start = self.nodes[node].start + delta;
-        let end = self.nodes[node].end + delta;
-        self.set_cached_offsets(node, start, end, cached_version_id);
+        (self.nodes[node].start + delta, self.nodes[node].end + delta)
     }
 
     /// `acceptReplace(offset, length, textLength, forceMoveMarkers)`: the edit replaced `length` units at

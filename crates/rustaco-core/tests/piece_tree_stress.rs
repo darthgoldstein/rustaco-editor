@@ -187,6 +187,7 @@ fn piece_tree_matches_naive_reference_under_random_edits() {
                     range: *r,
                     text: t.clone(),
                     auto_whitespace: false,
+                    force_move_markers: false,
                 })
                 .collect();
             model

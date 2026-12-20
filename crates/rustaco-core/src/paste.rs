@@ -121,6 +121,7 @@ fn simple_paste(
                         range: Range { start: at, end: at },
                         text: text.to_vec(),
                         auto_whitespace: false,
+                        force_move_markers: false,
                     }],
                     after: After::Tracked {
                         selection: *sel,
@@ -144,6 +145,7 @@ fn replace_plan(range: Range, text: &[u16]) -> CommandPlan {
             range,
             text: text.to_vec(),
             auto_whitespace: false,
+            force_move_markers: false,
         }],
         after: After::LastEdit,
         tracked_ops: true,
@@ -192,6 +194,7 @@ fn block_paste(
                 range: Range { start: at, end: at },
                 text: appended,
                 auto_whitespace: false,
+                force_move_markers: false,
             });
             break;
         }
@@ -218,6 +221,7 @@ fn block_paste(
             range: edit_range,
             text: edit_text,
             auto_whitespace: false,
+            force_move_markers: false,
         });
     }
     CommandPlan {

@@ -144,6 +144,7 @@ pub(crate) fn shift_command(
                 range,
                 text,
                 auto_whitespace: false,
+                force_move_markers: false,
             });
         }
     };
@@ -269,6 +270,7 @@ fn tab_command(model: &TextModel, config: &CursorConfig, selection: Selection) -
                     range: whole_line,
                     text: possible,
                     auto_whitespace: true,
+                    force_move_markers: false,
                 });
             }
         }
@@ -310,6 +312,7 @@ fn replace_jump_to_next_indent(
         range: selection.range(),
         text,
         auto_whitespace,
+        force_move_markers: false,
     }
 }
 

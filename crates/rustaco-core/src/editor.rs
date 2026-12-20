@@ -350,7 +350,14 @@ impl Editor {
                 ));
             }
         }
-        let edits: Vec<Edit> = kept.iter().map(|(_, e)| e.clone()).collect();
+        let edits: Vec<Edit> = kept
+            .iter()
+            .map(|(cursor, e)| {
+                let mut edit = e.clone();
+                edit.force_move_markers = plans[*cursor].as_ref().is_some_and(|p| p.force_move);
+                edit
+            })
+            .collect();
         let (changes, ends) = self
             .model
             .push_edits_with_ends(&edits, coalesce, &before, may_reduce)?;

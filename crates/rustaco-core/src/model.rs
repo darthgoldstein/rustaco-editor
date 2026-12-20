@@ -54,6 +54,8 @@ pub struct Edit {
     /// Monaco's `insertsAutoWhitespace`. An insertion flagged this way can leave whitespace behind on the
     /// line the cursor leaves, and the model may trim that whitespace with the next edit near the cursor.
     pub auto_whitespace: bool,
+    /// Monaco's `forceMoveMarkers`: decorations that sit exactly at the edit's start move with the edit.
+    pub force_move_markers: bool,
 }
 
 impl Edit {
@@ -62,6 +64,7 @@ impl Edit {
             range,
             text: units(text),
             auto_whitespace: false,
+            force_move_markers: false,
         }
     }
 
@@ -141,6 +144,8 @@ pub struct TextModel {
     /// For each change of the last applied batch, the `sort_index` of the edit it came from, in the order the
     /// changes were applied. The executor uses it to find each edit's `forceMoveMarkers` flag.
     applied_sources: Vec<usize>,
+    /// The model's decorations, moved by every applied change.
+    pub(crate) decorations: crate::decorations::Decorations,
 }
 
 impl Default for TextModel {
@@ -163,6 +168,7 @@ impl TextModel {
             break_coalescing: true,
             trim_auto_whitespace_lines: None,
             applied_sources: Vec::new(),
+            decorations: Default::default(),
         }
     }
 
@@ -563,6 +569,7 @@ impl TextModel {
                     range_offset,
                     range_length,
                     auto_whitespace: e.auto_whitespace,
+                    force_move_markers: e.force_move_markers,
                 }
             })
             .collect();
@@ -616,6 +623,7 @@ impl TextModel {
             range_offset,
             range_length,
             auto_whitespace: false,
+            force_move_markers: false,
         }]
     }
 
@@ -666,6 +674,12 @@ impl TextModel {
             if !op.text.is_empty() {
                 self.tree.insert(op.range_offset as i64, &op.text, true);
             }
+            self.decorations.accept_replace(
+                op.range_offset,
+                op.range_length,
+                op.text.len(),
+                op.force_move_markers,
+            );
             changes.push(ContentChange {
                 range: op.range,
                 range_offset: op.range_offset,
@@ -763,6 +777,7 @@ impl TextModel {
                 ),
                 text: history_text(&c.old_text),
                 auto_whitespace: false,
+                force_move_markers: false,
             })
             .collect();
         let changes = self.apply_undo_redo(&edits, entry.before_eol);
@@ -789,6 +804,7 @@ impl TextModel {
                 ),
                 text: history_text(&c.new_text),
                 auto_whitespace: false,
+                force_move_markers: false,
             })
             .collect();
         let changes = self.apply_undo_redo(&edits, entry.after_eol);
@@ -885,6 +901,7 @@ struct Op {
     range_offset: usize,
     range_length: usize,
     auto_whitespace: bool,
+    force_move_markers: bool,
 }
 
 /// Re-maps selections through a sequence of changes, in the order they were applied.
