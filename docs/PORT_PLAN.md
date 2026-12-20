@@ -188,7 +188,7 @@ divergences.
    | Pinned | Third-party packages (`marked` 14.0.0, `dompurify`, `@vscode/diff`), size in bytes of their JS, CSS and WASM | 3 | 236,737 + 849,216 + 316,242 bytes |
    | Pinned | `vscode-languageserver-textdocument` (bundled at `esm/external/vscode-languageserver-textdocument`, 1 file) | 1 | 251 lines, 9,742 bytes |
    | Assigned | `vs/base` and `vs/platform` reached from the editor and worker entries, assigned per file in `docs/base-platform-assignments.json` | 319 | (per file) |
-   | Assigned | `vs/features` (minus pinned `codicon`), `vs/index.js`, `vs/nls`, assigned in the list below | 78 | 77,659 less the above (see the list) |
+   | Assigned | `vs/features` (minus pinned `codicon`), `vs/index.js`, `vs/nls`, assigned in the list below | 78 | (the 77,659 lines cover all 402; per-file split not measured) |
 
    Not yet classified means the plan has no decision for it. `base` and `platform` are Monaco's own support
    code, not third-party code, so the component table in section 3 does not cover them. Decided by the owner:
