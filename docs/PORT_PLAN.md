@@ -304,10 +304,9 @@ divergences.
      `getDecorationRange`, `getDecorationOptions`, `getDecorationsInRange` with its owner, validation and font
      filters, `ModelDecorationOptions` normalisation (empty strings absent, class names cleaned), the derived node
      flags (validation class names, glyph margin, font), and the `AlwaysGrows` default for missing stickiness.
-     Verified by `tests/decorations.rs` (8 tests) and by the browser oracle: 356/356 value cases, of which nine
+     Verified by `tests/decorations.rs` (8 tests) and by the browser oracle: 356/356 value cases, of which ten
      cover decorations (`delta`, `query`, `changeOptions` steps). Open: the view-only options (hover messages,
-     colours, minimap, line heights, injected text contents), the decoration change events, the `range` cache,
-     and the margin-only search filter, which the oracle does not cover yet.
+     colours, minimap, line heights, injected text contents), the decoration change events, and the `range` cache.
    - Sticky tab stops, done (`cursor.rs`, `edit_ops.rs`): `AtomicTabMoveOperations.atomicPosition` for the left
      and right directions, `leftPositionAtomicSoftTabs` and `rightPositionAtomicSoftTabs`, and the `stickyTabStops`
      option (`setStickyTabStops` in the wasm API). Left and right moves and delete right honour it, as Monaco's

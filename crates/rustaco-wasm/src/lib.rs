@@ -494,6 +494,7 @@ impl RustacoEditor {
         owner_id: u32,
         filter_out_validation: bool,
         filter_font_decorations: bool,
+        only_margin_decorations: bool,
     ) -> Result<Vec<f64>, JsValue> {
         let range: RangeDto = from_js(range)?;
         Ok(self
@@ -504,7 +505,7 @@ impl RustacoEditor {
                 owner_id,
                 filter_out_validation,
                 filter_font_decorations,
-                false,
+                only_margin_decorations,
             )
             .into_iter()
             .map(|(id, _)| id as f64)

@@ -129,7 +129,7 @@
             model.changeDecorations((accessor) => accessor.changeDecorationOptions(slots[step.slot], monacoExtra(step.options)));
             break;
           case 'query':
-            query = model.getDecorationsInRange(range(step.range), step.owner || 0, !!step.filterOut, !!step.filterFont).map((d) => slots.indexOf(d.id));
+            query = model.getDecorationsInRange(range(step.range), step.owner || 0, !!step.filterOut, !!step.filterFont, false, !!step.filterMargin).map((d) => slots.indexOf(d.id));
             break;
           case 'undo':
             await model.undo();

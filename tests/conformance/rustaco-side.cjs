@@ -100,7 +100,7 @@ function runCase(c) {
           e.changeDecorationOptions(slots[step.slot], { ...step.options });
           break;
         case 'query':
-          query = Array.from(e.decorationsInRange(range(step.range), step.owner || 0, !!step.filterOut, !!step.filterFont), (id) => slots.indexOf(id));
+          query = Array.from(e.decorationsInRange(range(step.range), step.owner || 0, !!step.filterOut, !!step.filterFont, !!step.filterMargin), (id) => slots.indexOf(id));
           break;
         case 'setValue':
           result = e.setValue(step.text);

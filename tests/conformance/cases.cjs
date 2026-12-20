@@ -315,6 +315,7 @@ cases.push(
       { do: 'query', range: [1, 1, 1, 17], filterFont: true },
       { do: 'query', range: [1, 6, 1, 6] },
       { do: 'query', range: [1, 9, 1, 12] },
+      { do: 'query', range: [1, 1, 1, 17], filterMargin: true },
     ],
   },
   {
