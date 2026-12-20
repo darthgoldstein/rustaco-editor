@@ -198,8 +198,19 @@ divergences.
    worker entries (`editor.worker.js`, `editor.worker.start.js`). None is reached only from `vs/index.js` or
    `vs/features`, so by static reachability milestone 10 has no `base` or `platform` files yet. Static
    reachability can over-count (an imported service may never run in the editor), so this is an upper bound.
-   The remaining unassigned files are the 78 in `vs/features` (per-feature entry files, milestone 7), `vs/nls`
-   and `vs/index.js`.
+   Assignment of the 78 remaining `.js` files (`vs/features` minus `codicon`, which is pinned, plus `vs/index.js`
+   and `vs/nls`). Each goes to the milestone that owns its behaviour:
+   - Milestone 3 (cursors, selections, edits, typing): 10 files, `anchorSelect`, `caretOperations`, `cursorUndo`,
+     `indentation`, `insertFinalNewLine`, `lineSelection`, `linesOperations`, `multicursor`, `wordOperations`,
+     `wordPartOperations`.
+   - Milestone 5 (tokenisation): `tokenization`.
+   - Milestone 6 (view and input): 18 files, including `clipboard`, `codeEditor`, `contextmenu`, `dnd`,
+     `dropOrPasteInto`, `gpu`, `stickyScroll`, `toggleTabFocusMode`, `placeholderText`.
+   - Milestone 7 (contrib features): 34 files, including `find`, `folding`, `hover`, `suggest`, `rename`,
+     `snippet`, `format`, `diffEditor`, `semanticTokens`.
+   - Milestone 9 (API and aggregate): `register.all.js`, `register.all.d.ts`, `index.js`.
+   - Locale data (`vs/nls/lang`, 13 files): assigned to milestone 9 pending a decision on whether translated
+     strings are ported or pinned.
 1. **Text buffer.** Piece tree ported. Gates: text-model cases and fuzzing identical; D-3 and D-4 closed.
    D-1 is already closed. **Status: gates met** for the cases and fuzzing listed in section 6; D-3 and D-4
    are closed. Still open under this milestone: `normalizeEOL` and `setEOL` are ported but no public API
