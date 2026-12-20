@@ -83,14 +83,25 @@ function runCase(c) {
   for (const step of c.steps) {
     let result;
     let threw = false;
+    let query = null;
     try {
       switch (step.do) {
         case 'delta': {
           const oldIds = step.old.map((i) => slots[i]);
-          const added = step.add.map(([sl, sc, el, ec, stickiness]) => ({ range: range([sl, sc, el, ec]), stickiness }));
+          const added = step.add.map(([sl, sc, el, ec, stickiness, extra = {}]) => ({
+            range: range([sl, sc, el, ec]),
+            ...(stickiness === undefined ? {} : { stickiness }),
+            ...extra,
+          }));
           for (const id of e.deltaDecorations(step.owner || 0, oldIds, added)) slots.push(id);
           break;
         }
+        case 'changeOptions':
+          e.changeDecorationOptions(slots[step.slot], { ...step.options });
+          break;
+        case 'query':
+          query = Array.from(e.decorationsInRange(range(step.range), step.owner || 0, !!step.filterOut, !!step.filterFont), (id) => slots.indexOf(id));
+          break;
         case 'setValue':
           result = e.setValue(step.text);
           break;
@@ -129,7 +140,7 @@ function runCase(c) {
       const r = e.getDecorationRange(id);
       return r ? [r.startLineNumber, r.startColumn, r.endLineNumber, r.endColumn] : null;
     });
-    steps.push({ step: step.do, threw, changes: normaliseChanges(result), state: { ...probe(e), decorations } });
+    steps.push({ step: step.do, threw, changes: normaliseChanges(result), state: { ...probe(e), decorations, query } });
   }
   return { name: c.name, initial, steps };
 }

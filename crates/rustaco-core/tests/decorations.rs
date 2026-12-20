@@ -73,7 +73,7 @@ fn change_range_and_options() {
     assert_eq!(m.decoration_range(id), Some(r(1, 3, 1, 5)));
     let options = DecorationOptions {
         stickiness: Stickiness::GrowsOnlyWhenTypingAfter,
-        is_in_glyph_margin: true,
+        glyph_margin_class_name: Some("g".to_string()),
         ..Default::default()
     };
     m.change_decoration_options(id, options.clone());

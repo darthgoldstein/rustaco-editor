@@ -297,16 +297,17 @@ divergences.
      the document; two deliberate mutations are caught. Not ported yet: the `range` cache that Monaco keeps on each
      node (it belongs to decorations) and `setOptions`' class-name derivation, which takes the derived flags from
      the caller. Decorations and the model's use of the tree are next.
-   - Milestone 4 slice B, partly done (`decorations.rs`): the model owns a decoration store over the interval
-     tree. `deltaDecorations` (id reuse at the same index, as Monaco), `changeDecoration` range and options,
-     `removeDecoration`, `removeAllDecorationsWithOwnerId`, `getDecorationRange`, `getDecorationOptions` and
-     `getDecorationsInRange` are ported. Every applied change calls `acceptReplace`, bottom-up as the piece tree
-     applies them, and `Edit.force_move_markers` carries the cursor command's `forceMoveMarkers` flag from the
-     editor. Verified by `tests/decorations.rs` (8 tests) and by the browser oracle: seven value-suite cases with a
-     `delta` step, which compare every decoration's range after each step (353/353 value cases). Open: the visual options
-     (class names, hover, overview ruler, injected text, line height), the decoration change events, the
-     `range` cache, and the browser-oracle
-     conformance for the visual options and events, which come next.
+   - Milestone 4 slice B, partly done (`decorations.rs`): the model keeps decorations in three interval trees as
+     Monaco's `DecorationsTrees` does (normal, overview ruler, injected text), routed by options, and searches
+     concatenate them in that order. Ported: `deltaDecorations` (id reuse), `changeDecoration` range and options
+     (a node moves tree only when Monaco would move it), `removeDecoration`, `removeAllDecorationsWithOwnerId`,
+     `getDecorationRange`, `getDecorationOptions`, `getDecorationsInRange` with its owner, validation and font
+     filters, `ModelDecorationOptions` normalisation (empty strings absent, class names cleaned), the derived node
+     flags (validation class names, glyph margin, font), and the `AlwaysGrows` default for missing stickiness.
+     Verified by `tests/decorations.rs` (8 tests) and by the browser oracle: 356/356 value cases, of which nine
+     cover decorations (`delta`, `query`, `changeOptions` steps). Open: the view-only options (hover messages,
+     colours, minimap, line heights, injected text contents), the decoration change events, the `range` cache,
+     and the margin-only search filter, which the oracle does not cover yet.
    - Sticky tab stops, done (`cursor.rs`, `edit_ops.rs`): `AtomicTabMoveOperations.atomicPosition` for the left
      and right directions, `leftPositionAtomicSoftTabs` and `rightPositionAtomicSoftTabs`, and the `stickyTabStops`
      option (`setStickyTabStops` in the wasm API). Left and right moves and delete right honour it, as Monaco's

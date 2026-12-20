@@ -74,19 +74,36 @@ struct RangeDto {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct DecorationDto {
-    range: RangeDto,
-    #[serde(default)]
-    stickiness: u32,
+    /// Required by `deltaDecorations`, absent from the options of `changeDecorationOptions`.
+    range: Option<RangeDto>,
+    stickiness: Option<u32>,
+    class_name: Option<String>,
+    glyph_margin_class_name: Option<String>,
+    font_size: Option<String>,
+    overview_ruler_color: Option<String>,
 }
 
-/// Monaco's `TrackedRangeStickiness` values: 0 always grows, 1 never grows, 2 grows only before, 3 grows only after.
-fn stickiness_from(value: u32) -> Stickiness {
-    match value {
-        0 => Stickiness::AlwaysGrowsWhenTypingAtEdges,
+fn options_from_dto(d: &DecorationDto) -> DecorationOptions {
+    DecorationOptions {
+        stickiness: stickiness_from(d.stickiness),
+        class_name: d.class_name.clone(),
+        glyph_margin_class_name: d.glyph_margin_class_name.clone(),
+        font_size: d.font_size.clone(),
+        overview_ruler_color: d.overview_ruler_color.clone(),
+        ..Default::default()
+    }
+}
+
+/// Monaco's `TrackedRangeStickiness` values: 0 always grows, 1 never grows, 2 grows only before, 3 grows only
+/// after. A missing value is `0`, as Monaco's `_normalizeOptions` gives it.
+fn stickiness_from(value: Option<u32>) -> Stickiness {
+    match value.unwrap_or(0) {
+        1 => Stickiness::NeverGrowsWhenTypingAtEdges,
         2 => Stickiness::GrowsOnlyWhenTypingBefore,
         3 => Stickiness::GrowsOnlyWhenTypingAfter,
-        _ => Stickiness::NeverGrowsWhenTypingAtEdges,
+        _ => Stickiness::AlwaysGrowsWhenTypingAtEdges,
     }
 }
 
@@ -449,14 +466,16 @@ impl RustacoEditor {
         let added: Vec<DecorationDto> = from_js(added)?;
         let new: Vec<NewDecoration> = added
             .into_iter()
-            .map(|d| NewDecoration {
-                range: d.range.into(),
-                options: DecorationOptions {
-                    stickiness: stickiness_from(d.stickiness),
-                    ..Default::default()
-                },
+            .map(|d| {
+                let range = d
+                    .range
+                    .ok_or_else(|| JsValue::from_str("a decoration needs a range"))?;
+                Ok(NewDecoration {
+                    range: range.into(),
+                    options: options_from_dto(&d),
+                })
             })
-            .collect();
+            .collect::<Result<_, JsValue>>()?;
         let old: Vec<u64> = old_ids.iter().map(|&id| id as u64).collect();
         Ok(self
             .inner
@@ -465,6 +484,41 @@ impl RustacoEditor {
             .into_iter()
             .map(|id| id as f64)
             .collect())
+    }
+
+    /// Monaco's `getDecorationsInRange`, as the ids of the decorations found, in the order Monaco returns them.
+    #[wasm_bindgen(js_name = decorationsInRange)]
+    pub fn decorations_in_range(
+        &mut self,
+        range: JsValue,
+        owner_id: u32,
+        filter_out_validation: bool,
+        filter_font_decorations: bool,
+    ) -> Result<Vec<f64>, JsValue> {
+        let range: RangeDto = from_js(range)?;
+        Ok(self
+            .inner
+            .model_mut()
+            .decorations_in_range(
+                range.into(),
+                owner_id,
+                filter_out_validation,
+                filter_font_decorations,
+                false,
+            )
+            .into_iter()
+            .map(|(id, _)| id as f64)
+            .collect())
+    }
+
+    /// Monaco's `changeDecorationOptions(id, options)`. The options replace the old ones.
+    #[wasm_bindgen(js_name = changeDecorationOptions)]
+    pub fn change_decoration_options(&mut self, id: f64, options: JsValue) -> Result<(), JsValue> {
+        let d: DecorationDto = from_js(options)?;
+        self.inner
+            .model_mut()
+            .change_decoration_options(id as u64, options_from_dto(&d));
+        Ok(())
     }
 
     /// Monaco's `getDecorationRange(id)` as a range object, or `null` for an unknown id.

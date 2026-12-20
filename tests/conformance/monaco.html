@@ -73,6 +73,16 @@
     require(['vs/editor/editor.main'], () => resolve());
   });
 
+  // The decoration options the cases use beyond stickiness, in Monaco's option names.
+  function monacoExtra(x) {
+    const o = {};
+    if (x.className) o.className = x.className;
+    if (x.glyphMarginClassName) o.glyphMarginClassName = x.glyphMarginClassName;
+    if (x.fontSize) o.fontSize = x.fontSize;
+    if (x.overviewRulerColor) o.overviewRuler = { color: x.overviewRulerColor, position: 4 };
+    return o;
+  }
+
   window.runCase = async function (c) {
     await window.ready;
     const monaco = window.monaco;
@@ -86,6 +96,7 @@
     for (const step of c.steps) {
       pending.length = 0;
       let threw = false;
+      let query = null;
       try {
         switch (step.do) {
           case 'setValue':
@@ -107,10 +118,19 @@
           case 'delta': {
             // Old decorations are given by slot; the new ones take the next slots in order.
             const oldIds = step.old.map((i) => slots[i]);
-            const added = step.add.map(([sl, sc, el, ec, stickiness]) => ({ range: range([sl, sc, el, ec]), options: { stickiness } }));
+            const added = step.add.map(([sl, sc, el, ec, stickiness, extra = {}]) => ({
+              range: range([sl, sc, el, ec]),
+              options: { ...(stickiness === undefined ? {} : { stickiness }), ...monacoExtra(extra) },
+            }));
             for (const id of model.deltaDecorations(oldIds, added, step.owner || 0)) slots.push(id);
             break;
           }
+          case 'changeOptions':
+            model.changeDecorations((accessor) => accessor.changeDecorationOptions(slots[step.slot], monacoExtra(step.options)));
+            break;
+          case 'query':
+            query = model.getDecorationsInRange(range(step.range), step.owner || 0, !!step.filterOut, !!step.filterFont).map((d) => slots.indexOf(d.id));
+            break;
           case 'undo':
             await model.undo();
             break;
@@ -125,7 +145,7 @@
         const r = model.getDecorationRange(id);
         return r ? [r.startLineNumber, r.startColumn, r.endLineNumber, r.endColumn] : null;
       });
-      steps.push({ step: step.do, threw, changes: normaliseChanges(pending), state: { ...probe(model), decorations } });
+      steps.push({ step: step.do, threw, changes: normaliseChanges(pending), state: { ...probe(model), decorations, query } });
     }
     sub.dispose();
     model.dispose();

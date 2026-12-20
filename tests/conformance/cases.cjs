@@ -293,4 +293,44 @@ cases.push(
   },
 );
 
+cases.push(
+  {
+    name: 'decorations without stickiness use always-grows at edges',
+    initial: 'hello world',
+    steps: [
+      { do: 'delta', old: [], add: [[1, 7, 1, 10]] },
+      { do: 'edits', edits: [[1, 7, 1, 7, 'A']] },
+      { do: 'edits', edits: [[1, 13, 1, 13, 'B']] },
+    ],
+  },
+  {
+    name: 'queries filter by owner, validation, and font, and list overview-ruler decorations last',
+    initial: 'abcdefghijklmnop',
+    steps: [
+      { do: 'delta', owner: 1, old: [], add: [[1, 1, 1, 5, 1, { className: 'squiggly-error' }], [1, 2, 1, 6, 1, { overviewRulerColor: 'red' }], [1, 3, 1, 7, 1]] },
+      { do: 'delta', owner: 2, old: [], add: [[1, 4, 1, 8, 1, { fontSize: '12px' }], [1, 1, 1, 9, 1, { glyphMarginClassName: 'g' }]] },
+      { do: 'query', range: [1, 1, 1, 17] },
+      { do: 'query', range: [1, 1, 1, 17], owner: 1 },
+      { do: 'query', range: [1, 1, 1, 17], filterOut: true },
+      { do: 'query', range: [1, 1, 1, 17], filterFont: true },
+      { do: 'query', range: [1, 6, 1, 6] },
+      { do: 'query', range: [1, 9, 1, 12] },
+    ],
+  },
+  {
+    name: 'changing options moves a decoration between trees when overview membership changes',
+    initial: 'abcdefghijklmnop',
+    steps: [
+      { do: 'delta', old: [], add: [[1, 1, 1, 5, 1], [1, 2, 1, 6, 1]] },
+      { do: 'query', range: [1, 1, 1, 17] },
+      { do: 'changeOptions', slot: 0, options: { overviewRulerColor: 'blue' } },
+      { do: 'query', range: [1, 1, 1, 17] },
+      { do: 'changeOptions', slot: 1, options: { className: 'squiggly-info' } },
+      { do: 'query', range: [1, 1, 1, 17], filterOut: true },
+      { do: 'changeOptions', slot: 0, options: {} },
+      { do: 'query', range: [1, 1, 1, 17] },
+    ],
+  },
+);
+
 module.exports = { cases, randomCases };

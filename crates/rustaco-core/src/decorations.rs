@@ -1,5 +1,8 @@
-//! Monaco's model decorations: the `deltaDecorations` family of `TextModel`, kept in an [`IntervalTree`]
-//! so that they move with every edit through `acceptReplace`.
+//! Monaco's model decorations: the `deltaDecorations` family of `TextModel`.
+//!
+//! Like Monaco's `DecorationsTrees`, decorations live in three interval trees: the normal tree, the tree of
+//! overview-ruler decorations, and the tree of injected text. Every applied change moves all three through
+//! `acceptReplace`, and a search returns the three results concatenated in that order.
 //!
 //! Ids are plain numbers here; Monaco's string ids (`"<instance>;<n>"`) only add the instance prefix.
 
@@ -10,28 +13,94 @@ use crate::model::TextModel;
 use crate::position::{Position, Range};
 use crate::tracking::Stickiness;
 
-/// The parts of Monaco's `ModelDecorationOptions` that decide where a decoration lives in the tree.
-/// Visual options (class names, hover messages, overview ruler colours) are not stored here yet.
+/// The parts of Monaco's `ModelDecorationOptions` that the model reads. Options that only the view reads
+/// (hover messages, colours, minimap, line heights, and the injected text contents) are not stored yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DecorationOptions {
     pub stickiness: Stickiness,
     pub collapse_on_replace_edit: bool,
-    pub is_for_validation: bool,
-    pub is_in_glyph_margin: bool,
-    pub affects_font: bool,
+    /// Monaco's `className`, cleaned to `[a-z0-9-_]`. `None` when absent or empty.
+    pub class_name: Option<String>,
+    /// Monaco's `glyphMarginClassName`, cleaned. `None` when absent or empty.
+    pub glyph_margin_class_name: Option<String>,
+    /// Monaco's `fontSize`, `fontFamily`, `fontWeight` and `fontStyle`. Any of them set means the decoration
+    /// affects the font. Each is `None` when absent or empty.
+    pub font_size: Option<String>,
+    pub font_family: Option<String>,
+    pub font_weight: Option<String>,
+    pub font_style: Option<String>,
+    /// Monaco's `overviewRuler.color`. A decoration with a colour lives in the overview-ruler tree.
+    pub overview_ruler_color: Option<String>,
+    /// Whether the decoration has `before` or `after` injected text. Such decorations live in the
+    /// injected-text tree.
+    pub injected_text: bool,
 }
 
 impl Default for DecorationOptions {
-    /// Monaco's `_normalizeOptions` defaults: `NeverGrowsWhenTypingAtEdges` and every flag off.
+    /// Monaco's `_normalizeOptions` for a plain object: `stickiness` falls back to `0`, which is
+    /// `AlwaysGrowsWhenTypingAtEdges`, and every flag is off.
     fn default() -> Self {
         Self {
-            stickiness: Stickiness::NeverGrowsWhenTypingAtEdges,
+            stickiness: Stickiness::AlwaysGrowsWhenTypingAtEdges,
             collapse_on_replace_edit: false,
-            is_for_validation: false,
-            is_in_glyph_margin: false,
-            affects_font: false,
+            class_name: None,
+            glyph_margin_class_name: None,
+            font_size: None,
+            font_family: None,
+            font_weight: None,
+            font_style: None,
+            overview_ruler_color: None,
+            injected_text: false,
         }
     }
+}
+
+impl DecorationOptions {
+    /// Monaco's `ModelDecorationOptions` constructor: empty strings are absent, class names are cleaned.
+    fn normalised(mut self) -> Self {
+        self.class_name = clean_class_name(self.class_name);
+        self.glyph_margin_class_name = clean_class_name(self.glyph_margin_class_name);
+        self.font_size = non_empty(self.font_size);
+        self.font_family = non_empty(self.font_family);
+        self.font_weight = non_empty(self.font_weight);
+        self.font_style = non_empty(self.font_style);
+        self.overview_ruler_color = non_empty(self.overview_ruler_color);
+        self
+    }
+
+    fn affects_font(&self) -> bool {
+        self.font_size.is_some()
+            || self.font_family.is_some()
+            || self.font_weight.is_some()
+            || self.font_style.is_some()
+    }
+
+    /// The tree this decoration lives in, as Monaco's `DecorationsTrees.insert` routes it.
+    fn tree(&self) -> usize {
+        if self.injected_text {
+            INJECTED_TEXT_TREE
+        } else if self.overview_ruler_color.is_some() {
+            OVERVIEW_RULER_TREE
+        } else {
+            NORMAL_TREE
+        }
+    }
+}
+
+fn non_empty(value: Option<String>) -> Option<String> {
+    value.filter(|v| !v.is_empty())
+}
+
+/// Monaco's `cleanClassName`: every UTF-16 unit outside `[a-zA-Z0-9-_]` becomes a space.
+fn clean_class_name(value: Option<String>) -> Option<String> {
+    non_empty(value).map(|v| {
+        v.encode_utf16()
+            .map(|u| match u {
+                0x30..=0x39 | 0x41..=0x5a | 0x61..=0x7a | 0x2d | 0x5f => char::from(u as u8),
+                _ => ' ',
+            })
+            .collect()
+    })
 }
 
 /// One decoration to add: Monaco's `IModelDeltaDecoration`.
@@ -41,17 +110,22 @@ pub struct NewDecoration {
     pub options: DecorationOptions,
 }
 
+const NORMAL_TREE: usize = 0;
+const OVERVIEW_RULER_TREE: usize = 1;
+const INJECTED_TEXT_TREE: usize = 2;
+
 #[derive(Clone, Debug)]
 struct Entry {
+    tree: usize,
     node: usize,
     owner_id: u32,
     options: DecorationOptions,
 }
 
-/// The decoration state of a model: the tree, and the map from id to tree node.
+/// The decoration state of a model: the three trees, and the map from id to its tree and node.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Decorations {
-    tree: IntervalTree,
+    trees: [IntervalTree; 3],
     entries: HashMap<u64, Entry>,
     last_id: u64,
 }
@@ -65,12 +139,14 @@ impl Decorations {
         text_length: usize,
         force_move_markers: bool,
     ) {
-        self.tree.accept_replace(
-            offset as i64,
-            length as i64,
-            text_length as i64,
-            force_move_markers,
-        );
+        for tree in &mut self.trees {
+            tree.accept_replace(
+                offset as i64,
+                length as i64,
+                text_length as i64,
+                force_move_markers,
+            );
+        }
     }
 }
 
@@ -102,11 +178,9 @@ impl TextModel {
                         break;
                     }
                 }
-                // (2) take it out of the tree
+                // (2) take it out of its tree
                 if let Some(id) = reused {
-                    if let Some(entry) = self.decorations.entries.remove(&id) {
-                        self.decorations.tree.delete(entry.node);
-                    }
+                    self.remove_entry(id);
                 }
             }
             if new_index < new.len() {
@@ -121,7 +195,8 @@ impl TextModel {
                 // (4) add the decoration at its validated range
                 let decoration = &new[new_index];
                 let range = self.validate_range_relaxed(decoration.range);
-                self.insert_decoration(id, owner_id, range, decoration.options.clone());
+                let options = decoration.options.clone().normalised();
+                self.insert_decoration(id, owner_id, range, options);
                 result.push(id);
                 new_index += 1;
             }
@@ -131,23 +206,34 @@ impl TextModel {
 
     /// Monaco's `changeDecoration(id, newRange)`.
     pub fn change_decoration_range(&mut self, id: u64, range: Range) {
-        let Some(entry) = self.decorations.entries.remove(&id) else {
+        let Some(entry) = self.decorations.entries.get(&id).cloned() else {
             return;
         };
-        self.decorations.tree.delete(entry.node);
+        self.remove_entry(id);
         let range = self.validate_range_relaxed(range);
         self.insert_decoration(id, entry.owner_id, range, entry.options);
     }
 
-    /// Monaco's `changeDecorationOptions(id, options)`. The stored options change in place; the node stays
-    /// where it is, since its position depends only on its range.
+    /// Monaco's `changeDecorationOptions(id, options)`. The node is moved to another tree only when Monaco
+    /// would move it: when its overview-ruler membership or its injected-text status changes. Otherwise its
+    /// options change in place.
     pub fn change_decoration_options(&mut self, id: u64, options: DecorationOptions) {
-        let Some(entry) = self.decorations.entries.get_mut(&id) else {
+        let options = options.normalised();
+        let Some(entry) = self.decorations.entries.get(&id).cloned() else {
             return;
         };
-        entry.options = options.clone();
-        let (node, owner_id) = (entry.node, entry.owner_id);
-        apply_node_options(&mut self.decorations.tree, node, owner_id, &options);
+        let moved_in_overview_ruler =
+            entry.options.overview_ruler_color.is_some() != options.overview_ruler_color.is_some();
+        let changed_injected_text = entry.options.injected_text != options.injected_text;
+        if moved_in_overview_ruler || changed_injected_text {
+            let range = self.resolved_range(&entry);
+            self.remove_entry(id);
+            self.insert_decoration(id, entry.owner_id, range, options);
+        } else {
+            let tree = &mut self.decorations.trees[entry.tree];
+            apply_node_options(tree, entry.node, entry.owner_id, &options);
+            self.decorations.entries.get_mut(&id).unwrap().options = options;
+        }
     }
 
     /// Monaco's `removeDecoration(id)`.
@@ -165,20 +251,14 @@ impl TextModel {
             .map(|(id, _)| *id)
             .collect();
         for id in ids {
-            if let Some(entry) = self.decorations.entries.remove(&id) {
-                self.decorations.tree.delete(entry.node);
-            }
+            self.remove_entry(id);
         }
     }
 
     /// Monaco's `getDecorationRange(id)`: the current range, or `None` for an unknown id.
     pub fn decoration_range(&self, id: u64) -> Option<Range> {
         let entry = self.decorations.entries.get(&id)?;
-        let (start, end) = self.decorations.tree.resolved_offsets(entry.node);
-        Some(Range::new(
-            self.position_at(start as usize),
-            self.position_at(end as usize),
-        ))
+        Some(self.resolved_range(entry))
     }
 
     /// Monaco's `getDecorationOptions(id)`.
@@ -187,7 +267,8 @@ impl TextModel {
     }
 
     /// Monaco's `getDecorationsInRange`: the decorations overlapping `range` (touching counts), with their
-    /// current ranges, in the tree's traversal order.
+    /// current ranges. The normal tree's results come first, then the overview-ruler tree's, then the
+    /// injected-text tree's, as Monaco concatenates them.
     pub fn decorations_in_range(
         &mut self,
         range: Range,
@@ -205,15 +286,17 @@ impl TextModel {
             only_margin_decorations,
         };
         let version = self.version_id();
-        let nodes = self
-            .decorations
-            .tree
-            .interval_search(start, end, filter, version);
-        nodes
+        let mut found: Vec<(usize, usize)> = Vec::new();
+        for tree in 0..self.decorations.trees.len() {
+            for node in self.decorations.trees[tree].interval_search(start, end, filter, version) {
+                found.push((tree, node));
+            }
+        }
+        found
             .into_iter()
-            .map(|node| {
-                let id = self.decorations.tree.node(node).id;
-                let (s, e) = self.decorations.tree.resolved_offsets(node);
+            .map(|(tree, node)| {
+                let id = self.decorations.trees[tree].node(node).id;
+                let (s, e) = self.decorations.trees[tree].resolved_offsets(node);
                 let range = Range::new(self.position_at(s as usize), self.position_at(e as usize));
                 (id, range)
             })
@@ -228,7 +311,22 @@ impl TextModel {
         Range::new(start, end)
     }
 
-    /// Adds a node for a decoration with id `id` at the given (already validated) range.
+    fn resolved_range(&self, entry: &Entry) -> Range {
+        let (start, end) = self.decorations.trees[entry.tree].resolved_offsets(entry.node);
+        Range::new(
+            self.position_at(start as usize),
+            self.position_at(end as usize),
+        )
+    }
+
+    /// Takes a decoration out of its tree and forgets it. Nothing else changes.
+    fn remove_entry(&mut self, id: u64) {
+        if let Some(entry) = self.decorations.entries.remove(&id) {
+            self.decorations.trees[entry.tree].delete(entry.node);
+        }
+    }
+
+    /// Adds a decoration with id `id` at the given (already validated) range, in the tree its options select.
     fn insert_decoration(
         &mut self,
         id: u64,
@@ -238,13 +336,15 @@ impl TextModel {
     ) {
         let start = self.offset_at(range.start) as i64;
         let end = self.offset_at(range.end) as i64;
-        let tree = &mut self.decorations.tree;
+        let tree_index = options.tree();
+        let tree = &mut self.decorations.trees[tree_index];
         let node = tree.new_node(id, start, end);
         apply_node_options(tree, node, owner_id, &options);
         tree.insert(node);
         self.decorations.entries.insert(
             id,
             Entry {
+                tree: tree_index,
                 node,
                 owner_id,
                 options,
@@ -253,19 +353,24 @@ impl TextModel {
     }
 }
 
+/// Monaco's `IntervalNode.setOptions`: the flags the tree keeps are derived from the options.
 fn apply_node_options(
     tree: &mut IntervalTree,
     node: usize,
     owner_id: u32,
     options: &DecorationOptions,
 ) {
+    let is_for_validation = matches!(
+        options.class_name.as_deref(),
+        Some("squiggly-error" | "squiggly-warning" | "squiggly-info")
+    );
     tree.set_options(
         node,
         owner_id,
-        options.is_for_validation,
-        options.is_in_glyph_margin,
+        is_for_validation,
+        options.glyph_margin_class_name.is_some(),
         options.stickiness,
         options.collapse_on_replace_edit,
-        options.affects_font,
+        options.affects_font(),
     );
 }
