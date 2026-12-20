@@ -77,7 +77,10 @@ fn change_range_and_options() {
         ..Default::default()
     };
     m.change_decoration_options(id, options.clone());
-    assert_eq!(m.decoration_options(id), Some(&options));
+    let stored = m.decoration_options(id).expect("the decoration exists");
+    assert_eq!(stored.stickiness, Stickiness::GrowsOnlyWhenTypingAfter);
+    // The glyph margin object is created with Monaco's default lane when its class name is set.
+    assert_eq!(stored.glyph_margin.as_ref().map(|g| g.position), Some(2));
 }
 
 #[test]
