@@ -409,6 +409,11 @@ impl RustacoEditor {
     }
 
     /// Monaco's `EditorOption` layout inputs for the page size: the editor's height and line height.
+    #[wasm_bindgen(js_name = setStickyTabStops)]
+    pub fn set_sticky_tab_stops(&mut self, value: bool) {
+        self.inner.set_sticky_tab_stops(value);
+    }
+
     #[wasm_bindgen(js_name = setLayout)]
     pub fn set_layout(&mut self, height: f64, line_height: f64) {
         self.inner.set_layout(height, line_height);

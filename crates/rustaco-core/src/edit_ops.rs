@@ -14,8 +14,8 @@
 //! those settings, so the result is the same as Monaco's.
 
 use crate::cursor::{
-    column_from_visible_column, is_emoji_imprecise, right_position, visible_column_from_column,
-    CursorConfig,
+    column_from_visible_column, is_emoji_imprecise, right_position,
+    right_position_atomic_soft_tabs, visible_column_from_column, CursorConfig,
 };
 use crate::model::{Edit, TextModel};
 use crate::position::{Position, Range, Selection};
@@ -293,8 +293,12 @@ fn delete_right_range(model: &TextModel, config: &CursorConfig, selection: Selec
         return selection.range();
     }
     let position = selection.active;
-    let right = right_position(model, position.line, position.column);
-    let _ = config;
+    // Monaco's `getDeleteRightRange` uses `MoveOperations.right`, which honours `stickyTabStops`.
+    let right = if config.sticky_tab_stops {
+        right_position_atomic_soft_tabs(model, position.line, position.column, config.tab_size)
+    } else {
+        right_position(model, position.line, position.column)
+    };
     Range::new(right, position)
 }
 

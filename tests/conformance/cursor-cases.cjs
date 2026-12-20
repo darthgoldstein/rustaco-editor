@@ -668,10 +668,49 @@ const graphemeCases = [
   },
 ];
 
-const cursorCases = [...fixed, ...typingCases, ...indentCases, ...historyCases, ...pasteCases, ...columnCases, ...moveCases, ...surrogateCases, ...graphemeCases];
+const stickyCases = [
+  {
+    name: 'sticky tab stops: left through partial and full indentation',
+    initial: '      foo\n\t\tbar\n  x', stickyTabStops: true,
+    steps: [{ do: 'select', selections: [[1, 7, 1, 7]] }, { do: 'cmd', id: 'cursorLeft' }, { do: 'cmd', id: 'cursorLeft' },
+      { do: 'cmd', id: 'cursorLeft' }, { do: 'cmd', id: 'cursorRight' }, { do: 'cmd', id: 'cursorRight' }],
+  },
+  {
+    name: 'sticky tab stops: right through mixed tabs and spaces',
+    initial: '\t  a\n  \tb\n    c', stickyTabStops: true,
+    steps: [{ do: 'select', selections: [[1, 1, 1, 1]] }, { do: 'cmd', id: 'cursorRight' }, { do: 'cmd', id: 'cursorRight' },
+      { do: 'cmd', id: 'cursorRight' }, { do: 'cmd', id: 'cursorRight' }, { do: 'cmd', id: 'cursorLeft' }],
+  },
+  {
+    name: 'sticky tab stops: selection extension inside indentation',
+    initial: '        foo\n    bar', stickyTabStops: true,
+    steps: [{ do: 'select', selections: [[2, 6, 2, 6]] }, { do: 'cmd', id: 'cursorLeft', select: true },
+      { do: 'cmd', id: 'cursorRight', select: true }, { do: 'cmd', id: 'cursorRight', select: true }],
+  },
+  {
+    name: 'sticky tab stops off: the same left moves step one column',
+    initial: '      foo\n\t\tbar', stickyTabStops: false,
+    steps: [{ do: 'select', selections: [[1, 7, 1, 7]] }, { do: 'cmd', id: 'cursorLeft' }, { do: 'cmd', id: 'cursorLeft' }],
+  },
+];
+
+stickyCases.push({
+  name: 'sticky tab stops: right across a run of spaces to the next stop, then left back',
+  initial: '        foo\n\t  \t  bar', stickyTabStops: true,
+  steps: [{ do: 'select', selections: [[1, 6, 1, 6]] }, { do: 'cmd', id: 'cursorRight' }, { do: 'cmd', id: 'cursorLeft' },
+    { do: 'cmd', id: 'cursorLeft' }, { do: 'select', selections: [[2, 3, 2, 3]] }, { do: 'cmd', id: 'cursorRight' },
+    { do: 'cmd', id: 'cursorRight', select: true }, { do: 'cmd', id: 'cursorRight' }],
+});
+
+const cursorCases = [...fixed, ...typingCases, ...indentCases, ...historyCases, ...pasteCases, ...columnCases, ...moveCases, ...surrogateCases, ...graphemeCases, ...stickyCases];
 function randomCursorCases(seed, count) {
   const out = [];
-  for (let i = 0; i < count; i++) out.push(randomCase(seed + i));
+  for (let i = 0; i < count; i++) {
+    const c = randomCase(seed + i);
+    // A deterministic third of the cases run with stickyTabStops on.
+    c.stickyTabStops = (seed + i) % 3 === 0;
+    out.push(c);
+  }
   return out;
 }
 

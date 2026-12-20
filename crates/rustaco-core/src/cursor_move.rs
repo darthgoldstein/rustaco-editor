@@ -208,9 +208,9 @@ fn simple_move(
                 args.value
             };
             if args.direction == D::Left {
-                in_view(model, s, |v| move_left(model, v, select, n))
+                in_view(model, s, |v| move_left(config, model, v, select, n))
             } else {
-                in_view(model, s, |v| move_right(model, v, select, n))
+                in_view(model, s, |v| move_right(config, model, v, select, n))
             }
         }
         D::Up => {

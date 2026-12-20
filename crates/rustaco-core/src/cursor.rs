@@ -38,6 +38,8 @@ pub struct CursorConfig {
     pub multi_cursor_paste_spread: bool,
     /// Monaco's `pageSize`: the line count of a page move. It comes from the layout (see `set_layout`).
     pub page_size: usize,
+    /// Monaco's `stickyTabStops`: left and right moves in leading whitespace step over whole tab stops.
+    pub sticky_tab_stops: bool,
 }
 
 impl Default for CursorConfig {
@@ -52,6 +54,7 @@ impl Default for CursorConfig {
             multi_cursor_limit: 10_000,
             multi_cursor_paste_spread: true,
             page_size: 1,
+            sticky_tab_stops: false,
         }
     }
 }
@@ -592,6 +595,128 @@ pub(crate) fn right_position(model: &TextModel, line: usize, column: usize) -> P
     }
 }
 
+/// `AtomicTabMoveOperations.whitespaceVisibleColumn`. For a position inside leading whitespace, returns the
+/// last tab stop at or before it (its 0-based position and visible column) and the visible column of the
+/// position. `None` when the position is past non-whitespace, which Monaco reports as `-1`.
+fn whitespace_visible_column(
+    content: &[u16],
+    position: usize,
+    tab: usize,
+) -> Option<(i64, i64, i64)> {
+    let t = tab as i64;
+    let mut visible: i64 = 0;
+    let mut prev_pos: i64 = -1;
+    let mut prev_visible: i64 = -1;
+    for (i, &unit) in content.iter().enumerate() {
+        if i == position {
+            return Some((prev_pos, prev_visible, visible));
+        }
+        if visible % t == 0 {
+            prev_pos = i as i64;
+            prev_visible = visible;
+        }
+        match unit {
+            32 => visible += 1,
+            9 => visible = next_render_tab_stop(visible, tab),
+            _ => return None,
+        }
+    }
+    if position == content.len() {
+        Some((prev_pos, prev_visible, visible))
+    } else {
+        None
+    }
+}
+
+/// `AtomicTabMoveOperations.atomicPosition` for `Direction.Left` and `Direction.Right` (the nearest
+/// direction is the mouse path and is ported with the mouse). Positions are 0-based, as in Monaco.
+fn atomic_position(content: &[u16], position: usize, tab: usize, left: bool) -> Option<usize> {
+    let t = tab as i64;
+    let (prev_pos, prev_visible, visible) = whitespace_visible_column(content, position, tab)?;
+    if left {
+        if prev_pos == -1 {
+            return None;
+        }
+        // Keep scanning right so that a partial indentation moves only one character, as in Monaco.
+        let mut current = prev_visible;
+        for &unit in &content[prev_pos as usize..] {
+            if current == prev_visible + t {
+                return Some(prev_pos as usize);
+            }
+            match unit {
+                32 => current += 1,
+                9 => current = next_render_tab_stop(current, tab),
+                _ => return None,
+            }
+        }
+        if current == prev_visible + t {
+            Some(prev_pos as usize)
+        } else {
+            None
+        }
+    } else {
+        let target = next_render_tab_stop(visible, tab);
+        let mut current = visible;
+        for (offset, &unit) in content[position..].iter().enumerate() {
+            if current == target {
+                return Some(position + offset);
+            }
+            match unit {
+                32 => current += 1,
+                9 => current = next_render_tab_stop(current, tab),
+                _ => return None,
+            }
+        }
+        if current == target {
+            Some(content.len())
+        } else {
+            None
+        }
+    }
+}
+
+/// `MoveOperations.leftPositionAtomicSoftTabs`: inside the indentation, a move left goes to the previous
+/// tab stop when the whitespace allows it, and otherwise is `leftPosition`.
+pub(crate) fn left_position_atomic_soft_tabs(
+    model: &TextModel,
+    p: Position,
+    tab: usize,
+) -> Position {
+    let indent_column = leading_whitespace(model, p.line) + 1;
+    if p.column <= indent_column {
+        let content = line_units(model, p.line);
+        if let Some(new) = atomic_position(&content, p.column - 1, tab, true) {
+            return Position::new(p.line, new + 1);
+        }
+    }
+    left_position(model, p)
+}
+
+/// `MoveOperations.rightPositionAtomicSoftTabs`, the mirror of [`left_position_atomic_soft_tabs`].
+pub(crate) fn right_position_atomic_soft_tabs(
+    model: &TextModel,
+    line: usize,
+    column: usize,
+    tab: usize,
+) -> Position {
+    let indent_column = leading_whitespace(model, line) + 1;
+    if column < indent_column {
+        let content = line_units(model, line);
+        if let Some(new) = atomic_position(&content, column - 1, tab, false) {
+            return Position::new(line, new + 1);
+        }
+    }
+    right_position(model, line, column)
+}
+
+/// The number of leading spaces and tabs in a line, Monaco's `indentOfLine`.
+fn leading_whitespace(model: &TextModel, line: usize) -> usize {
+    line_units(model, line)
+        .iter()
+        .take_while(|&&u| u == 32 || u == 9)
+        .count()
+}
+
 /// `clipPositionColumn`: a column clipped to the line's min and max columns.
 fn clip_column(model: &TextModel, line: usize, column: i64) -> usize {
     column.clamp(1, max_column(model, line) as i64) as usize
@@ -600,6 +725,7 @@ fn clip_column(model: &TextModel, line: usize, column: i64) -> usize {
 /// `MoveOperations.moveLeft` with `no_of_columns`. Without a selection to collapse, the column moves left
 /// by `n - 1`, is clipped to the line, and then takes one step left.
 pub(crate) fn move_left(
+    config: &CursorConfig,
     model: &TextModel,
     s: CursorState,
     in_selection_mode: bool,
@@ -611,7 +737,11 @@ pub(crate) fn move_left(
     } else {
         let line = s.position.line;
         let shifted = clip_column(model, line, s.position.column as i64 - (no_of_columns - 1));
-        let p = left_position(model, Position::new(line, shifted));
+        let p = if config.sticky_tab_stops {
+            left_position_atomic_soft_tabs(model, Position::new(line, shifted), config.tab_size)
+        } else {
+            left_position(model, Position::new(line, shifted))
+        };
         (p.line, p.column)
     };
     s.move_to(in_selection_mode, line, column, 0)
@@ -619,6 +749,7 @@ pub(crate) fn move_left(
 
 /// `MoveOperations.moveRight` with `no_of_columns`, the mirror of [`move_left`].
 pub(crate) fn move_right(
+    config: &CursorConfig,
     model: &TextModel,
     s: CursorState,
     in_selection_mode: bool,
@@ -630,7 +761,11 @@ pub(crate) fn move_right(
     } else {
         let line = s.position.line;
         let shifted = clip_column(model, line, s.position.column as i64 + (no_of_columns - 1));
-        let p = right_position(model, line, shifted);
+        let p = if config.sticky_tab_stops {
+            right_position_atomic_soft_tabs(model, line, shifted, config.tab_size)
+        } else {
+            right_position(model, line, shifted)
+        };
         (p.line, p.column)
     };
     s.move_to(in_selection_mode, line, column, 0)
@@ -990,11 +1125,11 @@ pub fn run_command(
     match command {
         Command::Left => states
             .iter()
-            .map(|s| in_view(model, *s, |v| move_left(model, v, select, 1)))
+            .map(|s| in_view(model, *s, |v| move_left(config, model, v, select, 1)))
             .collect(),
         Command::Right => states
             .iter()
-            .map(|s| in_view(model, *s, |v| move_right(model, v, select, 1)))
+            .map(|s| in_view(model, *s, |v| move_right(config, model, v, select, 1)))
             .collect(),
         Command::Up => states
             .iter()

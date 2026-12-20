@@ -259,6 +259,11 @@ impl Editor {
         self.config.set_layout(height, line_height);
     }
 
+    /// Monaco's `stickyTabStops` option.
+    pub fn set_sticky_tab_stops(&mut self, value: bool) {
+        self.config.sticky_tab_stops = value;
+    }
+
     /// Runs one `ReplaceCommand` per cursor (`None` for a cursor with nothing to do), as `execute_commands`.
     fn execute_replace_commands(
         &mut self,
