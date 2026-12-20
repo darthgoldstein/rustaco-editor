@@ -227,6 +227,9 @@ divergences.
    coalescing. Gates: edit and undo cases and fuzzing identical, including coalescing of word characters.
    Includes `editStack.js` in full (`compressConsecutiveTextChanges`, `_applyUndoRedoEdits`) to close D-2,
    and the `_reduceOperations` path for 1,000 or more operations.
+   **Status: gates met.** D-2 is closed. The reduction path (1,000 or more operations) has its own value cases.
+   Word-character coalescing is covered by the cursor suite's typing and undo cases, and the no-stop cases cover
+   `pushEditOperations` joining the open undo element.
 3. **Cursors and selections.** Multi-cursor, column selection, word and line movement, every `CursorMove`
    command. Gates: cursor cases identical, including selection state after each operation.
    **Status: slices A and B gates met** for the commands listed in section 6. Slice C is complete apart from its
@@ -390,9 +393,11 @@ Deliberate differences in `piece_tree.rs`, each of which does not change any res
 
 ## 10. Next step
 
-Milestone 3, slice C, is complete apart from its deferred items. The electric character re-indent is the
-largest open divergence in the typing path and is listed as deferred in milestone 3; the harness keeps it out
-by using a language without electric characters, which has to be lifted when it is ported. One small item remains: the milestone 0 ported/pinned split. The milestone 2 item is closed. Harness cases for
-pushed edits with no stop (`editsNoStop`) found that `executeEdits` opened a new undo element on every call,
-where Monaco's `pushEditOperations` joins the open element until `pushStackElement`. `executeEdits` now joins
-the open element, and `coalesce == false` closes it first.
+Milestones 0, 1 and 2 have their gates met. Milestone 1 keeps search, snapshots and `getNearestChunk` open, and
+those belong to milestones 2 and 7. Milestone 3 is complete apart from its deferred items, and each of those is
+blocked by a later milestone: electric characters by tokenisation (milestone 5), viewport, wrapped and folded
+moves by the view model (milestone 6), and the typing interceptors and enter rules by language configuration.
+The harness keeps the blocked behaviour out by using a language without electric characters, and that has to be
+lifted when each item is ported. The web client's `executeEdits` still opens a new undo element per call, where
+Monaco's `editor.executeEdits` merges consecutive calls; it is not yet UI-tested. The next milestone to start is
+milestone 4 (models and API), with milestone 5 (tokenisation) after it.
