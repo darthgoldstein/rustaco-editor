@@ -90,10 +90,96 @@ struct DecorationDto {
     minimap_position: Option<i64>,
     injected_after: Option<bool>,
     injected_before: Option<bool>,
+    inline_class_name: Option<String>,
+    before_content_class_name: Option<String>,
+    after_content_class_name: Option<String>,
+    margin_class_name: Option<String>,
+    lines_decorations_class_name: Option<String>,
+    first_line_decoration_class_name: Option<String>,
+    block_class_name: Option<String>,
+    is_whole_line: Option<bool>,
+    show_if_collapsed: Option<bool>,
+    inline_class_name_affects_letter_spacing: Option<bool>,
+    z_index: Option<i64>,
+    collapse_on_replace_edit: Option<bool>,
+}
+
+/// The options as `getDecorationOptions` reports them: the same keys on both sides of the oracle.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OptionsSummaryDto {
+    class_name: Option<String>,
+    inline_class_name: Option<String>,
+    before_content_class_name: Option<String>,
+    after_content_class_name: Option<String>,
+    glyph_margin_class_name: Option<String>,
+    lines_decorations_class_name: Option<String>,
+    line_number_class_name: Option<String>,
+    margin_class_name: Option<String>,
+    first_line_decoration_class_name: Option<String>,
+    block_class_name: Option<String>,
+    is_whole_line: bool,
+    show_if_collapsed: bool,
+    z_index: i64,
+    collapse_on_replace_edit: bool,
+    stickiness: u32,
+    line_height: Option<f64>,
+    inline_class_name_affects_letter_spacing: bool,
+    minimap_position: Option<i64>,
+    overview_ruler_color: Option<String>,
+    affects_font: bool,
+}
+
+fn stickiness_value(s: Stickiness) -> u32 {
+    match s {
+        Stickiness::AlwaysGrowsWhenTypingAtEdges => 0,
+        Stickiness::NeverGrowsWhenTypingAtEdges => 1,
+        Stickiness::GrowsOnlyWhenTypingBefore => 2,
+        Stickiness::GrowsOnlyWhenTypingAfter => 3,
+    }
+}
+
+fn summary_of(o: &DecorationOptions) -> OptionsSummaryDto {
+    OptionsSummaryDto {
+        class_name: o.class_name.clone(),
+        inline_class_name: o.inline_class_name.clone(),
+        before_content_class_name: o.before_content_class_name.clone(),
+        after_content_class_name: o.after_content_class_name.clone(),
+        glyph_margin_class_name: o.glyph_margin_class_name.clone(),
+        lines_decorations_class_name: o.lines_decorations_class_name.clone(),
+        line_number_class_name: o.line_number_class_name.clone(),
+        margin_class_name: o.margin_class_name.clone(),
+        first_line_decoration_class_name: o.first_line_decoration_class_name.clone(),
+        block_class_name: o.block_class_name.clone(),
+        is_whole_line: o.is_whole_line,
+        show_if_collapsed: o.show_if_collapsed,
+        z_index: o.z_index,
+        collapse_on_replace_edit: o.collapse_on_replace_edit,
+        stickiness: stickiness_value(o.stickiness),
+        line_height: o.line_height,
+        inline_class_name_affects_letter_spacing: o.inline_class_name_affects_letter_spacing,
+        minimap_position: o.minimap_position,
+        overview_ruler_color: o.overview_ruler_color.clone(),
+        affects_font: o.affects_font(),
+    }
 }
 
 fn options_from_dto(d: &DecorationDto) -> DecorationOptions {
     DecorationOptions {
+        inline_class_name: d.inline_class_name.clone(),
+        before_content_class_name: d.before_content_class_name.clone(),
+        after_content_class_name: d.after_content_class_name.clone(),
+        margin_class_name: d.margin_class_name.clone(),
+        lines_decorations_class_name: d.lines_decorations_class_name.clone(),
+        first_line_decoration_class_name: d.first_line_decoration_class_name.clone(),
+        block_class_name: d.block_class_name.clone(),
+        is_whole_line: d.is_whole_line.unwrap_or(false),
+        show_if_collapsed: d.show_if_collapsed.unwrap_or(false),
+        inline_class_name_affects_letter_spacing: d
+            .inline_class_name_affects_letter_spacing
+            .unwrap_or(false),
+        z_index: d.z_index.unwrap_or(0),
+        collapse_on_replace_edit: d.collapse_on_replace_edit.unwrap_or(false),
         stickiness: stickiness_from(d.stickiness),
         class_name: d.class_name.clone(),
         glyph_margin_class_name: d.glyph_margin_class_name.clone(),
@@ -713,6 +799,15 @@ impl RustacoEditor {
             .into_iter()
             .map(|(id, _)| id as f64)
             .collect())
+    }
+
+    /// Monaco's `getDecorationOptions(id)`, reported as the summary, or `null` for an unknown id.
+    #[wasm_bindgen(js_name = getDecorationOptions)]
+    pub fn get_decoration_options(&self, id: f64) -> Result<JsValue, JsValue> {
+        match self.inner.model().decoration_options(id as u64) {
+            Some(o) => to_js(&summary_of(o)),
+            None => Ok(JsValue::NULL),
+        }
     }
 
     /// The model events raised since the last call, in the order Monaco fires them.

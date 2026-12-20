@@ -101,6 +101,7 @@ function runCase(c) {
     let threw = false;
     let query = null;
     let markerRead = null;
+    let optionsRead = null;
     try {
       switch (step.do) {
         case 'delta': {
@@ -124,6 +125,13 @@ function runCase(c) {
           break;
         case 'readMarkers':
           markerRead = Array.from(e.getModelMarkers({ resource: c.resource, owner: step.owner, severities: step.severities, take: step.take }), normaliseMarker);
+          break;
+        case 'options':
+          optionsRead = slots.map((id) => {
+            const o = e.getDecorationOptions(id);
+            // Absent fields come back as undefined; the Monaco side reports them as null.
+            return o ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v ?? null])) : null;
+          });
           break;
         case 'query':
           query = Array.from(e.decorationsInRange(range(step.range), step.owner || 0, !!step.filterOut, !!step.filterFont, !!step.filterMargin), (id) => slots.indexOf(id));
@@ -173,7 +181,7 @@ function runCase(c) {
       const r = e.getDecorationRange(id);
       return r ? [r.startLineNumber, r.startColumn, r.endLineNumber, r.endColumn] : null;
     });
-    steps.push({ step: step.do, threw, changes: normaliseChanges(result), state: { ...probe(e), decorations, query, markers: markerRead, events } });
+    steps.push({ step: step.do, threw, changes: normaliseChanges(result), state: { ...probe(e), decorations, query, markers: markerRead, events, options: optionsRead } });
   }
   return { name: c.name, initial, steps };
 }

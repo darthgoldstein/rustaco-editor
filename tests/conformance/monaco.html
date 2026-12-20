@@ -74,8 +74,43 @@
   });
 
   // The decoration options the cases use beyond stickiness, in Monaco's option names.
+  // The view-only options are passed through under the same names on both sides.
+  const PASS_THROUGH = [
+    'inlineClassName', 'beforeContentClassName', 'afterContentClassName', 'marginClassName', 'linesDecorationsClassName',
+    'firstLineDecorationClassName', 'blockClassName', 'isWholeLine', 'showIfCollapsed', 'inlineClassNameAffectsLetterSpacing',
+    'zIndex', 'collapseOnReplaceEdit',
+  ];
+
+  // The summary of a decoration's options, with the same keys as the Rust side reports.
+  function summariseOptions(o) {
+    if (!o) return null;
+    return {
+      className: o.className ?? null,
+      inlineClassName: o.inlineClassName ?? null,
+      beforeContentClassName: o.beforeContentClassName ?? null,
+      afterContentClassName: o.afterContentClassName ?? null,
+      glyphMarginClassName: o.glyphMarginClassName ?? null,
+      linesDecorationsClassName: o.linesDecorationsClassName ?? null,
+      lineNumberClassName: o.lineNumberClassName ?? null,
+      marginClassName: o.marginClassName ?? null,
+      firstLineDecorationClassName: o.firstLineDecorationClassName ?? null,
+      blockClassName: o.blockClassName ?? null,
+      isWholeLine: o.isWholeLine,
+      showIfCollapsed: o.showIfCollapsed,
+      zIndex: o.zIndex,
+      collapseOnReplaceEdit: o.collapseOnReplaceEdit,
+      stickiness: o.stickiness,
+      lineHeight: o.lineHeight ?? null,
+      inlineClassNameAffectsLetterSpacing: o.inlineClassNameAffectsLetterSpacing,
+      minimapPosition: o.minimap?.position ?? null,
+      overviewRulerColor: o.overviewRuler?.color ?? null,
+      affectsFont: o.affectsFont,
+    };
+  }
+
   function monacoExtra(x) {
     const o = {};
+    for (const key of PASS_THROUGH) if (x[key] !== undefined) o[key] = x[key];
     if (x.className) o.className = x.className;
     if (x.glyphMarginClassName) o.glyphMarginClassName = x.glyphMarginClassName;
     if (x.fontSize) o.fontSize = x.fontSize;
@@ -126,6 +161,7 @@
       let threw = false;
       let query = null;
       let markerRead = null;
+      let optionsRead = null;
       try {
         switch (step.do) {
           case 'setValue':
@@ -166,6 +202,10 @@
           case 'readMarkers':
             markerRead = monaco.editor.getModelMarkers({ resource: model.uri, owner: step.owner, severities: step.severities, take: step.take }).map(normaliseMarker);
             break;
+          case 'options':
+            markerRead = null;
+            optionsRead = slots.map((id) => summariseOptions(model.getDecorationOptions(id)));
+            break;
           case 'query':
             query = model.getDecorationsInRange(range(step.range), step.owner || 0, !!step.filterOut, !!step.filterFont, false, !!step.filterMargin).map((d) => slots.indexOf(d.id));
             break;
@@ -191,7 +231,7 @@
         font: events.font,
       };
       events = { decorations: [], lineHeight: [], font: [] };
-      steps.push({ step: step.do, threw, changes: normaliseChanges(pending), state: { ...probe(model), decorations, query, markers: markerRead, events: eventState } });
+      steps.push({ step: step.do, threw, changes: normaliseChanges(pending), state: { ...probe(model), decorations, query, markers: markerRead, events: eventState, options: optionsRead } });
     }
     sub.dispose();
     eventSubs.forEach((d) => d.dispose());

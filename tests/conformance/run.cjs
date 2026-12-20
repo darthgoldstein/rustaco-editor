@@ -29,7 +29,7 @@ function diffKeys(a, b) {
 
 function describeStateDiff(a, b) {
   const out = [];
-  for (const k of ['value', 'eol', 'lineCount', 'lines', 'offsets', 'positions', 'ranges', 'decorations', 'query', 'markers', 'events']) {
+  for (const k of ['value', 'eol', 'lineCount', 'lines', 'offsets', 'positions', 'ranges', 'decorations', 'query', 'markers', 'events', 'options']) {
     const x = a[k];
     const y = b[k];
     if (JSON.stringify(x) === JSON.stringify(y)) continue;

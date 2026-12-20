@@ -48,6 +48,19 @@ pub struct DecorationOptions {
     pub after: bool,
     /// Whether the decoration has `before` injected text.
     pub before: bool,
+    /// The class names the view reads, cleaned like `className`. `None` when absent or empty.
+    pub inline_class_name: Option<String>,
+    pub before_content_class_name: Option<String>,
+    pub after_content_class_name: Option<String>,
+    pub margin_class_name: Option<String>,
+    pub lines_decorations_class_name: Option<String>,
+    pub first_line_decoration_class_name: Option<String>,
+    pub block_class_name: Option<String>,
+    /// Monaco's `isWholeLine`, `showIfCollapsed`, `inlineClassNameAffectsLetterSpacing`, and `zIndex`.
+    pub is_whole_line: bool,
+    pub show_if_collapsed: bool,
+    pub inline_class_name_affects_letter_spacing: bool,
+    pub z_index: i64,
 }
 
 impl Default for DecorationOptions {
@@ -69,6 +82,17 @@ impl Default for DecorationOptions {
             line_height: None,
             after: false,
             before: false,
+            inline_class_name: None,
+            before_content_class_name: None,
+            after_content_class_name: None,
+            margin_class_name: None,
+            lines_decorations_class_name: None,
+            first_line_decoration_class_name: None,
+            block_class_name: None,
+            is_whole_line: false,
+            show_if_collapsed: false,
+            inline_class_name_affects_letter_spacing: false,
+            z_index: 0,
         }
     }
 }
@@ -80,6 +104,14 @@ impl DecorationOptions {
         self.class_name = clean_class_name(self.class_name);
         self.glyph_margin_class_name = clean_class_name(self.glyph_margin_class_name);
         self.line_number_class_name = clean_class_name(self.line_number_class_name);
+        self.inline_class_name = clean_class_name(self.inline_class_name);
+        self.before_content_class_name = clean_class_name(self.before_content_class_name);
+        self.after_content_class_name = clean_class_name(self.after_content_class_name);
+        self.margin_class_name = clean_class_name(self.margin_class_name);
+        self.lines_decorations_class_name = clean_class_name(self.lines_decorations_class_name);
+        self.first_line_decoration_class_name =
+            clean_class_name(self.first_line_decoration_class_name);
+        self.block_class_name = clean_class_name(self.block_class_name);
         self.font_size = non_empty(self.font_size);
         self.font_family = non_empty(self.font_family);
         self.font_weight = non_empty(self.font_weight);
@@ -93,7 +125,7 @@ impl DecorationOptions {
         self
     }
 
-    fn affects_font(&self) -> bool {
+    pub fn affects_font(&self) -> bool {
         self.font_size.is_some()
             || self.font_family.is_some()
             || self.font_weight.is_some()

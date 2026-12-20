@@ -449,4 +449,35 @@ cases.push(
   },
 );
 
+// View-only decoration options, read back through getDecorationOptions.
+cases.push(
+  {
+    name: 'view-only options are stored, class names are cleaned, and line height is clamped',
+    initial: 'abcdef',
+    steps: [
+      {
+        do: 'delta',
+        old: [],
+        add: [
+          [1, 1, 1, 3, 1, { inlineClassName: 'a b!c', blockClassName: 'blk.x', isWholeLine: true, zIndex: 7, showIfCollapsed: true }],
+          [1, 2, 1, 5, 0, { lineHeight: 999, collapseOnReplaceEdit: true, inlineClassNameAffectsLetterSpacing: true, marginClassName: 'm', linesDecorationsClassName: 'ld', firstLineDecorationClassName: 'fl', beforeContentClassName: 'bc', afterContentClassName: 'ac' }],
+          [1, 3, 1, 4, 2, { lineNumberClassName: 'ln-1', glyphMarginClassName: 'g', fontSize: '10px' }],
+        ],
+      },
+      { do: 'options' },
+    ],
+  },
+  {
+    name: 'changing options replaces them, including the view-only fields',
+    initial: 'abcdef',
+    steps: [
+      { do: 'delta', old: [], add: [[1, 1, 1, 3, 3, { className: 'one', zIndex: 2 }]] },
+      { do: 'changeOptions', slot: 0, options: { className: 'two', isWholeLine: true, lineHeight: 4 } },
+      { do: 'options' },
+      { do: 'changeOptions', slot: 0, options: {} },
+      { do: 'options' },
+    ],
+  },
+);
+
 module.exports = { cases, randomCases };
