@@ -15,6 +15,7 @@
 
 use std::cmp::Ordering;
 
+use crate::grapheme;
 use crate::model::TextModel;
 use crate::position::{Position, Range, Selection};
 use crate::word::{
@@ -462,14 +463,6 @@ fn code_point_at(text: &[u16], len: usize, offset: usize) -> u32 {
     c
 }
 
-fn code_point_units(cp: u32) -> usize {
-    if cp >= 0x10000 {
-        2
-    } else {
-        1
-    }
-}
-
 /// `CursorColumns._nextVisibleColumn`.
 fn next_visible_column(cp: u32, visible: i64, tab_size: usize) -> i64 {
     if cp == 9 {
@@ -487,7 +480,8 @@ pub(crate) fn next_render_tab_stop(visible: i64, tab_size: usize) -> i64 {
     visible + t - visible % t
 }
 
-/// `CursorColumns.visibleColumnFromColumn`.
+/// `CursorColumns.visibleColumnFromColumn`. The width of each grapheme cluster is that of its first code
+/// point, so a combining mark adds nothing.
 pub fn visible_column_from_column(line: &[u16], column: usize, tab_size: usize) -> i64 {
     let text_len = (column.saturating_sub(1)).min(line.len());
     let text = &line[..text_len];
@@ -495,13 +489,13 @@ pub fn visible_column_from_column(line: &[u16], column: usize, tab_size: usize) 
     let mut offset = 0;
     while offset < text_len {
         let cp = code_point_at(text, text_len, offset);
-        offset += code_point_units(cp);
+        offset += grapheme::next_grapheme_length(text, offset);
         result = next_visible_column(cp, result, tab_size);
     }
     result
 }
 
-/// `CursorColumns.columnFromVisibleColumn`.
+/// `CursorColumns.columnFromVisibleColumn`, stepping by grapheme cluster.
 pub fn column_from_visible_column(line: &[u16], visible: i64, tab_size: usize) -> usize {
     if visible <= 0 {
         return 1;
@@ -512,7 +506,7 @@ pub fn column_from_visible_column(line: &[u16], visible: i64, tab_size: usize) -
     let mut offset = 0;
     while offset < len {
         let cp = code_point_at(line, len, offset);
-        offset += code_point_units(cp);
+        offset += grapheme::next_grapheme_length(line, offset);
         let after_visible = next_visible_column(cp, before_visible, tab_size);
         let after_column = offset + 1;
         if after_visible >= visible {
@@ -573,7 +567,7 @@ pub(crate) fn last_non_whitespace_column(model: &TextModel, line: usize) -> usiz
 pub(crate) fn left_position(model: &TextModel, p: Position) -> Position {
     if p.column > 1 {
         let content = line_units(model, p.line);
-        let step = prev_char_length(&content, p.column - 1);
+        let step = grapheme::prev_grapheme_length(&content, p.column - 1);
         Position::new(p.line, p.column - step)
     } else if p.line > 1 {
         let previous = p.line - 1;
@@ -587,36 +581,14 @@ pub(crate) fn left_position(model: &TextModel, p: Position) -> Position {
 pub(crate) fn right_position(model: &TextModel, line: usize, column: usize) -> Position {
     if column < max_column(model, line) {
         let content = line_units(model, line);
-        Position::new(line, column + next_char_length(&content, column - 1))
+        Position::new(
+            line,
+            column + grapheme::next_grapheme_length(&content, column - 1),
+        )
     } else if line < model.line_count() {
         Position::new(line + 1, 1)
     } else {
         Position::new(line, column)
-    }
-}
-
-/// Monaco's `prevCharLength(str, index)` for text without grapheme extensions: the length of the code point
-/// that ends just before `index`.
-fn prev_char_length(content: &[u16], index: usize) -> usize {
-    if index >= 2
-        && (0xDC00..=0xDFFF).contains(&(content[index - 1] as u32))
-        && (0xD800..=0xDBFF).contains(&(content[index - 2] as u32))
-    {
-        2
-    } else {
-        1
-    }
-}
-
-/// Monaco's `nextCharLength(str, index)` for text without grapheme extensions.
-fn next_char_length(content: &[u16], index: usize) -> usize {
-    if index + 1 < content.len()
-        && (0xD800..=0xDBFF).contains(&(content[index] as u32))
-        && (0xDC00..=0xDFFF).contains(&(content[index + 1] as u32))
-    {
-        2
-    } else {
-        1
     }
 }
 

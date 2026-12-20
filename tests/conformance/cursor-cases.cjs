@@ -27,7 +27,8 @@ function rng(seed) {
 }
 
 const TOKENS = ['a', 'b', 'xyz', ' ', '  ', '\t', '\t\t', 'é', '中', '文字', '😀', 'a😀b', '中a', '    ',
-  'foo', 'bar_baz', 'camelCase', 'XMLHttp', 'a-b', '(x)', '.', '--', 'x1', '123', 'Hello', '__', '"q"', '=>', '/*'];
+  'foo', 'bar_baz', 'camelCase', 'XMLHttp', 'a-b', '(x)', '.', '--', 'x1', '123', 'Hello', '__', '"q"', '=>', '/*',
+  'e\u0301', 'a\u0308b', '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}', '\u{1F1FA}\u{1F1F8}', '\u1100\u1161\u11A8', '\u0915\u094D\u0937'];
 
 function randomDocument(r) {
   const lineCount = 1 + Math.floor(r() * 8);
@@ -69,7 +70,7 @@ function randomSelections(r, text) {
 }
 
 // Typed text and deletions. Monaco's electric characters, auto-closing, surround and auto-indent are fixed off.
-const TYPED = ['a', 'b', 'x', ' ', '  ', '\t', '\n', '\n', 'é', '中', '😀', '(', ')', '"', '{', '}', '=>', '-', '.', '_'];
+const TYPED = ['a', 'b', 'x', ' ', '  ', '\t', '\n', '\n', 'é', '中', '😀', '(', ')', '"', '{', '}', '=>', '-', '.', '_', 'e\u0301', '\u{1F1FA}\u{1F1F8}', '\u{1F468}\u200D\u{1F469}'];
 const DELETES = ['left', 'right'];
 
 function randomCase(seed) {
@@ -640,7 +641,34 @@ const surrogateCases = [
   },
 ];
 
-const cursorCases = [...fixed, ...typingCases, ...indentCases, ...historyCases, ...pasteCases, ...columnCases, ...moveCases, ...surrogateCases];
+const graphemeCases = [
+  {
+    name: 'combining marks move as one cluster, left and right',
+    initial: 'ae\u0301b\nx\u0308\u0308y',
+    steps: [{ do: 'select', selections: [[1, 4, 1, 4]] }, { do: 'cmd', id: 'cursorLeft' }, { do: 'cmd', id: 'cursorLeft' },
+      { do: 'cmd', id: 'cursorRight' }, { do: 'cmd', id: 'cursorRight', select: true }, { do: 'cmd', id: 'cursorRight' }],
+  },
+  {
+    name: 'a ZWJ family and a flag move as one cluster each',
+    initial: 'a\u{1F468}\u200D\u{1F469}\u200D\u{1F467}b\u{1F1FA}\u{1F1F8}\u{1F1EB}c',
+    steps: [{ do: 'select', selections: [[1, 2, 1, 2]] }, { do: 'cmd', id: 'cursorRight' }, { do: 'cmd', id: 'cursorRight' },
+      { do: 'cmd', id: 'cursorRight' }, { do: 'cmd', id: 'cursorLeft' }, { do: 'cmd', id: 'cursorLeft', select: true }],
+  },
+  {
+    name: 'Hangul jamo and a Devanagari conjunct move by cluster',
+    initial: '\u1100\u1161\u11A8x\n\u0915\u094D\u0937y',
+    steps: [{ do: 'select', selections: [[1, 4, 1, 4]] }, { do: 'cmd', id: 'cursorLeft' }, { do: 'cmd', id: 'cursorLeft' },
+      { do: 'cmd', id: 'cursorDown' }, { do: 'cmd', id: 'cursorRight' }, { do: 'cmd', id: 'cursorRight' }],
+  },
+  {
+    name: 'column select across lines of combining marks',
+    initial: 'e\u0301e\u0301e\u0301\nabcdef\ngh\u0308ij',
+    steps: [{ do: 'select', selections: [[1, 3, 1, 3]] }, { do: 'cmd', id: 'cursorColumnSelectDown' },
+      { do: 'cmd', id: 'cursorColumnSelectDown' }, { do: 'cmd', id: 'cursorColumnSelectRight' }],
+  },
+];
+
+const cursorCases = [...fixed, ...typingCases, ...indentCases, ...historyCases, ...pasteCases, ...columnCases, ...moveCases, ...surrogateCases, ...graphemeCases];
 function randomCursorCases(seed, count) {
   const out = [];
   for (let i = 0; i < count; i++) out.push(randomCase(seed + i));

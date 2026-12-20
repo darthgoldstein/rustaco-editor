@@ -9,6 +9,8 @@ mod cursor;
 mod cursor_move;
 mod edit_ops;
 mod editor;
+mod grapheme;
+mod grapheme_table;
 mod indent;
 mod model;
 mod paste;
