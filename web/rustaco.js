@@ -302,7 +302,7 @@ export class StandaloneEditor {
       : null;
     const ops = edits.map((e) => ({ range: e.range, text: e.text ?? '' }));
     try {
-      const changes = this.#core.executeEdits(ops, after, false);
+      const changes = this.#core.executeEdits(ops, after, true);
       this.#commit(changes, { source });
       return true;
     } catch (err) {

@@ -398,6 +398,7 @@ those belong to milestones 2 and 7. Milestone 3 is complete apart from its defer
 blocked by a later milestone: electric characters by tokenisation (milestone 5), viewport, wrapped and folded
 moves by the view model (milestone 6), and the typing interceptors and enter rules by language configuration.
 The harness keeps the blocked behaviour out by using a language without electric characters, and that has to be
-lifted when each item is ported. The web client's `executeEdits` still opens a new undo element per call, where
-Monaco's `editor.executeEdits` merges consecutive calls; it is not yet UI-tested. The next milestone to start is
+lifted when each item is ported. The web client's `executeEdits` now joins the open undo element, as Monaco's `editor.executeEdits` does
+(`pushEditOperations` without a stop). The browser e2e tests pass, but they do not check undo grouping, so that
+has no UI-level test yet. The next milestone to start is
 milestone 4 (models and API), with milestone 5 (tokenisation) after it.
