@@ -162,11 +162,18 @@ function runCase(c) {
     } catch {
       threw = true;
     }
+    // The same shape as the Monaco side: decoration ids mapped to slots, and the events in firing order.
+    const raw = e.takeModelEvents();
+    const events = {
+      decorations: step.do === 'query' ? [] : raw.filter((ev) => ev.kind === 'decorations').map((ev) => [ev.affectsMinimap, ev.affectsOverviewRuler, ev.affectsGlyphMargin, ev.affectsLineNumber]),
+      lineHeight: raw.filter((ev) => ev.kind === 'lineHeight').map((ev) => ev.changes.map((c) => [slots.indexOf(c.decorationId), c.ownerId, c.lineNumber, c.lineHeight ?? null])),
+      font: raw.filter((ev) => ev.kind === 'font').map((ev) => ev.changes.map((c) => [c.ownerId, c.lineNumber])),
+    };
     const decorations = slots.map((id) => {
       const r = e.getDecorationRange(id);
       return r ? [r.startLineNumber, r.startColumn, r.endLineNumber, r.endColumn] : null;
     });
-    steps.push({ step: step.do, threw, changes: normaliseChanges(result), state: { ...probe(e), decorations, query, markers: markerRead } });
+    steps.push({ step: step.do, threw, changes: normaliseChanges(result), state: { ...probe(e), decorations, query, markers: markerRead, events } });
   }
   return { name: c.name, initial, steps };
 }

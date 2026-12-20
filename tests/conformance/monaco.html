@@ -80,6 +80,11 @@
     if (x.glyphMarginClassName) o.glyphMarginClassName = x.glyphMarginClassName;
     if (x.fontSize) o.fontSize = x.fontSize;
     if (x.overviewRulerColor) o.overviewRuler = { color: x.overviewRulerColor, position: 4 };
+    if (x.lineHeight !== undefined) o.lineHeight = x.lineHeight;
+    if (x.lineNumberClassName) o.lineNumberClassName = x.lineNumberClassName;
+    if (x.minimapPosition !== undefined) o.minimap = { position: x.minimapPosition };
+    if (x.injectedAfter) o.after = { content: '>' };
+    if (x.injectedBefore) o.before = { content: '<' };
     return o;
   }
 
@@ -107,6 +112,13 @@
     const slots = [];
     const pending = [];
     const sub = model.onDidChangeContent((e) => pending.push(...e.changes));
+    // Model events for the decoration state. Decoration ids are mapped to slots after each step.
+    let events = { decorations: [], lineHeight: [], font: [] };
+    const eventSubs = [
+      model.onDidChangeDecorations((e) => events.decorations.push([e.affectsMinimap, e.affectsOverviewRuler, e.affectsGlyphMargin, e.affectsLineNumber])),
+      model.onDidChangeLineHeight((e) => events.lineHeight.push(e.changes.map((c) => [c.decorationId, c.ownerId, c.lineNumber, c.lineHeightMultiplier ?? null]))),
+      model.onDidChangeFont((e) => events.font.push(e.changes.map((c) => [c.ownerId, c.lineNumber]))),
+    ];
     const initial = probe(model);
     const steps = [];
     for (const step of c.steps) {
@@ -171,9 +183,18 @@
         const r = model.getDecorationRange(id);
         return r ? [r.startLineNumber, r.startColumn, r.endLineNumber, r.endColumn] : null;
       });
-      steps.push({ step: step.do, threw, changes: normaliseChanges(pending), state: { ...probe(model), decorations, query, markers: markerRead } });
+      const eventState = {
+        // A query can make the bracket-pair part compute its tree, which fires its own decoration event. That part is
+        // not ported yet (milestone 5), so the query steps do not record decoration events on either side.
+        decorations: step.do === 'query' ? [] : events.decorations,
+        lineHeight: events.lineHeight.map((list) => list.map(([id, owner, line, height]) => [slots.indexOf(id), owner, line, height])),
+        font: events.font,
+      };
+      events = { decorations: [], lineHeight: [], font: [] };
+      steps.push({ step: step.do, threw, changes: normaliseChanges(pending), state: { ...probe(model), decorations, query, markers: markerRead, events: eventState } });
     }
     sub.dispose();
+    eventSubs.forEach((d) => d.dispose());
     model.dispose();
     return { name: c.name, initial, steps };
   };

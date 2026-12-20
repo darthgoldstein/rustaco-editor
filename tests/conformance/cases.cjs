@@ -397,4 +397,56 @@ cases.push(
   },
 );
 
+// Decoration events, as Monaco raises them: onDidChangeDecorations, onDidChangeLineHeight and onDidChangeFont.
+cases.push(
+  {
+    name: 'a delta raises one decorations event, and an edit raises one per change',
+    initial: 'hello world',
+    steps: [
+      { do: 'delta', old: [], add: [[1, 1, 1, 3, 1], [1, 4, 1, 6, 1]] },
+      { do: 'delta', old: [], add: [] },
+      { do: 'edits', edits: [[1, 1, 1, 1, 'X']] },
+      { do: 'delta', old: [0], add: [] },
+    ],
+  },
+  {
+    name: 'line height and font events follow the decorations that set them',
+    initial: 'abc\ndef\nghi',
+    steps: [
+      { do: 'delta', old: [], add: [[1, 1, 2, 2, 1, { lineHeight: 2 }], [2, 1, 3, 2, 1, { fontSize: '12px' }]] },
+      { do: 'changeOptions', slot: 0, options: { lineHeight: 0 } },
+      { do: 'changeOptions', slot: 1, options: { fontSize: '' } },
+      { do: 'changeOptions', slot: 1, options: { fontSize: '9px' } },
+      { do: 'delta', old: [0], add: [[2, 1, 3, 1, 1, { lineHeight: 500 }]] },
+    ],
+  },
+  {
+    name: 'line number and minimap flags are raised with the event, and line number is not reset',
+    initial: 'abc\ndef',
+    steps: [
+      { do: 'delta', old: [], add: [[1, 1, 1, 2, 1, { lineNumberClassName: 'ln' }]] },
+      { do: 'delta', old: [], add: [[1, 2, 1, 3, 1, { minimapPosition: 1 }]] },
+      { do: 'delta', old: [], add: [[1, 2, 1, 3, 1, { minimapPosition: 0 }]] },
+    ],
+  },
+  {
+    name: 'injected text decorations are routed and report their lines',
+    initial: 'hello world',
+    steps: [
+      { do: 'delta', old: [], add: [[1, 6, 1, 6, 1, { injectedAfter: true }], [1, 2, 1, 4, 1, { overviewRulerColor: 'red' }]] },
+      { do: 'query', range: [1, 1, 1, 12] },
+      { do: 'changeOptions', slot: 0, options: { injectedAfter: false } },
+      { do: 'query', range: [1, 1, 1, 12] },
+    ],
+  },
+  {
+    name: 'a range change on a line-height decoration reports the old and new lines',
+    initial: 'abc\ndef',
+    steps: [
+      { do: 'delta', old: [], add: [[1, 1, 1, 2, 1, { lineHeight: 3 }]] },
+      { do: 'delta', old: [], add: [] },
+    ],
+  },
+);
+
 module.exports = { cases, randomCases };

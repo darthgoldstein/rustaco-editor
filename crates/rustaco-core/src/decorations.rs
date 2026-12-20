@@ -1,8 +1,12 @@
-//! Monaco's model decorations: the `deltaDecorations` family of `TextModel`.
+//! Monaco's model decorations: the `deltaDecorations` family of `TextModel`, and the events they raise.
 //!
 //! Like Monaco's `DecorationsTrees`, decorations live in three interval trees: the normal tree, the tree of
 //! overview-ruler decorations, and the tree of injected text. Every applied change moves all three through
 //! `acceptReplace`, and a search returns the three results concatenated in that order.
+//!
+//! The events follow Monaco's `DidChangeDecorationsEmitter`: changes inside a deferred block are reported once,
+//! when the outermost block ends. The affected lines are recorded as the changes happen and cleared only when
+//! the outermost block ends, so, as in Monaco, a change outside a block can be reported again with the next one.
 //!
 //! Ids are plain numbers here; Monaco's string ids (`"<instance>;<n>"`) only add the instance prefix.
 
@@ -13,9 +17,12 @@ use crate::model::TextModel;
 use crate::position::{Position, Range};
 use crate::tracking::Stickiness;
 
+/// Monaco's `LINE_HEIGHT_CEILING`: a larger line height is clamped to it.
+const LINE_HEIGHT_CEILING: f64 = 300.0;
+
 /// The parts of Monaco's `ModelDecorationOptions` that the model reads. Options that only the view reads
-/// (hover messages, colours, minimap, line heights, and the injected text contents) are not stored yet.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// (hover messages, colours, the minimap's section header) are not stored.
+#[derive(Clone, Debug, PartialEq)]
 pub struct DecorationOptions {
     pub stickiness: Stickiness,
     pub collapse_on_replace_edit: bool,
@@ -23,6 +30,8 @@ pub struct DecorationOptions {
     pub class_name: Option<String>,
     /// Monaco's `glyphMarginClassName`, cleaned. `None` when absent or empty.
     pub glyph_margin_class_name: Option<String>,
+    /// Monaco's `lineNumberClassName`, cleaned. `None` when absent or empty.
+    pub line_number_class_name: Option<String>,
     /// Monaco's `fontSize`, `fontFamily`, `fontWeight` and `fontStyle`. Any of them set means the decoration
     /// affects the font. Each is `None` when absent or empty.
     pub font_size: Option<String>,
@@ -31,9 +40,14 @@ pub struct DecorationOptions {
     pub font_style: Option<String>,
     /// Monaco's `overviewRuler.color`. A decoration with a colour lives in the overview-ruler tree.
     pub overview_ruler_color: Option<String>,
-    /// Whether the decoration has `before` or `after` injected text. Such decorations live in the
-    /// injected-text tree.
-    pub injected_text: bool,
+    /// Monaco's `minimap.position`. Only its truthiness matters to the model.
+    pub minimap_position: Option<i64>,
+    /// Monaco's `lineHeight`, clamped to 300. `None` when absent or zero.
+    pub line_height: Option<f64>,
+    /// Whether the decoration has `after` injected text.
+    pub after: bool,
+    /// Whether the decoration has `before` injected text.
+    pub before: bool,
 }
 
 impl Default for DecorationOptions {
@@ -45,26 +59,37 @@ impl Default for DecorationOptions {
             collapse_on_replace_edit: false,
             class_name: None,
             glyph_margin_class_name: None,
+            line_number_class_name: None,
             font_size: None,
             font_family: None,
             font_weight: None,
             font_style: None,
             overview_ruler_color: None,
-            injected_text: false,
+            minimap_position: None,
+            line_height: None,
+            after: false,
+            before: false,
         }
     }
 }
 
 impl DecorationOptions {
-    /// Monaco's `ModelDecorationOptions` constructor: empty strings are absent, class names are cleaned.
+    /// Monaco's `ModelDecorationOptions` constructor: empty strings are absent, class names are cleaned, and a
+    /// line height is clamped.
     fn normalised(mut self) -> Self {
         self.class_name = clean_class_name(self.class_name);
         self.glyph_margin_class_name = clean_class_name(self.glyph_margin_class_name);
+        self.line_number_class_name = clean_class_name(self.line_number_class_name);
         self.font_size = non_empty(self.font_size);
         self.font_family = non_empty(self.font_family);
         self.font_weight = non_empty(self.font_weight);
         self.font_style = non_empty(self.font_style);
         self.overview_ruler_color = non_empty(self.overview_ruler_color);
+        self.minimap_position = self.minimap_position.filter(|&p| p != 0);
+        self.line_height = self
+            .line_height
+            .filter(|h| *h != 0.0 && !h.is_nan())
+            .map(|h| h.min(LINE_HEIGHT_CEILING));
         self
     }
 
@@ -75,9 +100,13 @@ impl DecorationOptions {
             || self.font_style.is_some()
     }
 
+    fn is_injected_text(&self) -> bool {
+        self.after || self.before
+    }
+
     /// The tree this decoration lives in, as Monaco's `DecorationsTrees.insert` routes it.
     fn tree(&self) -> usize {
-        if self.injected_text {
+        if self.is_injected_text() {
             INJECTED_TEXT_TREE
         } else if self.overview_ruler_color.is_some() {
             OVERVIEW_RULER_TREE
@@ -104,10 +133,46 @@ fn clean_class_name(value: Option<String>) -> Option<String> {
 }
 
 /// One decoration to add: Monaco's `IModelDeltaDecoration`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct NewDecoration {
     pub range: Range,
     pub options: DecorationOptions,
+}
+
+/// One entry of a line-height event: Monaco's `ModelLineHeightChanged`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LineHeightChange {
+    pub owner_id: u32,
+    pub decoration_id: u64,
+    pub line_number: usize,
+    /// `None` when the decoration no longer sets a line height.
+    pub line_height: Option<f64>,
+}
+
+/// One entry of a font event: Monaco's `ModelFontChanged`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FontChange {
+    pub owner_id: u32,
+    pub line_number: usize,
+}
+
+/// The model events that decorations raise. Each variant is one of Monaco's events.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ModelEvent {
+    /// `onDidChangeDecorations`: which views the change can affect.
+    DecorationsChanged {
+        affects_minimap: bool,
+        affects_overview_ruler: bool,
+        affects_glyph_margin: bool,
+        affects_line_number: bool,
+    },
+    /// `onDidChangeLineHeight`.
+    LineHeightChanged(Vec<LineHeightChange>),
+    /// `onDidChangeFont`.
+    FontChanged(Vec<FontChange>),
+    /// The injected-text content change, which Monaco sends to the view models only. The lines are the
+    /// affected lines, in the order they were recorded.
+    InjectedTextChanged(Vec<usize>),
 }
 
 const NORMAL_TREE: usize = 0;
@@ -122,12 +187,148 @@ struct Entry {
     options: DecorationOptions,
 }
 
-/// The decoration state of a model: the three trees, and the map from id to its tree and node.
+/// Monaco's `DidChangeDecorationsEmitter`.
+#[derive(Clone, Debug, Default)]
+struct DecorationsEmitter {
+    deferred: u32,
+    should_fire_deferred: bool,
+    affects_minimap: bool,
+    affects_overview_ruler: bool,
+    affects_glyph_margin: bool,
+    affects_line_number: bool,
+    affected_injected_text_lines: Option<Vec<usize>>,
+    affected_line_heights: Option<Vec<LineHeightChange>>,
+    affected_font_lines: Option<Vec<FontChange>>,
+    events: Vec<ModelEvent>,
+}
+
+impl DecorationsEmitter {
+    fn begin_deferred(&mut self) {
+        self.deferred += 1;
+    }
+
+    fn end_deferred(&mut self) {
+        self.deferred -= 1;
+        if self.deferred == 0 {
+            if self.should_fire_deferred {
+                self.do_fire();
+            }
+            self.affected_injected_text_lines = None;
+            self.affected_line_heights = None;
+            self.affected_font_lines = None;
+        }
+    }
+
+    fn record_injected_text_line(&mut self, line: usize) {
+        let lines = self
+            .affected_injected_text_lines
+            .get_or_insert_with(Vec::new);
+        if !lines.contains(&line) {
+            lines.push(line);
+        }
+    }
+
+    fn record_line_height(
+        &mut self,
+        owner_id: u32,
+        decoration_id: u64,
+        line: usize,
+        height: Option<f64>,
+    ) {
+        let changes = self.affected_line_heights.get_or_insert_with(Vec::new);
+        let change = LineHeightChange {
+            owner_id,
+            decoration_id,
+            line_number: line,
+            line_height: height,
+        };
+        // A set keyed by owner, decoration and line: a repeated key replaces the value, keeping its place.
+        match changes.iter_mut().find(|c| {
+            c.owner_id == owner_id && c.decoration_id == decoration_id && c.line_number == line
+        }) {
+            Some(existing) => *existing = change,
+            None => changes.push(change),
+        }
+    }
+
+    fn record_font(&mut self, owner_id: u32, line: usize) {
+        let changes = self.affected_font_lines.get_or_insert_with(Vec::new);
+        let change = FontChange {
+            owner_id,
+            line_number: line,
+        };
+        if !changes.contains(&change) {
+            changes.push(change);
+        }
+    }
+
+    /// Monaco's `checkAffectedAndFire(options)`.
+    fn check_affected_and_fire(&mut self, options: &DecorationOptions) {
+        self.affects_minimap |= options.minimap_position.is_some();
+        self.affects_overview_ruler |= options.overview_ruler_color.is_some();
+        self.affects_glyph_margin |= options.glyph_margin_class_name.is_some();
+        self.affects_line_number |= options.line_number_class_name.is_some();
+        self.try_fire();
+    }
+
+    /// Monaco's `fire()`: every view may be affected. The line-number flag is not set here.
+    fn fire(&mut self) {
+        self.affects_minimap = true;
+        self.affects_overview_ruler = true;
+        self.affects_glyph_margin = true;
+        self.try_fire();
+    }
+
+    fn try_fire(&mut self) {
+        if self.deferred == 0 {
+            self.do_fire();
+        } else {
+            self.should_fire_deferred = true;
+        }
+    }
+
+    /// Monaco's `doFire`: the affected lines go out first as their own events, then the decorations event. The
+    /// line-number flag is not reset, as in Monaco.
+    fn do_fire(&mut self) {
+        if let Some(lines) = self
+            .affected_injected_text_lines
+            .as_ref()
+            .filter(|l| !l.is_empty())
+        {
+            self.events
+                .push(ModelEvent::InjectedTextChanged(lines.clone()));
+        }
+        if let Some(changes) = self
+            .affected_line_heights
+            .as_ref()
+            .filter(|c| !c.is_empty())
+        {
+            self.events
+                .push(ModelEvent::LineHeightChanged(changes.clone()));
+        }
+        if let Some(changes) = self.affected_font_lines.as_ref().filter(|c| !c.is_empty()) {
+            self.events.push(ModelEvent::FontChanged(changes.clone()));
+        }
+        self.events.push(ModelEvent::DecorationsChanged {
+            affects_minimap: self.affects_minimap,
+            affects_overview_ruler: self.affects_overview_ruler,
+            affects_glyph_margin: self.affects_glyph_margin,
+            affects_line_number: self.affects_line_number,
+        });
+        self.should_fire_deferred = false;
+        self.affects_minimap = false;
+        self.affects_overview_ruler = false;
+        self.affects_glyph_margin = false;
+    }
+}
+
+/// The decoration state of a model: the three trees, the map from id to its tree and node, and the events.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Decorations {
     trees: [IntervalTree; 3],
     entries: HashMap<u64, Entry>,
     last_id: u64,
+    emitter: DecorationsEmitter,
 }
 
 impl Decorations {
@@ -148,6 +349,19 @@ impl Decorations {
             );
         }
     }
+
+    /// Monaco's `_onDidChangeDecorations.fire()`, which `_doApplyEdits` calls once per applied change.
+    pub(crate) fn fire(&mut self) {
+        self.emitter.fire();
+    }
+
+    pub(crate) fn begin_deferred(&mut self) {
+        self.emitter.begin_deferred();
+    }
+
+    pub(crate) fn end_deferred(&mut self) {
+        self.emitter.end_deferred();
+    }
 }
 
 impl TextModel {
@@ -160,6 +374,7 @@ impl TextModel {
         old_ids: &[u64],
         new: &[NewDecoration],
     ) -> Vec<u64> {
+        self.decorations.emitter.begin_deferred();
         let mut result = Vec::with_capacity(new.len());
         let mut old_index = 0;
         let mut new_index = 0;
@@ -178,9 +393,37 @@ impl TextModel {
                         break;
                     }
                 }
-                // (2) take it out of its tree
+                // (2) take it out of its tree, recording what the removal affects
                 if let Some(id) = reused {
+                    let entry = self.decorations.entries[&id].clone();
+                    let range = self.resolved_range(&entry);
+                    if entry.options.after {
+                        self.decorations
+                            .emitter
+                            .record_injected_text_line(range.end.line);
+                    }
+                    if entry.options.before {
+                        self.decorations
+                            .emitter
+                            .record_injected_text_line(range.start.line);
+                    }
+                    if entry.options.line_height.is_some() {
+                        self.decorations.emitter.record_line_height(
+                            entry.owner_id,
+                            id,
+                            range.start.line,
+                            None,
+                        );
+                    }
+                    if entry.options.affects_font() {
+                        self.decorations
+                            .emitter
+                            .record_font(entry.owner_id, range.start.line);
+                    }
                     self.remove_entry(id);
+                    self.decorations
+                        .emitter
+                        .check_affected_and_fire(&entry.options);
                 }
             }
             if new_index < new.len() {
@@ -196,37 +439,139 @@ impl TextModel {
                 let decoration = &new[new_index];
                 let range = self.validate_range_relaxed(decoration.range);
                 let options = decoration.options.clone().normalised();
+                if options.after {
+                    self.decorations
+                        .emitter
+                        .record_injected_text_line(range.end.line);
+                }
+                if options.before {
+                    self.decorations
+                        .emitter
+                        .record_injected_text_line(range.start.line);
+                }
+                if options.line_height.is_some() {
+                    self.decorations.emitter.record_line_height(
+                        owner_id,
+                        id,
+                        range.start.line,
+                        options.line_height,
+                    );
+                }
+                if options.affects_font() {
+                    self.decorations
+                        .emitter
+                        .record_font(owner_id, range.start.line);
+                }
+                self.decorations.emitter.check_affected_and_fire(&options);
                 self.insert_decoration(id, owner_id, range, options);
                 result.push(id);
                 new_index += 1;
             }
         }
+        self.decorations.emitter.end_deferred();
         result
     }
 
-    /// Monaco's `changeDecoration(id, newRange)`.
+    /// Monaco's `changeDecoration(id, newRange)`, which runs inside `changeDecorations`.
     pub fn change_decoration_range(&mut self, id: u64, range: Range) {
         let Some(entry) = self.decorations.entries.get(&id).cloned() else {
             return;
         };
+        self.decorations.emitter.begin_deferred();
+        let old = self.resolved_range(&entry);
+        if entry.options.after {
+            self.decorations
+                .emitter
+                .record_injected_text_line(old.end.line);
+        }
+        if entry.options.before {
+            self.decorations
+                .emitter
+                .record_injected_text_line(old.start.line);
+        }
+        if entry.options.line_height.is_some() {
+            self.decorations
+                .emitter
+                .record_line_height(entry.owner_id, id, old.start.line, None);
+        }
+        if entry.options.affects_font() {
+            self.decorations
+                .emitter
+                .record_font(entry.owner_id, old.start.line);
+        }
         self.remove_entry(id);
         let range = self.validate_range_relaxed(range);
-        self.insert_decoration(id, entry.owner_id, range, entry.options);
+        self.insert_decoration(id, entry.owner_id, range, entry.options.clone());
+        self.decorations
+            .emitter
+            .check_affected_and_fire(&entry.options);
+        if entry.options.after {
+            self.decorations
+                .emitter
+                .record_injected_text_line(range.end.line);
+        }
+        if entry.options.before {
+            self.decorations
+                .emitter
+                .record_injected_text_line(range.start.line);
+        }
+        if entry.options.line_height.is_some() {
+            self.decorations.emitter.record_line_height(
+                entry.owner_id,
+                id,
+                range.start.line,
+                entry.options.line_height,
+            );
+        }
+        if entry.options.affects_font() {
+            self.decorations
+                .emitter
+                .record_font(entry.owner_id, range.start.line);
+        }
+        self.decorations.emitter.end_deferred();
     }
 
-    /// Monaco's `changeDecorationOptions(id, options)`. The node is moved to another tree only when Monaco
-    /// would move it: when its overview-ruler membership or its injected-text status changes. Otherwise its
-    /// options change in place.
+    /// Monaco's `changeDecorationOptions(id, options)`, which runs inside `changeDecorations`. The node is
+    /// moved to another tree only when Monaco would move it: when its overview-ruler membership or its
+    /// injected-text status changes. Otherwise its options change in place.
     pub fn change_decoration_options(&mut self, id: u64, options: DecorationOptions) {
         let options = options.normalised();
         let Some(entry) = self.decorations.entries.get(&id).cloned() else {
             return;
         };
+        self.decorations.emitter.begin_deferred();
+        self.decorations
+            .emitter
+            .check_affected_and_fire(&entry.options);
+        self.decorations.emitter.check_affected_and_fire(&options);
+        let range = self.resolved_range(&entry);
+        if entry.options.after || options.after {
+            self.decorations
+                .emitter
+                .record_injected_text_line(range.end.line);
+        }
+        if entry.options.before || options.before {
+            self.decorations
+                .emitter
+                .record_injected_text_line(range.start.line);
+        }
+        if entry.options.line_height.is_some() || options.line_height.is_some() {
+            self.decorations.emitter.record_line_height(
+                entry.owner_id,
+                id,
+                range.start.line,
+                options.line_height,
+            );
+        }
+        if entry.options.affects_font() || options.affects_font() {
+            self.decorations
+                .emitter
+                .record_font(entry.owner_id, range.start.line);
+        }
         let moved_in_overview_ruler =
             entry.options.overview_ruler_color.is_some() != options.overview_ruler_color.is_some();
-        let changed_injected_text = entry.options.injected_text != options.injected_text;
+        let changed_injected_text = entry.options.is_injected_text() != options.is_injected_text();
         if moved_in_overview_ruler || changed_injected_text {
-            let range = self.resolved_range(&entry);
             self.remove_entry(id);
             self.insert_decoration(id, entry.owner_id, range, options);
         } else {
@@ -234,6 +579,7 @@ impl TextModel {
             apply_node_options(tree, entry.node, entry.owner_id, &options);
             self.decorations.entries.get_mut(&id).unwrap().options = options;
         }
+        self.decorations.emitter.end_deferred();
     }
 
     /// Monaco's `removeDecoration(id)`.
@@ -242,6 +588,7 @@ impl TextModel {
     }
 
     /// Monaco's `removeAllDecorationsWithOwnerId`: every decoration whose owner is `owner_id` is removed.
+    /// Monaco raises no events for this.
     pub fn remove_all_decorations_with_owner(&mut self, owner_id: u32) {
         let ids: Vec<u64> = self
             .decorations
@@ -301,6 +648,11 @@ impl TextModel {
                 (id, range)
             })
             .collect()
+    }
+
+    /// Takes the model events raised since the last call, in the order Monaco fires them.
+    pub fn take_model_events(&mut self) -> Vec<ModelEvent> {
+        std::mem::take(&mut self.decorations.emitter.events)
     }
 
     /// Monaco's `validateRangeRelaxedNoAllocations`: both ends are clamped to the document, and the

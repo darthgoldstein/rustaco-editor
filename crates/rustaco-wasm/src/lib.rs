@@ -8,6 +8,7 @@
 
 use js_sys::{Array, JsString, Object, Reflect};
 use rustaco_core::markers::{MarkerInput, MarkerService};
+use rustaco_core::ModelEvent;
 use rustaco_core::{
     ColumnMove, Command, ContentChange, CursorMoveArgs, DecorationOptions, Edit, EditError, Editor,
     NewDecoration, Position, Range, Selection, Stickiness, WordNavigation,
@@ -84,6 +85,11 @@ struct DecorationDto {
     glyph_margin_class_name: Option<String>,
     font_size: Option<String>,
     overview_ruler_color: Option<String>,
+    line_height: Option<f64>,
+    line_number_class_name: Option<String>,
+    minimap_position: Option<i64>,
+    injected_after: Option<bool>,
+    injected_before: Option<bool>,
 }
 
 fn options_from_dto(d: &DecorationDto) -> DecorationOptions {
@@ -91,9 +97,94 @@ fn options_from_dto(d: &DecorationDto) -> DecorationOptions {
         stickiness: stickiness_from(d.stickiness),
         class_name: d.class_name.clone(),
         glyph_margin_class_name: d.glyph_margin_class_name.clone(),
+        line_number_class_name: d.line_number_class_name.clone(),
         font_size: d.font_size.clone(),
         overview_ruler_color: d.overview_ruler_color.clone(),
+        minimap_position: d.minimap_position,
+        line_height: d.line_height,
+        after: d.injected_after.unwrap_or(false),
+        before: d.injected_before.unwrap_or(false),
         ..Default::default()
+    }
+}
+
+/// A model event as the harness reads it. Decoration ids are the model's own numbers.
+#[derive(Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+enum ModelEventDto {
+    Decorations {
+        affects_minimap: bool,
+        affects_overview_ruler: bool,
+        affects_glyph_margin: bool,
+        affects_line_number: bool,
+    },
+    LineHeight {
+        changes: Vec<LineHeightDto>,
+    },
+    Font {
+        changes: Vec<FontDto>,
+    },
+    InjectedText {
+        lines: Vec<usize>,
+    },
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LineHeightDto {
+    owner_id: u32,
+    decoration_id: u64,
+    line_number: usize,
+    line_height: Option<f64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FontDto {
+    owner_id: u32,
+    line_number: usize,
+}
+
+impl From<ModelEvent> for ModelEventDto {
+    fn from(e: ModelEvent) -> Self {
+        match e {
+            ModelEvent::DecorationsChanged {
+                affects_minimap,
+                affects_overview_ruler,
+                affects_glyph_margin,
+                affects_line_number,
+            } => ModelEventDto::Decorations {
+                affects_minimap,
+                affects_overview_ruler,
+                affects_glyph_margin,
+                affects_line_number,
+            },
+            ModelEvent::LineHeightChanged(changes) => ModelEventDto::LineHeight {
+                changes: changes
+                    .into_iter()
+                    .map(|c| LineHeightDto {
+                        owner_id: c.owner_id,
+                        decoration_id: c.decoration_id,
+                        line_number: c.line_number,
+                        line_height: c.line_height,
+                    })
+                    .collect(),
+            },
+            ModelEvent::FontChanged(changes) => ModelEventDto::Font {
+                changes: changes
+                    .into_iter()
+                    .map(|c| FontDto {
+                        owner_id: c.owner_id,
+                        line_number: c.line_number,
+                    })
+                    .collect(),
+            },
+            ModelEvent::InjectedTextChanged(lines) => ModelEventDto::InjectedText { lines },
+        }
     }
 }
 
@@ -622,6 +713,19 @@ impl RustacoEditor {
             .into_iter()
             .map(|(id, _)| id as f64)
             .collect())
+    }
+
+    /// The model events raised since the last call, in the order Monaco fires them.
+    #[wasm_bindgen(js_name = takeModelEvents)]
+    pub fn take_model_events(&mut self) -> Result<JsValue, JsValue> {
+        let events: Vec<ModelEventDto> = self
+            .inner
+            .model_mut()
+            .take_model_events()
+            .into_iter()
+            .map(Into::into)
+            .collect();
+        to_js(&events)
     }
 
     /// Monaco's `changeDecorationOptions(id, options)`. The options replace the old ones.

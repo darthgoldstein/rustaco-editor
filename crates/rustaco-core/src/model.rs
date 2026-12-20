@@ -667,6 +667,8 @@ impl TextModel {
         });
         let mut changes = Vec::with_capacity(order.len());
         let mut sources = Vec::with_capacity(order.len());
+        // Monaco's `applyEdits` defers decoration events across the whole batch.
+        self.decorations.begin_deferred();
         for op in order {
             if op.range.start == op.range.end && op.text.is_empty() {
                 continue;
@@ -682,6 +684,7 @@ impl TextModel {
                 op.text.len(),
                 op.force_move_markers,
             );
+            self.decorations.fire();
             changes.push(ContentChange {
                 range: op.range,
                 range_offset: op.range_offset,
@@ -691,6 +694,7 @@ impl TextModel {
             });
             sources.push(op.sort_index);
         }
+        self.decorations.end_deferred();
         (changes, sources)
     }
 
