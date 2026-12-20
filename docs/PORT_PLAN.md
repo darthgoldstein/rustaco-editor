@@ -185,8 +185,11 @@ divergences.
    | Not yet classified | `vs/base` (support utilities), `vs/platform` (services), `vs/nls`, `vs/internal`, `vs/features`, and the three top-level files | 402 | 77,659 |
 
    Not yet classified means the plan has no decision for it. `base` and `platform` are Monaco's own support
-   code, not third-party code, so the component table in section 3 does not cover them. Each needs a decision
-   (ported, or pinned as the identical upstream artifact) before this milestone closes. The plan's sections 3 and
+   code, not third-party code, so the component table in section 3 does not cover them. Decided by the owner:
+   they are **ported to Rust**, not pinned, so the port has no runtime dependency on Monaco's JavaScript for
+   them. Browser-facing parts (DOM, events, clipboard) are ported against `web-sys`. Code that only the full
+   VS Code app uses is not part of this port's early milestones and is moved to milestone 10. This milestone
+   closes once every file in the 402 is assigned to milestone 1 to 9 or to milestone 10. The plan's sections 3 and
    7 name the pinned set; `vscode-languageserver-textdocument` is listed as pinned there but is not installed in
    `node_modules`, so it is unmeasured. The `vs/languages/definitions` path is the current name of the
    `basic-languages` data that section 3 names.
@@ -278,6 +281,10 @@ divergences.
 8. **Pinned components wired in.** Language workers, markdown, sanitising, diff engine, codicons. Gates:
    each runs unchanged and produces the same output in the Rustaco page as in Monaco.
 9. **Full API.** Every declaration in `editor.api.d.ts` covered; divergence register empty.
+10. **VS Code-only platform code.** The `base` and `platform` services and utilities that only the full VS
+    Code app uses (for example Electron and native-platform services) and that the editor never reaches. Ported
+    last, once everything the editor needs is done. Gates: the file list recorded in milestone 0 is empty, and
+    the editor's conformance suite still passes.
 
 ## 8. Timeline
 
