@@ -193,6 +193,13 @@ divergences.
    7 name the pinned set; `vscode-languageserver-textdocument` is listed as pinned there but is not installed in
    `node_modules`, so it is unmeasured. The `vs/languages/definitions` path is the current name of the
    `basic-languages` data that section 3 names.
+   Second pass, from the import graph of `esm/vs` (static `import` and `export ... from` only): all 319 `base`
+   and `platform` files are reached from the editor entry points `editor.api.js`, `editor.main.js` and the two
+   worker entries (`editor.worker.js`, `editor.worker.start.js`). None is reached only from `vs/index.js` or
+   `vs/features`, so by static reachability milestone 10 has no `base` or `platform` files yet. Static
+   reachability can over-count (an imported service may never run in the editor), so this is an upper bound.
+   The remaining unassigned files are the 78 in `vs/features` (per-feature entry files, milestone 7), `vs/nls`
+   and `vs/index.js`.
 1. **Text buffer.** Piece tree ported. Gates: text-model cases and fuzzing identical; D-3 and D-4 closed.
    D-1 is already closed. **Status: gates met** for the cases and fuzzing listed in section 6; D-3 and D-4
    are closed. Still open under this milestone: `normalizeEOL` and `setEOL` are ported but no public API
