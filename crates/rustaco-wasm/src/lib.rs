@@ -409,6 +409,11 @@ impl RustacoEditor {
     }
 
     /// Monaco's `EditorOption` layout inputs for the page size: the editor's height and line height.
+    #[wasm_bindgen(js_name = setWordSeparators)]
+    pub fn set_word_separators(&mut self, value: &str) {
+        self.inner.set_word_separators(value);
+    }
+
     #[wasm_bindgen(js_name = setTrimWhitespaceOnDelete)]
     pub fn set_trim_whitespace_on_delete(&mut self, value: bool) {
         self.inner.set_trim_whitespace_on_delete(value);

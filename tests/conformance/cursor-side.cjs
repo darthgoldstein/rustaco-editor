@@ -14,6 +14,7 @@ function runCursorCase(c) {
   e.setLayout(600, 19);
   if (c.stickyTabStops) e.setStickyTabStops(true);
   if (c.trimWhitespaceOnDelete) e.setTrimWhitespaceOnDelete(true);
+  if (c.wordSeparators !== undefined) e.setWordSeparators(c.wordSeparators);
   const initial = { selections: selectionsOf(e), value: e.getValue() };
   const steps = [];
   for (const step of c.steps) {

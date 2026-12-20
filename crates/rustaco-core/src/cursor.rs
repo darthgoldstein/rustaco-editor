@@ -24,7 +24,7 @@ use crate::word::{
 };
 
 /// The configuration Monaco reads from editor and model options.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CursorConfig {
     pub tab_size: usize,
     pub indent_size: usize,
@@ -42,6 +42,8 @@ pub struct CursorConfig {
     pub sticky_tab_stops: bool,
     /// Monaco's `trimWhitespaceOnDelete`: delete right at a line end also removes the next line's indentation.
     pub trim_whitespace_on_delete: bool,
+    /// Monaco's `wordSeparators`: the characters that split words for word moves.
+    pub word_separators: String,
 }
 
 impl Default for CursorConfig {
@@ -58,6 +60,7 @@ impl Default for CursorConfig {
             page_size: 1,
             sticky_tab_stops: false,
             trim_whitespace_on_delete: false,
+            word_separators: USUAL_WORD_SEPARATORS.to_string(),
         }
     }
 }
@@ -1084,10 +1087,6 @@ pub enum Command {
     WordPartRight,
 }
 
-fn separators() -> WordSeparators {
-    WordSeparators::new(USUAL_WORD_SEPARATORS)
-}
-
 /// `MoveWordCommand.runEditorCommand`: moves the position of every selection. `has_multicursor` is true when
 /// there is more than one selection, as in Monaco. In selection mode the anchor stays, and otherwise the
 /// result is a caret. The result is set with `CursorState.fromModelSelection`, so leftover columns reset.
@@ -1125,6 +1124,9 @@ pub fn run_command(
     select: bool,
 ) -> Vec<CursorState> {
     let states = cursors.states();
+    // Monaco's `wordSeparators` option, read once per command.
+    let seps = WordSeparators::new(&config.word_separators);
+    let default_seps = WordSeparators::new(USUAL_WORD_SEPARATORS);
     match command {
         Command::Left => states
             .iter()
@@ -1206,17 +1208,29 @@ pub fn run_command(
             vec![cancelled]
         }
         Command::RemoveSecondaryCursors => vec![states[0]],
+        // The accessibility variants ignore the `wordSeparators` option: Monaco's `CursorWordAccessibilityLeft`
+        // and `Right` pass `EditorOptions.wordSeparators.defaultValue`.
         Command::WordLeft(nav) => run_word_command(cursors, select, |p, multi| {
-            move_word_left(&separators(), model, p, nav, multi)
+            let sep = if nav == WordNavigation::WordAccessibility {
+                &default_seps
+            } else {
+                &seps
+            };
+            move_word_left(sep, model, p, nav, multi)
         }),
         Command::WordRight(nav) => run_word_command(cursors, select, |p, _| {
-            move_word_right(&separators(), model, p, nav)
+            let sep = if nav == WordNavigation::WordAccessibility {
+                &default_seps
+            } else {
+                &seps
+            };
+            move_word_right(sep, model, p, nav)
         }),
         Command::WordPartLeft => run_word_command(cursors, select, |p, multi| {
-            move_word_part_left_op(&separators(), model, p, multi)
+            move_word_part_left_op(&seps, model, p, multi)
         }),
         Command::WordPartRight => run_word_command(cursors, select, |p, _| {
-            move_word_part_right_op(&separators(), model, p)
+            move_word_part_right_op(&seps, model, p)
         }),
         Command::AddCursorAbove | Command::AddCursorBelow => {
             let down = command == Command::AddCursorBelow;

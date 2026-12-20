@@ -725,6 +725,34 @@ stickyCases.push(
   },
 );
 
+stickyCases.push(
+  {
+    name: 'wordSeparators: underscore only, word moves across it',
+    initial: 'foo_bar-baz qux', wordSeparators: '_',
+    steps: [{ do: 'select', selections: [[1, 1, 1, 1]] }, { do: 'cmd', id: 'cursorWordEndRight' }, { do: 'cmd', id: 'cursorWordEndRight' },
+      { do: 'cmd', id: 'cursorWordEndRight' }, { do: 'cmd', id: 'cursorWordStartLeft' }, { do: 'cmd', id: 'cursorWordStartLeft' }],
+  },
+  {
+    name: 'wordSeparators: dash only, and the default set for comparison',
+    initial: 'foo_bar-baz qux', wordSeparators: '-',
+    steps: [{ do: 'select', selections: [[1, 1, 1, 1]] }, { do: 'cmd', id: 'cursorWordRight' }, { do: 'cmd', id: 'cursorWordRight' },
+      { do: 'cmd', id: 'cursorWordRight' }, { do: 'cmd', id: 'cursorWordLeft' }],
+  },
+  {
+    name: 'wordSeparators: default, the same word moves',
+    initial: 'foo_bar-baz qux',
+    steps: [{ do: 'select', selections: [[1, 1, 1, 1]] }, { do: 'cmd', id: 'cursorWordRight' }, { do: 'cmd', id: 'cursorWordRight' },
+      { do: 'cmd', id: 'cursorWordRight' }, { do: 'cmd', id: 'cursorWordLeft' }],
+  },
+);
+
+stickyCases.push({
+  name: 'wordSeparators: the accessibility word moves ignore the option and use the default set',
+  initial: 'a"q"b cd', wordSeparators: '_',
+  steps: [{ do: 'select', selections: [[1, 1, 1, 1]] }, { do: 'cmd', id: 'cursorWordAccessibilityRight' },
+    { do: 'cmd', id: 'cursorWordAccessibilityRight' }, { do: 'cmd', id: 'cursorWordAccessibilityLeft' }],
+});
+
 const cursorCases = [...fixed, ...typingCases, ...indentCases, ...historyCases, ...pasteCases, ...columnCases, ...moveCases, ...surrogateCases, ...graphemeCases, ...stickyCases];
 function randomCursorCases(seed, count) {
   const out = [];
@@ -734,6 +762,8 @@ function randomCursorCases(seed, count) {
     c.stickyTabStops = (seed + i) % 3 === 0;
     // A deterministic third of the cases run with trimWhitespaceOnDelete on.
     c.trimWhitespaceOnDelete = (seed + i) % 3 === 1;
+    // A deterministic fifth of the cases use a custom wordSeparators.
+    if ((seed + i) % 5 === 2) c.wordSeparators = ['_', '._-', '.:', '()', '-x'][(seed + i) % 4];
     out.push(c);
   }
   return out;

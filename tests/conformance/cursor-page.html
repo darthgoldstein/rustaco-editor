@@ -30,6 +30,7 @@
       language: 'plaintext', wordWrap: 'off', minimap: { enabled: false }, autoClosingBrackets: 'never',
       autoClosingQuotes: 'never', autoClosingOvertype: 'never', autoSurround: 'never', formatOnType: false,
       autoIndent: 'none', multiCursorLimit: 10000, multiCursorMergeOverlapping: true, stickyTabStops: !!c.stickyTabStops, trimWhitespaceOnDelete: !!c.trimWhitespaceOnDelete,
+      ...(c.wordSeparators !== undefined ? { wordSeparators: c.wordSeparators } : {}),
       tabSize: 4, indentSize: 4, insertSpaces: true, scrollBeyondLastLine: false, lineHeight: 19,
     });
     const model = monaco.editor.createModel(c.initial, 'rustaco-conformance');

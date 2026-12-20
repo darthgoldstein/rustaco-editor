@@ -264,6 +264,11 @@ impl Editor {
         self.config.sticky_tab_stops = value;
     }
 
+    /// Monaco's `wordSeparators` option.
+    pub fn set_word_separators(&mut self, value: &str) {
+        self.config.word_separators = value.to_string();
+    }
+
     /// Monaco's `trimWhitespaceOnDelete` option.
     pub fn set_trim_whitespace_on_delete(&mut self, value: bool) {
         self.config.trim_whitespace_on_delete = value;

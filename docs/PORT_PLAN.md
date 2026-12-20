@@ -248,9 +248,10 @@ divergences.
    - Slice B (done, `word.rs`): the `cursorWordStartLeft`, `cursorWordEndLeft`, `cursorWordLeft`,
      `cursorWordAccessibilityLeft` and `Right` forms with their select forms, and `cursorWordPartLeft` and
      `cursorWordPartRight`. Ported from `WordOperations` and `WordPartOperations`, with the default
-     `wordSeparators` and an empty `wordSegmenterLocales`. Not ported: a non-empty `wordSegmenterLocales`
-     (it calls the platform `Intl.Segmenter`) and configuring `wordSeparators`, which is fixed at Monaco's
-     default for now.
+     `wordSeparators` option and an empty `wordSegmenterLocales`. Not ported: a non-empty `wordSegmenterLocales`
+     (it calls the platform `Intl.Segmenter`). `wordSeparators` is configurable (`setWordSeparators`); the
+     accessibility variants (`cursorWordAccessibilityLeft/Right` and their `Select` forms) always use the default
+     set, as Monaco's `wordOperations.js` does, so the option does not reach them.
    - Slice C, done (`edit_ops.rs`, and the push path in `model.rs`): keyboard `type` with the typing
      interceptors off (`TypeOperations.typeWithInterceptors`), `ReplaceCommand` cursor placement with the
      `CommandExecutor` loser rule, `deleteLeft` and `deleteRight` with indentation tab stops (`getDeleteLeftRange`,
@@ -275,6 +276,9 @@ divergences.
      are `_moveUpByViewLines` and `_moveDownByViewLines` with the page size; `setLayout` takes the editor height
      and line height, as `CursorConfiguration` does. With word wrap and folding off, view lines are model lines.
    - Slice C is now complete apart from the deferred items below.
+   - `wordSeparators`, done (`word.rs`, `cursor.rs`, `editor.rs`, the wasm `setWordSeparators`): the option is
+     read per command, and the accessibility word moves use the default set. Verified by fixed cases and the random
+     cases where a custom set is used for every fifth case.
    - `trimWhitespaceOnDelete`, done (`edit_ops.rs`, `cursor.rs`, `editor.rs`, the wasm `setTrimWhitespaceOnDelete`):
      at a line end, delete right removes up to the first non-whitespace column of the next line, when the current
      line has content and the next line has some, as Monaco's `getDeleteRightRange` does. Verified by four fixed
