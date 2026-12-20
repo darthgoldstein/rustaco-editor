@@ -307,6 +307,12 @@ divergences.
      Verified by `tests/decorations.rs` (8 tests) and by the browser oracle: 356/356 value cases, of which ten
      cover decorations (`delta`, `query`, `changeOptions` steps). Open: the view-only options (hover messages,
      colours, minimap, line heights, injected text contents), the decoration change events, and the `range` cache.
+   - Milestone 4 markers, done (`markers.rs`): the `MarkerService` of `markerService.js` without its events:
+     `changeOne` (an empty list removes the entry), `changeAll`, `removeAllMarkers`, and `read` with owner,
+     resource, severity mask and take, in Monaco's iteration order. `_toMarker` sanitising is ported (a marker
+     without a message is dropped; positions are made consistent). Verified by four browser-oracle cases (360/360
+     value cases). Not ported: `_filteredResources` (nothing in this build sets it) and the owner-only read,
+     which the oracle does not cover because the page's marker service is global; the cases use one resource each.
    - Sticky tab stops, done (`cursor.rs`, `edit_ops.rs`): `AtomicTabMoveOperations.atomicPosition` for the left
      and right directions, `leftPositionAtomicSoftTabs` and `rightPositionAtomicSoftTabs`, and the `stickyTabStops`
      option (`setStickyTabStops` in the wasm API). Left and right moves and delete right honour it, as Monaco's

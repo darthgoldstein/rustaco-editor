@@ -64,6 +64,22 @@ function probe(e) {
   return { value, eol: e.getEOL(), lineCount, lines, offsets, positions, ranges };
 }
 
+// The same normalisation as the Monaco side: missing optional fields become null, and the resource is a string.
+function normaliseMarker(m) {
+  return {
+    owner: m.owner,
+    resource: m.resource,
+    code: m.code ?? null,
+    severity: m.severity,
+    message: m.message,
+    source: m.source ?? null,
+    startLineNumber: m.startLineNumber,
+    startColumn: m.startColumn,
+    endLineNumber: m.endLineNumber,
+    endColumn: m.endColumn,
+  };
+}
+
 function normaliseChanges(changes) {
   if (!changes) return [];
   return changes.map((c) => ({
@@ -84,6 +100,7 @@ function runCase(c) {
     let result;
     let threw = false;
     let query = null;
+    let markerRead = null;
     try {
       switch (step.do) {
         case 'delta': {
@@ -98,6 +115,15 @@ function runCase(c) {
         }
         case 'changeOptions':
           e.changeDecorationOptions(slots[step.slot], { ...step.options });
+          break;
+        case 'setMarkers':
+          e.setModelMarkers(step.owner, c.resource, step.markers);
+          break;
+        case 'removeAllMarkers':
+          e.removeAllMarkers(step.owner);
+          break;
+        case 'readMarkers':
+          markerRead = Array.from(e.getModelMarkers({ resource: c.resource, owner: step.owner, severities: step.severities, take: step.take }), normaliseMarker);
           break;
         case 'query':
           query = Array.from(e.decorationsInRange(range(step.range), step.owner || 0, !!step.filterOut, !!step.filterFont, !!step.filterMargin), (id) => slots.indexOf(id));
@@ -140,7 +166,7 @@ function runCase(c) {
       const r = e.getDecorationRange(id);
       return r ? [r.startLineNumber, r.startColumn, r.endLineNumber, r.endColumn] : null;
     });
-    steps.push({ step: step.do, threw, changes: normaliseChanges(result), state: { ...probe(e), decorations, query } });
+    steps.push({ step: step.do, threw, changes: normaliseChanges(result), state: { ...probe(e), decorations, query, markers: markerRead } });
   }
   return { name: c.name, initial, steps };
 }

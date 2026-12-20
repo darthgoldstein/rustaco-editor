@@ -334,4 +334,67 @@ cases.push(
   },
 );
 
+// Markers. Each case has its own resource, so the page's global marker service is not shared between cases.
+const m = (owner, message, severity, extra = {}) => ({ owner, message, severity, ...extra });
+cases.push(
+  {
+    name: 'markers are read back with their positions made consistent',
+    initial: 'hello\nworld',
+    steps: [
+      {
+        do: 'setMarkers',
+        owner: 'lint',
+        markers: [
+          m('lint', 'a', 8, { startLineNumber: 1, startColumn: 2, endLineNumber: 1, endColumn: 4, code: 'E1', source: 'src' }),
+          m('lint', 'b', 4, { startLineNumber: 0, startColumn: 0, endLineNumber: -1, endColumn: 0 }),
+          m('lint', '', 8, { startLineNumber: 1, startColumn: 1 }),
+          m('lint', 'c', 2, { startLineNumber: 2, startColumn: 3, endLineNumber: 1, endColumn: 9 }),
+        ],
+      },
+      { do: 'readMarkers', owner: 'lint' },
+    ],
+  },
+  {
+    name: 'severity mask keeps only the marked severities',
+    initial: 'hello',
+    steps: [
+      {
+        do: 'setMarkers',
+        owner: 'lint',
+        markers: [m('lint', 'e', 8, { startLineNumber: 1, startColumn: 1 }), m('lint', 'w', 4, { startLineNumber: 1, startColumn: 2 }), m('lint', 'i', 2, { startLineNumber: 1, startColumn: 3 })],
+      },
+      { do: 'readMarkers', owner: 'lint', severities: 12 },
+      { do: 'readMarkers', owner: 'lint', severities: 2 },
+      { do: 'readMarkers', owner: 'lint', take: 2 },
+    ],
+  },
+  {
+    name: 'setting an empty list removes the owner, and removeAllMarkers clears the rest',
+    initial: 'hello',
+    steps: [
+      { do: 'setMarkers', owner: 'a', markers: [m('a', 'x', 8, { startLineNumber: 1, startColumn: 1 })] },
+      { do: 'setMarkers', owner: 'b', markers: [m('b', 'y', 4, { startLineNumber: 1, startColumn: 2 })] },
+      { do: 'readMarkers' },
+      { do: 'setMarkers', owner: 'a', markers: [] },
+      { do: 'readMarkers' },
+      { do: 'removeAllMarkers', owner: 'b' },
+      { do: 'readMarkers' },
+    ],
+  },
+  {
+    name: 'resource reads list owners in first-insertion order, and a re-set keeps its place',
+    initial: 'hello',
+    steps: [
+      { do: 'setMarkers', owner: 'b', markers: [m('b', 'b1', 8, { startLineNumber: 1, startColumn: 1 })] },
+      { do: 'setMarkers', owner: 'a', markers: [m('a', 'a1', 8, { startLineNumber: 1, startColumn: 2 })] },
+      { do: 'setMarkers', owner: 'b', markers: [m('b', 'b2', 8, { startLineNumber: 1, startColumn: 3 })] },
+      { do: 'readMarkers' },
+      { do: 'setMarkers', owner: 'b', markers: [] },
+      { do: 'setMarkers', owner: 'b', markers: [m('b', 'b3', 8, { startLineNumber: 1, startColumn: 4 })] },
+      { do: 'readMarkers' },
+      { do: 'readMarkers', owner: 'a' },
+    ],
+  },
+);
+
 module.exports = { cases, randomCases };

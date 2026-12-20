@@ -29,7 +29,7 @@ function diffKeys(a, b) {
 
 function describeStateDiff(a, b) {
   const out = [];
-  for (const k of ['value', 'eol', 'lineCount', 'lines', 'offsets', 'positions', 'ranges', 'decorations', 'query']) {
+  for (const k of ['value', 'eol', 'lineCount', 'lines', 'offsets', 'positions', 'ranges', 'decorations', 'query', 'markers']) {
     const x = a[k];
     const y = b[k];
     if (JSON.stringify(x) === JSON.stringify(y)) continue;
@@ -57,6 +57,8 @@ async function main() {
     const page = await browser.newPage();
     page.on('pageerror', (e) => console.error('page error:', e.message));
     await page.goto(`http://localhost:${PORT}/tests/conformance/monaco.html`);
+    // Each case has its own resource, so the global marker service of the page cannot mix cases.
+    selected.forEach((c, i) => { c.resource = `inmemory://test/${i}`; });
     for (const c of selected) {
       const monaco = await page.evaluate((cc) => window.runCase(cc), c);
       const rustaco = runRustaco(c);

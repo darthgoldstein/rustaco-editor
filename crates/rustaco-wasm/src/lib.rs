@@ -7,6 +7,7 @@
 //! (see `web/rustaco.js`) owns event dispatch and rendering.
 
 use js_sys::{Array, JsString, Object, Reflect};
+use rustaco_core::markers::{MarkerInput, MarkerService};
 use rustaco_core::{
     ColumnMove, Command, ContentChange, CursorMoveArgs, DecorationOptions, Edit, EditError, Editor,
     NewDecoration, Position, Range, Selection, Stickiness, WordNavigation,
@@ -223,6 +224,61 @@ fn changes_to_js(changes: Vec<ContentChange>) -> Result<JsValue, JsValue> {
     Ok(out.into())
 }
 
+/// Monaco's `IMarkerData`, as passed to `setModelMarkers`.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MarkerDto {
+    code: Option<String>,
+    severity: i64,
+    message: Option<String>,
+    source: Option<String>,
+    start_line_number: Option<i64>,
+    start_column: Option<i64>,
+    end_line_number: Option<i64>,
+    end_column: Option<i64>,
+}
+
+impl From<MarkerDto> for MarkerInput {
+    fn from(d: MarkerDto) -> Self {
+        MarkerInput {
+            code: d.code,
+            severity: d.severity,
+            message: d.message,
+            source: d.source,
+            start_line_number: d.start_line_number,
+            start_column: d.start_column,
+            end_line_number: d.end_line_number,
+            end_column: d.end_column,
+        }
+    }
+}
+
+/// Monaco's `getModelMarkers` filter.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct MarkerFilterDto {
+    owner: Option<String>,
+    resource: Option<String>,
+    severities: Option<i64>,
+    take: Option<i64>,
+}
+
+/// A marker as `getModelMarkers` returns it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MarkerOutDto {
+    owner: String,
+    resource: String,
+    code: Option<String>,
+    severity: i64,
+    message: String,
+    source: Option<String>,
+    start_line_number: i64,
+    start_column: i64,
+    end_line_number: i64,
+    end_column: i64,
+}
+
 fn is_nullish(v: &JsValue) -> bool {
     v.is_undefined() || v.is_null()
 }
@@ -268,6 +324,7 @@ fn parse_command(id: &str) -> Result<Command, JsValue> {
 #[wasm_bindgen(js_name = RustacoEditor)]
 pub struct RustacoEditor {
     inner: Editor,
+    markers: MarkerService,
 }
 
 #[wasm_bindgen(js_class = RustacoEditor)]
@@ -276,6 +333,7 @@ impl RustacoEditor {
     pub fn new(text: JsString) -> RustacoEditor {
         RustacoEditor {
             inner: Editor::new_units(&js_units(&text)),
+            markers: MarkerService::new(),
         }
     }
 
@@ -444,6 +502,60 @@ impl RustacoEditor {
 
     /// Monaco's `EditorOption` layout inputs for the page size: the editor's height and line height.
     /// Monaco's `setEOL` with `EndOfLineSequence`: 0 is LF and 1 is CRLF. Other values are LF, as Monaco.
+    /// Monaco's `setModelMarkers(model, owner, markers)` for this editor's model, whose resource is `resource`.
+    #[wasm_bindgen(js_name = setModelMarkers)]
+    pub fn set_model_markers(
+        &mut self,
+        owner: &str,
+        resource: &str,
+        markers: JsValue,
+    ) -> Result<(), JsValue> {
+        let markers: Vec<MarkerDto> = from_js(markers)?;
+        let inputs: Vec<MarkerInput> = markers.into_iter().map(Into::into).collect();
+        self.markers.change_one(owner, resource, &inputs, false);
+        Ok(())
+    }
+
+    /// Monaco's `removeAllMarkers(owner)`.
+    #[wasm_bindgen(js_name = removeAllMarkers)]
+    pub fn remove_all_markers(&mut self, owner: &str) {
+        self.markers.remove_all(owner);
+    }
+
+    /// Monaco's `getModelMarkers(filter)`.
+    #[wasm_bindgen(js_name = getModelMarkers)]
+    pub fn get_model_markers(&self, filter: JsValue) -> Result<JsValue, JsValue> {
+        let filter: MarkerFilterDto = if is_nullish(&filter) {
+            MarkerFilterDto::default()
+        } else {
+            from_js(filter)?
+        };
+        let filter = rustaco_core::markers::MarkerFilter {
+            owner: filter.owner,
+            resource: filter.resource,
+            severities: filter.severities,
+            take: filter.take,
+        };
+        let out: Vec<MarkerOutDto> = self
+            .markers
+            .read(&filter)
+            .into_iter()
+            .map(|m| MarkerOutDto {
+                owner: m.owner,
+                resource: m.resource,
+                code: m.code,
+                severity: m.severity,
+                message: m.message,
+                source: m.source,
+                start_line_number: m.start_line_number,
+                start_column: m.start_column,
+                end_line_number: m.end_line_number,
+                end_column: m.end_column,
+            })
+            .collect();
+        to_js(&out)
+    }
+
     #[wasm_bindgen(js_name = setEOL)]
     pub fn set_eol(&mut self, sequence: u32) -> Result<JsValue, JsValue> {
         let eol = if sequence == 1 {

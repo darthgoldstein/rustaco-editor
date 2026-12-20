@@ -83,10 +83,26 @@
     return o;
   }
 
+  // Marker data as both sides report it: `undefined` becomes null, and the resource is its string form.
+  function normaliseMarker(m) {
+    return {
+      owner: m.owner,
+      resource: m.resource.toString(),
+      code: m.code ?? null,
+      severity: m.severity,
+      message: m.message,
+      source: m.source ?? null,
+      startLineNumber: m.startLineNumber,
+      startColumn: m.startColumn,
+      endLineNumber: m.endLineNumber,
+      endColumn: m.endColumn,
+    };
+  }
+
   window.runCase = async function (c) {
     await window.ready;
     const monaco = window.monaco;
-    const model = monaco.editor.createModel(c.initial, 'plaintext');
+    const model = monaco.editor.createModel(c.initial, 'plaintext', monaco.Uri.parse(c.resource));
     // Decoration ids are per side; each slot keeps the id of a decoration the case has added, in order.
     const slots = [];
     const pending = [];
@@ -97,6 +113,7 @@
       pending.length = 0;
       let threw = false;
       let query = null;
+      let markerRead = null;
       try {
         switch (step.do) {
           case 'setValue':
@@ -128,6 +145,15 @@
           case 'changeOptions':
             model.changeDecorations((accessor) => accessor.changeDecorationOptions(slots[step.slot], monacoExtra(step.options)));
             break;
+          case 'setMarkers':
+            monaco.editor.setModelMarkers(model, step.owner, step.markers);
+            break;
+          case 'removeAllMarkers':
+            monaco.editor.removeAllMarkers(step.owner);
+            break;
+          case 'readMarkers':
+            markerRead = monaco.editor.getModelMarkers({ resource: model.uri, owner: step.owner, severities: step.severities, take: step.take }).map(normaliseMarker);
+            break;
           case 'query':
             query = model.getDecorationsInRange(range(step.range), step.owner || 0, !!step.filterOut, !!step.filterFont, false, !!step.filterMargin).map((d) => slots.indexOf(d.id));
             break;
@@ -145,7 +171,7 @@
         const r = model.getDecorationRange(id);
         return r ? [r.startLineNumber, r.startColumn, r.endLineNumber, r.endColumn] : null;
       });
-      steps.push({ step: step.do, threw, changes: normaliseChanges(pending), state: { ...probe(model), decorations, query } });
+      steps.push({ step: step.do, threw, changes: normaliseChanges(pending), state: { ...probe(model), decorations, query, markers: markerRead } });
     }
     sub.dispose();
     model.dispose();

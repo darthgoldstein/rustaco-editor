@@ -14,6 +14,7 @@ mod grapheme;
 mod grapheme_table;
 mod indent;
 pub mod interval_tree;
+pub mod markers;
 mod model;
 mod paste;
 mod piece_tree;
