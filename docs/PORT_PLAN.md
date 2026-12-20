@@ -170,8 +170,26 @@ Each milestone closes when its gates pass with zero divergences. A milestone doe
 divergences.
 
 0. **Measure.** Size of ported vs pinned code. Full list of declarations in `editor.api.d.ts` with coverage
-   status. Done for the API count (430) and the compiled line count (472,224). Still to do: the
-   ported/pinned split.
+   status. Done for the API count (430) and the compiled line count (472,224). The ported/pinned split is
+   measured below (from the installed `monaco-editor` 0.58.0 `esm/vs` tree, JavaScript lines unless marked).
+
+   | Bucket | What it is | Files | Lines |
+   |---|---|---|---|
+   | Ported | `vs/editor` (common, browser, contrib) | 650 | 149,558 |
+   | Ported | `vs/languages`, Monarch and shared code outside the two folders below | 1 | 89 |
+   | Pinned | `vs/languages/definitions` (language definitions, the `basic-languages` data) | 164 | 29,443 |
+   | Pinned | `vs/languages/features` (language services and workers: typescript, json, css, html) | 28 | 215,381 |
+   | Pinned | `vs/basic-languages`, `vs/language` (entry-point stubs that re-export the two folders above) | 9 | 94 |
+   | Pinned | Codicon assets (`base/browser/ui/codicons`, `features/codicon`: CSS and font) | 5 | 156,414 bytes |
+   | Pinned | Third-party packages (`marked` 14.0.0, `dompurify`, `@vscode/diff`), size in bytes of their JS, CSS and WASM | 3 | 236,737 + 849,216 + 316,242 bytes |
+   | Not yet classified | `vs/base` (support utilities), `vs/platform` (services), `vs/nls`, `vs/internal`, `vs/features`, and the three top-level files | 402 | 77,659 |
+
+   Not yet classified means the plan has no decision for it. `base` and `platform` are Monaco's own support
+   code, not third-party code, so the component table in section 3 does not cover them. Each needs a decision
+   (ported, or pinned as the identical upstream artifact) before this milestone closes. The plan's sections 3 and
+   7 name the pinned set; `vscode-languageserver-textdocument` is listed as pinned there but is not installed in
+   `node_modules`, so it is unmeasured. The `vs/languages/definitions` path is the current name of the
+   `basic-languages` data that section 3 names.
 1. **Text buffer.** Piece tree ported. Gates: text-model cases and fuzzing identical; D-3 and D-4 closed.
    D-1 is already closed. **Status: gates met** for the cases and fuzzing listed in section 6; D-3 and D-4
    are closed. Still open under this milestone: `normalizeEOL` and `setEOL` are ported but no public API
