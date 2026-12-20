@@ -616,6 +616,8 @@ impl TextModel {
         let range_offset = self.offset_at(entire.start);
         let range_length = self.offset_at(entire.end) - range_offset;
         // Monaco's `_reduceOperations` builds a plain operation, so the merged edit is not auto whitespace.
+        // Its `forceMoveMarkers` is set when any merged operation has it.
+        let force_move_markers = ops.iter().any(|op| op.force_move_markers);
         vec![Op {
             range: entire,
             text,
@@ -623,7 +625,7 @@ impl TextModel {
             range_offset,
             range_length,
             auto_whitespace: false,
-            force_move_markers: false,
+            force_move_markers,
         }]
     }
 

@@ -305,7 +305,7 @@ divergences.
      editor. Verified by `tests/decorations.rs` (8 tests) and by the browser oracle: seven value-suite cases with a
      `delta` step, which compare every decoration's range after each step (353/353 value cases). Open: the visual options
      (class names, hover, overview ruler, injected text, line height), the decoration change events, the
-     `range` cache, the `_reduceOperations` force flag (the merged op is set to false), and the browser-oracle
+     `range` cache, and the browser-oracle
      conformance for the visual options and events, which come next.
    - Sticky tab stops, done (`cursor.rs`, `edit_ops.rs`): `AtomicTabMoveOperations.atomicPosition` for the left
      and right directions, `leftPositionAtomicSoftTabs` and `rightPositionAtomicSoftTabs`, and the `stickyTabStops`
