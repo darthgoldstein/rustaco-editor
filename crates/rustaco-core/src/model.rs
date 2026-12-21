@@ -271,6 +271,26 @@ impl TextModel {
         )
     }
 
+    /// Monaco's `TextModel.createSnapshot(preserveBOM)`, read to the end in chunks.
+    pub fn snapshot_chunks(&self, preserve_bom: bool) -> Vec<Vec<u16>> {
+        let bom: Vec<u16> = if preserve_bom {
+            self.tree.bom().to_vec()
+        } else {
+            Vec::new()
+        };
+        let mut snapshot = self.tree.create_snapshot(&bom);
+        let mut chunks = Vec::new();
+        while let Some(chunk) = snapshot.read(&self.tree) {
+            chunks.push(chunk);
+        }
+        chunks
+    }
+
+    /// Monaco's piece tree `getNearestChunk(offset)`, for offsets in the text.
+    pub fn nearest_chunk(&self, offset: usize) -> Option<Vec<u16>> {
+        self.tree.nearest_chunk(offset as i64)
+    }
+
     pub fn line_count(&self) -> usize {
         self.tree.line_count() as usize
     }

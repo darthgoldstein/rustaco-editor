@@ -1,0 +1,51 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Monaco snapshot conformance page</title>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script>
+  // Snapshot conformance, Monaco side: the public createSnapshot chunks, and the piece tree's getNearestChunk at
+  // each offset, for a model after each step of a case.
+  window.ready = new Promise((resolve) => {
+    require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+    require(['vs/editor/editor.main'], () => resolve());
+  });
+  window.runSnapshotCase = async function (c) {
+    await window.ready;
+    const monaco = window.monaco;
+    const model = monaco.editor.createModel(c.text, 'plaintext', monaco.Uri.parse(c.resource));
+    const pieceTree = model._buffer._pieceTree;
+    if (!pieceTree || typeof pieceTree.getNearestChunk !== 'function') {
+      throw new Error('piece tree getNearestChunk is not reachable in this build');
+    }
+    const snapshot = (step) => {
+      const chunks = [];
+      for (const preserve of [false, true]) {
+        const snap = model.createSnapshot(preserve);
+        const list = [];
+        for (let tmp = snap.read(); tmp !== null; tmp = snap.read()) list.push(tmp);
+        chunks.push(list);
+      }
+      const length = model.getValueLength();
+      const nearest = [];
+      for (let offset = 0; offset <= length; offset++) {
+        try {
+          nearest.push(pieceTree.getNearestChunk(offset));
+        } catch (e) {
+          nearest.push({ threw: true });
+        }
+      }
+      return { step, chunks, nearest };
+    };
+    const results = [snapshot('initial')];
+    try {
+      for (const edit of c.edits) {
+        const [sl, sc, el, ec] = edit.range;
+        model.applyEdits([{ range: new monaco.Range(sl, sc, el, ec), text: edit.text }]);
+        results.push(snapshot('edit'));
+      }
+    } finally {
+      model.dispose();
+    }
+    return results;
+  };
+</script>

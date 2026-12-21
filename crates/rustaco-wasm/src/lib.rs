@@ -1596,6 +1596,31 @@ impl RustacoModelRegistry {
         to_js_nulls(&found.map(search_dto))
     }
 
+    /// Monaco's `model.createSnapshot(preserveBOM)`, read to the end: the chunks, as strings.
+    #[wasm_bindgen(js_name = createSnapshot)]
+    pub fn create_snapshot(&self, uri: &str, preserve_bom: bool) -> Result<Array, JsValue> {
+        let Some(m) = self.inner.get(uri) else {
+            return Err(JsValue::from_str("no such model"));
+        };
+        let out = Array::new();
+        for chunk in m.snapshot_chunks(preserve_bom) {
+            out.push(&JsValue::from(to_js_string(&chunk)));
+        }
+        Ok(out)
+    }
+
+    /// Monaco's piece tree `getNearestChunk(offset)` for a model.
+    #[wasm_bindgen(js_name = getNearestChunk)]
+    pub fn get_nearest_chunk(&self, uri: &str, offset: u32) -> Result<JsString, JsValue> {
+        let Some(m) = self.inner.get(uri) else {
+            return Err(JsValue::from_str("no such model"));
+        };
+        match m.nearest_chunk(offset as usize) {
+            Some(chunk) => Ok(to_js_string(&chunk)),
+            None => Err(JsValue::from_str("no piece contains the offset")),
+        }
+    }
+
     /// The registry events since the last call, as `{kind, uri}`, with `oldLanguage` and `newLanguage` for
     /// `languageChanged`.
     #[wasm_bindgen(js_name = takeRegistryEvents)]

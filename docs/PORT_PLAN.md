@@ -486,9 +486,14 @@ compares them with Monaco on a fixed-seed corpus: 1402 of 1402 operations on the
 on a 3000-case run, including CRLF models, surrogate pairs, scoped ranges, captures and word separators. Two Monaco
 behaviours are reproduced and not approximated: the piece tree searches the raw buffer inside one node (so a plain
 `\r` matches across a CRLF break), and `findNextMatch` and `findPreviousMatch` first validate the start position,
-moving it out of a surrogate pair. Still open: `createSnapshot` and `getNearestChunk` (milestone 2), and in
-`js_regex`, ignore-case property classes use the single-character case variants and a small table of multi-character
-simple folds (`ß`/`ẞ`, `s`/`ſ`), not the full case-folding table; the harness does not yet exercise that gap.
+moving it out of a surrogate pair.
+
+Snapshots and `getNearestChunk` are ported too (`Snapshot` in `piece_tree.rs`, `tests/conformance/snapshot-run.cjs`:
+2400 of 2400 steps match over 600 cases with BOMs, CRLF, surrogate pairs and edits). Matching them needed the piece
+tree's search cache (`PieceTreeSearchCache` with limit 1), which decides the node an insert at a piece boundary
+joins, and the `_lastVisitedLine` cache of `getLineContent`; both are ported with their validate and reset points.
+Still open in `js_regex`: ignore-case property classes use the single-character case variants and a small table of
+multi-character simple folds (`ß`/`ẞ`, `s`/`ſ`), not the full case-folding table; the harness does not exercise that gap.
 
 Re-scoped (approved): the view-dependent cursor moves (wrapped-line, folded-line and viewport moves) move to
 milestone 6, which owns the view model they need. Search (`findMatches*`), snapshots and `getNearestChunk` move

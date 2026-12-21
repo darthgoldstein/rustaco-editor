@@ -18,6 +18,7 @@
 
 #![allow(dead_code)]
 
+use std::cell::RefCell;
 use std::cmp::Ordering;
 
 pub const SENTINEL: usize = 0;
@@ -291,6 +292,18 @@ pub struct PieceTree {
     bom: Vec<u16>,
     eol: &'static str,
     eol_normalized: bool,
+    /// Monaco's `PieceTreeSearchCache(1)` for `nodeAt`, and the line cache of `getLineRawContent`.
+    search_cache: RefCell<Vec<CacheNode>>,
+    /// Monaco's `_lastVisitedLine`: the last line read by `getLineContent`, and its text.
+    last_visited: RefCell<(i64, Vec<u16>)>,
+}
+
+/// A cached node position: the node, its start offset, and, for line lookups, its start line (0 when absent).
+#[derive(Clone, Copy, Debug)]
+struct CacheNode {
+    node: usize,
+    node_start_offset: i64,
+    node_start_line_number: i64,
 }
 
 impl PieceTree {
@@ -319,6 +332,8 @@ impl PieceTree {
             free: Vec::new(),
             root: SENTINEL,
             last_change_buffer_pos: Cursor::default(),
+            search_cache: RefCell::new(Vec::new()),
+            last_visited: RefCell::new((0, Vec::new())),
             line_cnt: 1,
             length: 0,
             bom,
@@ -1093,8 +1108,52 @@ impl PieceTree {
         self.update_tree_metadata(node, value.len() as i64, lf_delta);
     }
 
-    /// `nodeAt(offset)`: the node containing an offset, with the offset inside that node.
+    // ---- search cache (PieceTreeSearchCache with limit 1) ---------------------------------
+
+    /// `get(offset)`: the newest entry whose node contains the offset, both ends included.
+    fn cache_get(&self, offset: i64) -> Option<CacheNode> {
+        self.search_cache.borrow().iter().rev().copied().find(|e| {
+            e.node_start_offset <= offset
+                && e.node_start_offset + self.nodes[e.node].piece.length >= offset
+        })
+    }
+
+    /// `get2(lineNumber)`: the newest entry whose node holds the line strictly after its start line.
+    fn cache_get2(&self, line_number: i64) -> Option<CacheNode> {
+        self.search_cache.borrow().iter().rev().copied().find(|e| {
+            e.node_start_line_number != 0
+                && e.node_start_line_number < line_number
+                && e.node_start_line_number + self.nodes[e.node].piece.line_feed_cnt >= line_number
+        })
+    }
+
+    /// `set(nodePosition)`: adds an entry, dropping the oldest when the limit (1) is reached.
+    fn cache_set(&self, entry: CacheNode) {
+        let mut cache = self.search_cache.borrow_mut();
+        if !cache.is_empty() {
+            cache.remove(0);
+        }
+        cache.push(entry);
+    }
+
+    /// `validate(offset)`: drops entries whose node has no parent (the root, or a released node) or which start at
+    /// or after the offset.
+    fn cache_validate(&self, offset: i64) {
+        self.search_cache
+            .borrow_mut()
+            .retain(|e| self.nodes[e.node].parent != SENTINEL && e.node_start_offset < offset);
+    }
+
+    /// `nodeAt(offset)`: the node containing an offset, with the offset inside that node. The search cache
+    /// answers first when it holds the offset.
     fn node_at(&self, mut offset: i64) -> Option<NodePos> {
+        if let Some(c) = self.cache_get(offset) {
+            return Some(NodePos {
+                node: c.node,
+                remainder: offset - c.node_start_offset,
+                node_start_offset: c.node_start_offset,
+            });
+        }
         let mut x = self.root;
         let mut node_start_offset = 0;
         while x != SENTINEL {
@@ -1103,6 +1162,11 @@ impl PieceTree {
                 x = n.left;
             } else if n.size_left + n.piece.length >= offset {
                 node_start_offset += n.size_left;
+                self.cache_set(CacheNode {
+                    node: x,
+                    node_start_offset,
+                    node_start_line_number: 0,
+                });
                 return Some(NodePos {
                     node: x,
                     remainder: offset - n.size_left,
@@ -1501,6 +1565,7 @@ impl PieceTree {
     /// `insert(offset, value, eolNormalized)`.
     pub fn insert(&mut self, offset: i64, value: &[u16], eol_normalized: bool) {
         self.eol_normalized = self.eol_normalized && eol_normalized;
+        *self.last_visited.borrow_mut() = (0, Vec::new());
         let mut value = value.to_vec();
         if self.root != SENTINEL {
             let np = self.node_at(offset).expect("offset is within the buffer");
@@ -1524,6 +1589,7 @@ impl PieceTree {
 
             if node_start_offset == offset {
                 self.insert_content_to_node_left(&value, node);
+                self.cache_validate(offset);
             } else if node_start_offset + self.nodes[node].piece.length > offset {
                 // we are inserting into the middle of a node.
                 let mut nodes_to_del = Vec::new();
@@ -1603,6 +1669,7 @@ impl PieceTree {
 
     /// `delete(offset, cnt)`.
     pub fn delete(&mut self, offset: i64, cnt: i64) {
+        *self.last_visited.borrow_mut() = (0, Vec::new());
         if cnt <= 0 || self.root == SENTINEL {
             return;
         }
@@ -1626,6 +1693,7 @@ impl PieceTree {
                     return;
                 }
                 self.delete_node_head(start_node, end_split);
+                self.cache_validate(offset);
                 self.validate_crlf_with_prev_node(start_node);
                 self.compute_buffer_metadata();
                 return;
@@ -1647,6 +1715,7 @@ impl PieceTree {
         let mut nodes_to_del = Vec::new();
         let start_split = self.position_in_buffer(start_node, start_position.remainder);
         self.delete_node_tail(start_node, start_split);
+        self.cache_validate(offset);
         if self.nodes[start_node].piece.length == 0 {
             nodes_to_del.push(start_node);
         }
@@ -1686,6 +1755,7 @@ impl PieceTree {
         }
         self.line_cnt = lf_cnt;
         self.length = len;
+        self.cache_validate(self.length);
     }
 
     // ---- reads ------------------------------------------------------------------------------
@@ -1809,31 +1879,63 @@ impl PieceTree {
         let mut line_number = line_number;
         let mut x = self.root;
         let mut ret: Vec<u16> = Vec::new();
-        while x != SENTINEL {
-            let n = self.nodes[x];
-            if n.left != SENTINEL && n.lf_left >= line_number - 1 {
-                x = n.left;
-            } else if n.lf_left + n.piece.line_feed_cnt > line_number - 1 {
-                let prev_accumulated = self.get_accumulated_value(x, line_number - n.lf_left - 2);
-                let accumulated = self.get_accumulated_value(x, line_number - n.lf_left - 1);
-                let piece = n.piece;
-                let buffer = &self.buffers[piece.buffer_index].buffer;
-                let start_offset = self.offset_in_buffer(piece.buffer_index, piece.start);
-                return buffer[(start_offset + prev_accumulated) as usize
-                    ..(start_offset + accumulated - end_offset) as usize]
-                    .to_vec();
-            } else if n.lf_left + n.piece.line_feed_cnt == line_number - 1 {
-                let prev_accumulated = self.get_accumulated_value(x, line_number - n.lf_left - 2);
-                let piece = n.piece;
-                let buffer = &self.buffers[piece.buffer_index].buffer;
-                let start_offset = self.offset_in_buffer(piece.buffer_index, piece.start);
+        if let Some(cache) = self.cache_get2(line_number) {
+            x = cache.node;
+            let piece = self.nodes[x].piece;
+            let prev_accumulated =
+                self.get_accumulated_value(x, line_number - cache.node_start_line_number - 1);
+            let buffer = &self.buffers[piece.buffer_index].buffer;
+            let start_offset = self.offset_in_buffer(piece.buffer_index, piece.start);
+            if cache.node_start_line_number + piece.line_feed_cnt == line_number {
                 ret = buffer[(start_offset + prev_accumulated) as usize
                     ..(start_offset + piece.length) as usize]
                     .to_vec();
-                break;
             } else {
-                line_number -= n.lf_left + n.piece.line_feed_cnt;
-                x = n.right;
+                let accumulated =
+                    self.get_accumulated_value(x, line_number - cache.node_start_line_number);
+                return buffer[(start_offset + prev_accumulated) as usize
+                    ..(start_offset + accumulated - end_offset) as usize]
+                    .to_vec();
+            }
+        } else {
+            let mut node_start_offset = 0;
+            let original_line_number = line_number;
+            while x != SENTINEL {
+                let n = self.nodes[x];
+                if n.left != SENTINEL && n.lf_left >= line_number - 1 {
+                    x = n.left;
+                } else if n.lf_left + n.piece.line_feed_cnt > line_number - 1 {
+                    let prev_accumulated =
+                        self.get_accumulated_value(x, line_number - n.lf_left - 2);
+                    let accumulated = self.get_accumulated_value(x, line_number - n.lf_left - 1);
+                    let piece = n.piece;
+                    let buffer = &self.buffers[piece.buffer_index].buffer;
+                    let start_offset = self.offset_in_buffer(piece.buffer_index, piece.start);
+                    node_start_offset += n.size_left;
+                    self.cache_set(CacheNode {
+                        node: x,
+                        node_start_offset,
+                        node_start_line_number: original_line_number
+                            - (line_number - 1 - n.lf_left),
+                    });
+                    return buffer[(start_offset + prev_accumulated) as usize
+                        ..(start_offset + accumulated - end_offset) as usize]
+                        .to_vec();
+                } else if n.lf_left + n.piece.line_feed_cnt == line_number - 1 {
+                    let prev_accumulated =
+                        self.get_accumulated_value(x, line_number - n.lf_left - 2);
+                    let piece = n.piece;
+                    let buffer = &self.buffers[piece.buffer_index].buffer;
+                    let start_offset = self.offset_in_buffer(piece.buffer_index, piece.start);
+                    ret = buffer[(start_offset + prev_accumulated) as usize
+                        ..(start_offset + piece.length) as usize]
+                        .to_vec();
+                    break;
+                } else {
+                    line_number -= n.lf_left + n.piece.line_feed_cnt;
+                    node_start_offset += n.size_left + n.piece.length;
+                    x = n.right;
+                }
             }
         }
 
@@ -1861,14 +1963,21 @@ impl PieceTree {
         ret
     }
 
+    /// `getLineContent(lineNumber)`, answered from `_lastVisitedLine` when it holds the line.
     pub fn get_line_content(&self, line_number: i64) -> Vec<u16> {
-        if line_number == self.line_cnt {
+        if self.last_visited.borrow().0 == line_number {
+            return self.last_visited.borrow().1.clone();
+        }
+        self.last_visited.borrow_mut().0 = line_number;
+        let value = if line_number == self.line_cnt {
             self.get_line_raw_content(line_number, 0)
         } else if self.eol_normalized {
             self.get_line_raw_content(line_number, self.eol_length())
         } else {
             strip_trailing_break(self.get_line_raw_content(line_number, 0))
-        }
+        };
+        self.last_visited.borrow_mut().1 = value.clone();
+        value
     }
 
     /// `getLineCharCode(lineNumber, index)` with a 0-based index. Out-of-range reads give 0.
@@ -2158,4 +2267,103 @@ fn js_substring(s: &[u16], from: i64, to: i64) -> Vec<u16> {
 /// JavaScript's `substr(from)`: from the index to the end.
 fn js_substr_from(s: &[u16], from: i64) -> Vec<u16> {
     s[from.clamp(0, s.len() as i64) as usize..].to_vec()
+}
+
+/// Monaco's `PieceTreeSnapshot` and `TextModelSnapshot`: the pieces in tree order at creation, read back as chunks
+/// of at least 64 KiB (or the rest of the text). The BOM is read first when it is preserved.
+pub struct Snapshot {
+    pieces: Vec<Piece>,
+    bom: Vec<u16>,
+    index: usize,
+    eos: bool,
+}
+
+impl PieceTree {
+    /// `createSnapshot(BOM)`.
+    pub(crate) fn create_snapshot(&self, bom: &[u16]) -> Snapshot {
+        let mut pieces = Vec::new();
+        if self.root != SENTINEL {
+            self.iterate(self.root, &mut |tree, node| {
+                if node != SENTINEL {
+                    pieces.push(tree.nodes[node].piece);
+                }
+                true
+            });
+        }
+        Snapshot {
+            pieces,
+            bom: bom.to_vec(),
+            index: 0,
+            eos: false,
+        }
+    }
+
+    /// `getNearestChunk(offset)`: the text of the piece at the offset, or of the next piece when the offset is at
+    /// the end of one.
+    pub(crate) fn nearest_chunk(&self, offset: i64) -> Option<Vec<u16>> {
+        let pos = self.node_at(offset)?;
+        let piece = self.nodes[pos.node].piece;
+        if pos.remainder == piece.length {
+            let next = self.next(pos.node);
+            if next == SENTINEL {
+                return Some(Vec::new());
+            }
+            return Some(self.piece_content(self.nodes[next].piece));
+        }
+        let buffer_start = self.offset_in_buffer(piece.buffer_index, piece.start);
+        let target = buffer_start + pos.remainder;
+        let end = buffer_start + piece.length;
+        Some(self.buffers[piece.buffer_index].buffer[target as usize..end as usize].to_vec())
+    }
+}
+
+impl Snapshot {
+    /// `PieceTreeSnapshot.read`.
+    fn read_piece(&mut self, tree: &PieceTree) -> Option<Vec<u16>> {
+        if self.pieces.is_empty() {
+            if self.index == 0 {
+                self.index += 1;
+                return Some(self.bom.clone());
+            }
+            return None;
+        }
+        if self.index > self.pieces.len() - 1 {
+            return None;
+        }
+        let mut out = Vec::new();
+        if self.index == 0 {
+            out.extend_from_slice(&self.bom);
+        }
+        out.extend(tree.piece_content(self.pieces[self.index]));
+        self.index += 1;
+        Some(out)
+    }
+
+    /// `TextModelSnapshot.read`: the next chunk, or `None` at the end.
+    pub fn read(&mut self, tree: &PieceTree) -> Option<Vec<u16>> {
+        if self.eos {
+            return None;
+        }
+        let mut out = Vec::new();
+        let mut count = 0usize;
+        let mut len = 0usize;
+        loop {
+            match self.read_piece(tree) {
+                None => {
+                    self.eos = true;
+                    return if count == 0 { None } else { Some(out) };
+                }
+                Some(tmp) => {
+                    if !tmp.is_empty() {
+                        len += tmp.len();
+                        count += 1;
+                        out.extend(tmp);
+                    }
+                    if len >= 64 * 1024 {
+                        return Some(out);
+                    }
+                }
+            }
+        }
+    }
 }
