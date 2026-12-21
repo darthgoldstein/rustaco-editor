@@ -16,6 +16,7 @@ mod indent;
 pub mod indentation;
 pub mod interval_tree;
 pub mod js_regex;
+pub mod language_config;
 pub mod markers;
 mod model;
 pub mod model_options;
