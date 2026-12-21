@@ -1,0 +1,60 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Monaco model tokens conformance page</title>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script>
+  // Model tokens conformance, Monaco side: a model, changed step by step, with the classic tokens of its whole text
+  // after each step (monaco.editor.tokenize), and the language changes Monaco reports.
+  window.ready = new Promise((resolve) => {
+    require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+    require(['vs/editor/editor.main'], () => resolve());
+  });
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const normalizeTokens = (lines) => lines.map((line) => line.map((t) => ({ offset: t.offset, type: t.type, language: t.language })));
+  window.warmUp = async function (languageIds, rounds) {
+    await window.ready;
+    for (let r = 0; r < rounds; r++) {
+      for (const id of languageIds) monaco.editor.tokenize('warm up\n', id);
+      await sleep(400);
+    }
+  };
+  window.runModelCase = async function (c) {
+    await window.ready;
+    const monaco = window.monaco;
+    const uri = monaco.Uri.parse(c.resource);
+    const languageEvents = [];
+    const sub = monaco.editor.onDidChangeModelLanguage((e) => {
+      if (e.model.uri.toString() === uri.toString()) {
+        languageEvents.push({ kind: 'languageChanged', uri: c.resource, oldLanguage: e.oldLanguage });
+      }
+    });
+    const model = monaco.editor.createModel(c.text, c.language, uri);
+    const snapshot = (step) => {
+      const value = model.getValue();
+      const language = model.getLanguageId();
+      let lines;
+      try {
+        lines = normalizeTokens(monaco.editor.tokenize(value, language));
+      } catch (e) {
+        lines = { threw: true, message: String(e && e.message) };
+      }
+      const events = languageEvents.splice(0);
+      return { step, value, language, lines, events };
+    };
+    const results = [snapshot('initial')];
+    for (const step of c.steps) {
+      if (step.type === 'setLanguage') {
+        monaco.editor.setModelLanguage(model, step.language);
+      } else if (step.type === 'setValue') {
+        model.setValue(step.text);
+      } else if (step.type === 'edit') {
+        const [sl, sc, el, ec] = step.range;
+        model.applyEdits([{ range: new monaco.Range(sl, sc, el, ec), text: step.text }]);
+      }
+      results.push(snapshot(step.type));
+    }
+    model.dispose();
+    sub.dispose();
+    return results;
+  };
+</script>

@@ -151,6 +151,8 @@ pub struct TextModel {
     /// Monaco's `_attachedEditorCount`: how many editors show the model.
     attached_editor_count: usize,
     disposed: bool,
+    /// The model's language and cached line tokens.
+    pub(crate) tokens: crate::model_tokens::ModelTokens,
 }
 
 impl Default for TextModel {
@@ -184,6 +186,7 @@ impl TextModel {
             decorations: Default::default(),
             attached_editor_count: 0,
             disposed: false,
+            tokens: Default::default(),
             options: crate::model_options::ModelOptions::resolve(
                 options.tab_size,
                 options.indent_size,
@@ -721,6 +724,10 @@ impl TextModel {
     /// Monaco's `_doApplyEdits`: operations are applied from the bottom up, and each one that does
     /// anything yields a content change. Empty operations are skipped.
     fn do_apply(&mut self, ops: &[Op]) -> (Vec<ContentChange>, Vec<usize>) {
+        // Tokens from the first changed line on are stale.
+        if let Some(first) = ops.iter().map(|o| o.range.start.line).min() {
+            self.tokens.invalidate_from(first.saturating_sub(1));
+        }
         let mut order: Vec<&Op> = ops.iter().collect();
         order.sort_by(|a, b| {
             b.range
@@ -775,6 +782,7 @@ impl TextModel {
         let end = self.end_position();
         let range_length = self.offset_at(end);
         self.tree.normalize_eol(eol.as_str());
+        self.tokens.invalidate_from(0);
         self.version_id += 1;
         Some(ContentChange {
             range: Range::new(Position::new(1, 1), end),
@@ -795,6 +803,7 @@ impl TextModel {
         let inserted = normalize_breaks(&text, new_tree.eol());
         let inserted_end = end_after(Position::new(1, 1), &inserted);
         self.tree = new_tree;
+        self.tokens.invalidate_from(0);
         self.undo_stack.clear();
         self.redo_stack.clear();
         self.break_coalescing = true;
@@ -904,6 +913,7 @@ impl TextModel {
             let end = self.end_position();
             let old_length = self.offset_at(end);
             self.tree.normalize_eol(eol.as_str());
+            self.tokens.invalidate_from(0);
             changes.push(ContentChange {
                 range: Range::new(Position::new(1, 1), end),
                 range_offset: 0,

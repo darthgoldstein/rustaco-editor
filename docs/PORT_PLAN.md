@@ -384,9 +384,25 @@ divergences.
      so the fixture keeps unicode cases with astral characters anchored at index 0 and records no start inside a
      pair. Unicode-mode case-insensitive matching uses Rust's `char` case mapping, not the spec's simple case
      folding table (see the module note).
-   - Milestone 5 remaining: the Monarch compiler and lexer (`monarchCompile.js`, `monarchLexer.js`,
-     `monarchCommon.js`), the tokenisation model (`textModelTokens.js`, `tokens/`), the language definitions
-     (84 under `languages/definitions`, pinned data read by the lexer), and themes.
+   - Milestone 5 slice B, done (`monarch.rs`, `model_tokens.rs`, `unicode_props.rs`, `scripts/gen-monarch-definitions.cjs`,
+     `scripts/gen-js-unicode-properties.cjs`): the Monarch compiler and classic lexer, with embedded languages
+     (`nextEmbedded`, nested tokenizers, `@pop` leaving), the language registry (every id Monaco registers, aliases and
+     MIME types resolved as `languagesRegistry` does), `monarchTokenize` for `monaco.editor.tokenize`, the model's
+     language and its cached line tokens (`line_tokens`, invalidated from the first changed line on), `\p{...}` in
+     `js_regex`, and the wasm model bindings (`createModel` with a language, `setModelLanguage`, `setModelValue`,
+     `applyModelEdit`, `modelLineTokens`). Verified by:
+     `tests/conformance/tokens-run.cjs`: 1001 of 1001 tokenizations match `monaco.editor.tokenize` (91 registered
+     languages, including `plaintext` and `json`, over 11 corpus files of real source); and
+     `tests/conformance/model-tokens-run.cjs`: 29 of 29 model steps match, where each step's tokens for every line
+     equal the Monaco oracle over the whole text, and the language-change events match.
+     Known gaps, recorded: the corpus has no sample for most languages' less common constructs, so a difference in
+     one of them would not show; `\p{Script=...}` and other properties outside the general categories and the
+     listed binary properties are rejected; `\p` under `i` does not canonicalise members; log actions produce no
+     output (Monaco writes them to the console); Monaco's own internal `LineTokens` (the encoded metadata) and
+     `onDidChangeTokens` are not ported, and the model comparison uses the classic tokens of the whole text, which
+     is what Monaco's lazy tokenization must equal.
+   - Milestone 5 remaining: themes and the modern (encoded) token collector used by the renderer, the
+     background tokenization events, and the bracket-pair colouring that depends on the tokens.
 6. **View and input.** DOM renderer, scrolling, wrapping, folding, line numbers, gutters, decorations,
    keyboard, mouse, IME, clipboard, drag-and-drop, ARIA tree. Gates: section 4 gates, zero divergences.
 7. **Contrib features**, one at a time, in the order of their usage: find and replace, folding, suggest,

@@ -279,7 +279,7 @@
    "path": "editor.setModelLanguage",
    "kind": "function",
    "owner": 4,
-   "status": "not ported"
+   "status": "partly ported"
   },
   {
    "path": "editor.setModelMarkers",
@@ -333,7 +333,7 @@
    "path": "editor.onDidChangeModelLanguage",
    "kind": "function",
    "owner": 4,
-   "status": "not ported"
+   "status": "partly ported"
   },
   {
    "path": "editor.createWebWorker",
@@ -363,7 +363,7 @@
    "path": "editor.tokenize",
    "kind": "function",
    "owner": 5,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.defineTheme",
@@ -903,7 +903,7 @@
    "path": "editor.IModelLanguageChangedEvent",
    "kind": "interface",
    "owner": 4,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IModelLanguageConfigurationChangedEvent",

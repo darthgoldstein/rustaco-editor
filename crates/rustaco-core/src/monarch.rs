@@ -1125,6 +1125,16 @@ impl Collector {
     }
 }
 
+impl LineState {
+    /// Monaco's `NullState`: the state of a language with no tokenizer.
+    pub fn null() -> LineState {
+        LineState {
+            stack: StackElement::root(""),
+            embedded: None,
+        }
+    }
+}
+
 impl Lexer {
     /// Monaco's `getInitialState`.
     pub fn initial_state(&self) -> LineState {
@@ -1719,6 +1729,8 @@ fn find_bracket(lexer: &Lexer, matched: &[u16]) -> Option<(String, i8)> {
 /// The Monarch languages of one registry: definitions compiled on first use, and the names that resolve to them.
 pub struct Registry {
     definitions: HashMap<String, Value>,
+    /// Every registered language id (`ModesRegistry`), with or without a tokenizer.
+    registered: std::collections::HashSet<String>,
     /// Lower-cased alias to language id (`_lowercaseNameMap`).
     names: HashMap<String, String>,
     /// MIME type to language id (`_mimeTypesMap`).
@@ -1733,6 +1745,7 @@ impl Registry {
         let entries: Vec<Value> = serde_json::from_str(text).map_err(|e| e.to_string())?;
         let mut reg = Registry {
             definitions: HashMap::new(),
+            registered: Default::default(),
             names: HashMap::new(),
             mimes: HashMap::new(),
             compiled: std::cell::RefCell::new(HashMap::new()),
@@ -1763,8 +1776,10 @@ impl Registry {
                     reg.mimes.insert(m.to_string(), id.clone());
                 }
             }
-            let language = e.get("language").cloned().ok_or("entry without language")?;
-            reg.definitions.insert(id, language);
+            reg.registered.insert(id.clone());
+            if let Some(language) = e.get("language").filter(|v| !v.is_null()) {
+                reg.definitions.insert(id, language.clone());
+            }
         }
         Ok(reg)
     }
@@ -1773,6 +1788,7 @@ impl Registry {
     pub fn empty() -> Registry {
         Registry {
             definitions: HashMap::new(),
+            registered: Default::default(),
             names: HashMap::new(),
             mimes: HashMap::new(),
             compiled: std::cell::RefCell::new(HashMap::new()),
@@ -1794,6 +1810,12 @@ impl Registry {
         Ok(compiled)
     }
 
+    /// Whether a language id is registered. Monaco's `createModel` and `setModelLanguage` use `plaintext` for any
+    /// other id.
+    pub fn is_registered(&self, id: &str) -> bool {
+        id == "plaintext" || self.registered.contains(id)
+    }
+
     /// Monaco's lookup of an embedded language named in a rule: by name, then by MIME type, else as given.
     pub fn resolve_language_name(&self, name: &str) -> String {
         if let Some(id) = self.names.get(&name.to_lowercase()) {
@@ -1808,6 +1830,45 @@ impl Registry {
     /// `getInitialState` of a language, or `None` (`NullState`) when it has no tokenizer.
     fn initial_state_of(&self, id: &str) -> Result<Option<Box<LineState>>, MonarchError> {
         Ok(self.language(id)?.map(|l| Box::new(l.initial_state())))
+    }
+
+    /// `getInitialState` of a language by id: the Monarch state, or `NullState` when it has no tokenizer.
+    pub fn initial_state_for(&self, language_id: &str) -> Result<LineState, MonarchError> {
+        Ok(match self.language(language_id)? {
+            Some(l) => l.initial_state(),
+            None => LineState::null(),
+        })
+    }
+
+    /// Tokenizes one line in a language, as a model does: the classic tokens and the end state. A language with no
+    /// tokenizer gives one empty token, as Monaco's `nullTokenize`, and keeps the state.
+    pub fn tokenize_line(
+        &self,
+        language_id: &str,
+        line: &[u16],
+        has_eol: bool,
+        state: &LineState,
+    ) -> Result<(Vec<Token>, LineState), MonarchError> {
+        match self.language(language_id)? {
+            Some(lexer) => {
+                let r = lexer.tokenize(
+                    self,
+                    line,
+                    has_eol,
+                    state,
+                    DEFAULT_MAX_TOKENIZATION_LINE_LENGTH,
+                )?;
+                Ok((r.tokens, r.end_state))
+            }
+            None => Ok((
+                vec![Token {
+                    offset: 0,
+                    token_type: String::new(),
+                    language: language_id.to_string(),
+                }],
+                state.clone(),
+            )),
+        }
     }
 
     /// `monaco.editor.tokenize(text, languageId)`: per line, the classic tokens.
@@ -1923,6 +1984,9 @@ mod tests {
         let reg = Registry::bundled().unwrap();
         let ok = reg.language("html").unwrap().is_some();
         assert!(ok);
-        assert!(reg.language("freemarker2").unwrap().is_none());
+        assert!(reg.language("freemarker2").unwrap().is_some());
+        assert!(reg.is_registered("json"));
+        assert!(reg.language("json").unwrap().is_none());
+        assert!(!reg.is_registered("no-such-language"));
     }
 }

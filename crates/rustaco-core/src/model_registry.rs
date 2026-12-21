@@ -10,6 +10,12 @@ pub enum RegistryEvent {
     Created(String),
     /// `onWillDisposeModel`, before the model is removed.
     WillDispose(String),
+    /// `onDidChangeModelLanguage`: the URI, and the old and new language ids.
+    LanguageChanged {
+        uri: String,
+        old: String,
+        new: String,
+    },
 }
 
 /// Monaco's `ModelService.createModel` refuses a URI that already has a model.
@@ -29,13 +35,50 @@ impl ModelRegistry {
 
     /// Monaco's `createModel(value, language, uri)`: the model is created and `Created` fires.
     pub fn create(&mut self, uri: &str, text: &str) -> Result<(), DuplicateModel> {
+        self.create_with_language(uri, text, None)
+    }
+
+    /// `createModel(value, language, uri)` with the language id; `None` is `plaintext`.
+    pub fn create_with_language(
+        &mut self,
+        uri: &str,
+        text: &str,
+        language: Option<&str>,
+    ) -> Result<(), DuplicateModel> {
         if self.models.iter().any(|(u, _)| u == uri) {
             return Err(DuplicateModel);
         }
-        self.models
-            .push((uri.to_string(), TextModel::new_units(&units(text))));
+        let mut model = TextModel::new_units(&units(text));
+        if let Some(language) = language {
+            model.set_language_id(language);
+        }
+        self.models.push((uri.to_string(), model));
         self.events.push(RegistryEvent::Created(uri.to_string()));
         Ok(())
+    }
+
+    /// Monaco's `getModel(uri)`, for changes to the model.
+    pub fn get_mut(&mut self, uri: &str) -> Option<&mut TextModel> {
+        self.models
+            .iter_mut()
+            .find(|(u, _)| u == uri)
+            .map(|(_, m)| m)
+    }
+
+    /// Monaco's `setModelLanguage`: fires `LanguageChanged` when the language changes. Returns false when there
+    /// is no such model.
+    pub fn set_language(&mut self, uri: &str, language: &str) -> bool {
+        let Some(model) = self.get_mut(uri) else {
+            return false;
+        };
+        if let Some(old) = model.set_language_id(language) {
+            self.events.push(RegistryEvent::LanguageChanged {
+                uri: uri.to_string(),
+                old,
+                new: language.to_string(),
+            });
+        }
+        true
     }
 
     /// Monaco's `getModel(uri)`.

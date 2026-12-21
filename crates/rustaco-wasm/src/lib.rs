@@ -1397,11 +1397,22 @@ impl RustacoModelRegistry {
 
     /// Monaco's `createModel(value, language, uri)`. Throws when the URI already has a model.
     #[wasm_bindgen(js_name = createModel)]
-    pub fn create_model(&mut self, uri: &str, text: JsString) -> Result<(), JsValue> {
+    pub fn create_model(
+        &mut self,
+        uri: &str,
+        text: JsString,
+        language: Option<String>,
+    ) -> Result<(), JsValue> {
         let text = String::from(text);
-        self.inner.create(uri, &text).map_err(|_| {
-            JsValue::from_str("ModelService: Cannot add model because it already exists!")
-        })
+        self.inner
+            .create_with_language(
+                uri,
+                &text,
+                language.map(|l| registered_or_plaintext(&l)).as_deref(),
+            )
+            .map_err(|_| {
+                JsValue::from_str("ModelService: Cannot add model because it already exists!")
+            })
     }
 
     /// Monaco's `getModel(uri)`: whether a model exists for the URI.
@@ -1428,13 +1439,86 @@ impl RustacoModelRegistry {
         self.inner.dispose(uri)
     }
 
-    /// The registry events since the last call, as `{kind: 'created' | 'willDispose', uri}`.
+    /// Monaco's `model.getLanguageId()`.
+    #[wasm_bindgen(js_name = modelLanguage)]
+    pub fn model_language(&self, uri: &str) -> Option<String> {
+        self.inner.get(uri).map(|m| m.language_id().to_string())
+    }
+
+    /// Monaco's `monaco.editor.setModelLanguage(model, language)`. Returns false when there is no such model.
+    #[wasm_bindgen(js_name = setModelLanguage)]
+    pub fn set_model_language(&mut self, uri: &str, language: &str) -> bool {
+        self.inner
+            .set_language(uri, &registered_or_plaintext(language))
+    }
+
+    /// Monaco's `model.setValue(text)`. Returns false when there is no such model.
+    #[wasm_bindgen(js_name = setModelValue)]
+    pub fn set_model_value(&mut self, uri: &str, text: JsString) -> bool {
+        match self.inner.get_mut(uri) {
+            Some(m) => {
+                m.set_value(&String::from(text));
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Monaco's `model.applyEdits` with one edit: the range from `(startLine, startColumn)` to `(endLine,
+    /// endColumn)`, 1-based, replaced by `text`. Returns false when there is no such model.
+    #[wasm_bindgen(js_name = applyModelEdit)]
+    pub fn apply_model_edit(
+        &mut self,
+        uri: &str,
+        start_line: usize,
+        start_column: usize,
+        end_line: usize,
+        end_column: usize,
+        text: JsString,
+    ) -> Result<bool, JsValue> {
+        let Some(m) = self.inner.get_mut(uri) else {
+            return Ok(false);
+        };
+        let edit = Edit {
+            range: Range::new(
+                Position::new(start_line, start_column),
+                Position::new(end_line, end_column),
+            ),
+            text: String::from(text).encode_utf16().collect(),
+            auto_whitespace: false,
+            force_move_markers: false,
+        };
+        m.apply_edits(&[edit], false, &[])
+            .map_err(|e| JsValue::from_str(&format!("{e:?}")))?;
+        Ok(true)
+    }
+
+    /// Monaco's `model.getLineTokens(lineNumber)`, as the classic tokens `{offset, type, language}`. Tokenizes the
+    /// lines before it as needed. Throws for a line outside the model, or a Monarch definition error.
+    #[wasm_bindgen(js_name = modelLineTokens)]
+    pub fn model_line_tokens(&mut self, uri: &str, line: usize) -> Result<JsValue, JsValue> {
+        let Some(m) = self.inner.get_mut(uri) else {
+            return Err(JsValue::from_str("no such model"));
+        };
+        let tokens = MONARCH
+            .with(|reg| m.line_tokens(reg, line))
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        to_js(&tokens.into_iter().map(TokenDto::from).collect::<Vec<_>>())
+    }
+
+    /// The registry events since the last call, as `{kind, uri}`, with `oldLanguage` and `newLanguage` for
+    /// `languageChanged`.
     #[wasm_bindgen(js_name = takeRegistryEvents)]
     pub fn take_registry_events(&mut self) -> Result<JsValue, JsValue> {
         #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
         struct Dto {
             kind: &'static str,
             uri: String,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            old_language: Option<String>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            new_language: Option<String>,
         }
         let events: Vec<Dto> = self
             .inner
@@ -1444,15 +1528,58 @@ impl RustacoModelRegistry {
                 rustaco_core::model_registry::RegistryEvent::Created(uri) => Dto {
                     kind: "created",
                     uri,
+                    old_language: None,
+                    new_language: None,
                 },
                 rustaco_core::model_registry::RegistryEvent::WillDispose(uri) => Dto {
                     kind: "willDispose",
                     uri,
+                    old_language: None,
+                    new_language: None,
+                },
+                rustaco_core::model_registry::RegistryEvent::LanguageChanged {
+                    uri, old, ..
+                } => Dto {
+                    kind: "languageChanged",
+                    uri,
+                    old_language: Some(old),
+                    new_language: None,
                 },
             })
             .collect();
         to_js(&events)
     }
+}
+
+/// A classic token as `{offset, type, language}`, the shape of Monaco's token objects.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TokenDto {
+    pub offset: usize,
+    #[serde(rename = "type")]
+    pub token_type: String,
+    pub language: String,
+}
+
+impl From<rustaco_core::monarch::Token> for TokenDto {
+    fn from(t: rustaco_core::monarch::Token) -> Self {
+        TokenDto {
+            offset: t.offset,
+            token_type: t.token_type,
+            language: t.language,
+        }
+    }
+}
+
+/// A language id as Monaco's `createById` resolves it: the id when registered, else `plaintext`.
+fn registered_or_plaintext(id: &str) -> String {
+    MONARCH.with(|r| {
+        if r.is_registered(id) {
+            id.to_string()
+        } else {
+            "plaintext".to_string()
+        }
+    })
 }
 
 thread_local! {
@@ -1465,28 +1592,12 @@ thread_local! {
 /// Monarch error message when the definition fails, as Monaco's tokenizer does.
 #[wasm_bindgen(js_name = monarchTokenize)]
 pub fn monarch_tokenize(language_id: &str, text: &str) -> Result<JsValue, JsValue> {
-    #[derive(Serialize)]
-    #[serde(rename_all = "camelCase")]
-    struct TokenDto {
-        offset: usize,
-        #[serde(rename = "type")]
-        token_type: String,
-        language: String,
-    }
     let lines = MONARCH
         .with(|r| r.tokenize_text(language_id, text))
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
     let dto: Vec<Vec<TokenDto>> = lines
         .into_iter()
-        .map(|line| {
-            line.into_iter()
-                .map(|t| TokenDto {
-                    offset: t.offset,
-                    token_type: t.token_type,
-                    language: t.language,
-                })
-                .collect()
-        })
+        .map(|line| line.into_iter().map(TokenDto::from).collect())
         .collect();
     to_js(&dto)
 }
