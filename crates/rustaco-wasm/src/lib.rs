@@ -1326,6 +1326,12 @@ impl RustacoEditor {
 }
 
 /// Monaco's model registry (`editor.createModel`, `getModel`, `getModels`, and the create and dispose events).
+impl Default for RustacoModelRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[wasm_bindgen]
 pub struct RustacoModelRegistry {
     inner: rustaco_core::model_registry::ModelRegistry,
