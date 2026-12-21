@@ -34,7 +34,8 @@
       tabSize: 4, indentSize: 4, insertSpaces: true, scrollBeyondLastLine: false, lineHeight: 19,
     });
     const model = monaco.editor.createModel(c.initial, 'rustaco-conformance');
-    model.updateOptions({ tabSize: 4, insertSpaces: true });
+    // Detected cases keep the options the model detected from its text; the others set them explicitly.
+    if (!c.detectOptions) model.updateOptions({ tabSize: 4, insertSpaces: true, ...(c.modelOptions || {}) });
     editor.setModel(model);
     const initial = { selections: selectionsOf(editor), value: editor.getValue() };
     const steps = [];

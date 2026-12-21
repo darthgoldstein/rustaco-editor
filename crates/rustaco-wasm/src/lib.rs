@@ -1102,8 +1102,7 @@ impl RustacoEditor {
             }
         };
         self.inner
-            .model_mut()
-            .update_options(rustaco_core::model_options::UpdateOptions {
+            .update_model_options(rustaco_core::model_options::UpdateOptions {
                 tab_size: input.tab_size,
                 indent_size,
                 insert_spaces: input.insert_spaces,
@@ -1117,8 +1116,7 @@ impl RustacoEditor {
     #[wasm_bindgen(js_name = detectModelIndentation)]
     pub fn detect_model_indentation(&mut self, default_insert_spaces: bool, default_tab_size: i32) {
         self.inner
-            .model_mut()
-            .detect_indentation(default_insert_spaces, i64::from(default_tab_size));
+            .detect_model_indentation(default_insert_spaces, i64::from(default_tab_size));
     }
 
     #[wasm_bindgen(js_name = takeModelEvents)]

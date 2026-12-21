@@ -40,14 +40,38 @@ impl Editor {
 
     /// `new` for UTF-16 code units, which keeps lone surrogates intact.
     pub fn new_units(text: &[u16]) -> Self {
-        Self {
+        let mut editor = Self {
             model: TextModel::new_units(text),
             cursors: Cursors::default(),
             config: CursorConfig::default(),
             read_only: false,
             prev_op: edit_ops::OpType::Other,
             column_select: None,
-        }
+        };
+        editor.sync_model_options();
+        editor
+    }
+
+    /// Monaco's cursor configuration reads `tabSize`, `indentSize` and `insertSpaces` from the model's options.
+    /// This copies them, so editing follows the model after its options change.
+    pub fn sync_model_options(&mut self) {
+        let o = self.model.options();
+        self.config.tab_size = o.tab_size as usize;
+        self.config.indent_size = o.indent_size as usize;
+        self.config.insert_spaces = o.insert_spaces;
+    }
+
+    /// Monaco's `model.updateOptions`, followed by the cursor configuration update the editor makes.
+    pub fn update_model_options(&mut self, update: crate::model_options::UpdateOptions) {
+        self.model.update_options(update);
+        self.sync_model_options();
+    }
+
+    /// Monaco's `model.detectIndentation`, followed by the cursor configuration update.
+    pub fn detect_model_indentation(&mut self, default_insert_spaces: bool, default_tab_size: i64) {
+        self.model
+            .detect_indentation(default_insert_spaces, default_tab_size);
+        self.sync_model_options();
     }
 
     pub fn model_mut(&mut self) -> &mut TextModel {

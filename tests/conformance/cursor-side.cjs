@@ -10,6 +10,7 @@ const moveLabel = (step) => `cursorMove ${step.to}${step.by ? ' by ' + step.by :
 
 function runCursorCase(c) {
   const e = new RustacoEditor(c.initial);
+  if (!c.detectOptions) e.updateModelOptions({ tabSize: 4, insertSpaces: true, ...(c.modelOptions || {}) });
   // The layout the Monaco harness page uses: a 600 px high editor with a 19 px line height.
   e.setLayout(600, 19);
   if (c.stickyTabStops) e.setStickyTabStops(true);

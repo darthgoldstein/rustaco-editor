@@ -330,8 +330,8 @@ divergences.
      duplicate-URI refusal, `getModel`, `getModels` in creation order, `dispose` with `onWillDisposeModel` before
      removal, and `onDidCreateModel`. Verified by three oracle cases (392/392). Not ported: the language argument of
      `createModel` (the registry always creates plaintext models) and the editor's own model lifecycle.
-   - Milestone 4 still open, listed so that it is not mistaken for done: `ITextModel`'s attach and dispose events, and the editor-side wiring of model
-     options. The language parts (`setModelLanguage`, `onDidChangeModelLanguage`) belong to milestone 5.
+   - Milestone 4 still open, listed so that it is not mistaken for done: `ITextModel`'s attach and dispose events
+     (`onDidChangeAttached`, and `onWillDispose` for a model that is not in the registry). The language parts (`setModelLanguage`, `onDidChangeModelLanguage`) belong to milestone 5.
    - Sticky tab stops, done (`cursor.rs`, `edit_ops.rs`): `AtomicTabMoveOperations.atomicPosition` for the left
      and right directions, `leftPositionAtomicSoftTabs` and `rightPositionAtomicSoftTabs`, and the `stickyTabStops`
      option (`setStickyTabStops` in the wasm API). Left and right moves and delete right honour it, as Monaco's

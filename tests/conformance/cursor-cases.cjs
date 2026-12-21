@@ -753,7 +753,34 @@ stickyCases.push({
     { do: 'cmd', id: 'cursorWordAccessibilityRight' }, { do: 'cmd', id: 'cursorWordAccessibilityLeft' }],
 });
 
-const cursorCases = [...fixed, ...typingCases, ...indentCases, ...historyCases, ...pasteCases, ...columnCases, ...moveCases, ...surrogateCases, ...graphemeCases, ...stickyCases];
+const modelOptionCases = [
+  {
+    name: 'detected tab indentation drives tab and outdent',
+    initial: 'a\n\tb\n\t\tc',
+    detectOptions: true,
+    steps: [{ do: 'select', selections: [[2, 2, 2, 2]] }, { do: 'cmd', id: 'tab' }, { do: 'cmd', id: 'outdent' }, { do: 'cmd', id: 'tab' }, { do: 'type', text: 'x' }],
+  },
+  {
+    name: 'detected two-space indentation drives typing a tab',
+    initial: 'if a:\n  b\n  c\n    d',
+    detectOptions: true,
+    steps: [{ do: 'select', selections: [[2, 4, 2, 4]] }, { do: 'cmd', id: 'tab' }, { do: 'select', selections: [[4, 1, 4, 1]] }, { do: 'cmd', id: 'tab' }],
+  },
+  {
+    name: 'explicit tab size 2 with insert spaces off changes tab stops',
+    initial: 'ab\ncd',
+    modelOptions: { tabSize: 2, insertSpaces: false },
+    steps: [{ do: 'select', selections: [[1, 1, 1, 1]] }, { do: 'cmd', id: 'tab' }, { do: 'cmd', id: 'cursorRight' }, { do: 'cmd', id: 'tab' }],
+  },
+  {
+    name: 'explicit tab size 3 moves over soft tab stops',
+    initial: 'x\n      y',
+    modelOptions: { tabSize: 3, insertSpaces: true },
+    steps: [{ do: 'select', selections: [[2, 7, 2, 7]] }, { do: 'cmd', id: 'cursorLeft' }, { do: 'cmd', id: 'cursorLeft' }, { do: 'cmd', id: 'tab' }],
+  },
+];
+
+const cursorCases = [...fixed, ...modelOptionCases, ...typingCases, ...indentCases, ...historyCases, ...pasteCases, ...columnCases, ...moveCases, ...surrogateCases, ...graphemeCases, ...stickyCases];
 function randomCursorCases(seed, count) {
   const out = [];
   for (let i = 0; i < count; i++) {
