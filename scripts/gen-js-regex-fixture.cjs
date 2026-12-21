@@ -1,0 +1,109 @@
+// Generates tests/fixtures/js-regex/cases.json: random RegExp patterns, flags and subjects, with the result of
+// Node's own RegExp engine for each. The Rust test replays them through rustaco_core::js_regex.
+//
+//   node scripts/gen-js-regex-fixture.cjs [count] [seed]
+const fs = require('node:fs');
+const path = require('node:path');
+
+const count = Number(process.argv[2] || 4000);
+let seed = Number(process.argv[3] || 20260101) >>> 0;
+function rnd() {
+  seed = (seed + 0x6d2b79f5) >>> 0;
+  let t = seed;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+const pick = (xs) => xs[Math.floor(rnd() * xs.length)];
+
+const ATOM_CHARS = ['a', 'b', 'A', 'B', '1', '_', ' ', '.', 'é', '\\n', '\\t', '\\\\', '\\.', '\\(', '\\/', '-', '\\u0041', '\\x62', '\\cJ', '\\0', '😀', '\\u{1F600}', '中'];
+const CLASSES = ['[ab]', '[^a]', '[a-c]', '[A-Z_]', '[\\d-]', '[\\w.]', '[^\\s]', '[a-]', '[\\]]', '[\\b]', '[é-中]', '\\d', '\\D', '\\w', '\\W', '\\s', '\\S', '.'];
+const ASSERTS = ['^', '$', '\\b', '\\B'];
+
+function gen(depth) {
+  const r = rnd();
+  if (depth > 3 || r < 0.35) {
+    const c = rnd();
+    if (c < 0.6) return pick(ATOM_CHARS);
+    if (c < 0.9) return pick(CLASSES);
+    return pick(ASSERTS);
+  }
+  if (r < 0.5) return gen(depth + 1) + gen(depth + 1);
+  if (r < 0.58) return '(' + gen(depth + 1) + '|' + gen(depth + 1) + ')';
+  if (r < 0.66) return '(' + gen(depth + 1) + ')';
+  if (r < 0.7) return '(?:' + gen(depth + 1) + ')';
+  if (r < 0.74) return '(?<n' + Math.floor(rnd() * 3) + '>' + gen(depth + 1) + ')';
+  if (r < 0.78) return '(?=' + gen(depth + 1) + ')';
+  if (r < 0.82) return '(?!' + gen(depth + 1) + ')';
+  if (r < 0.85) return '(?<=' + gen(depth + 1) + ')';
+  if (r < 0.87) return '(?<!' + gen(depth + 1) + ')';
+  if (r < 0.9) return pick(['\\1', '\\2', '\\k<n0>', '\\k<n1>']);
+  // quantified atom
+  const q = pick(['*', '+', '?', '{2}', '{1,3}', '{0,}', '*?', '+?', '??', '{2,}?']);
+  return '(?:' + gen(depth + 1) + ')' + q;
+}
+
+function subject() {
+  const alpha = ['a', 'b', 'A', 'B', '1', '_', ' ', '\n', '\t', '.', 'é', '中', '😀', '-', ']', '('];
+  const n = Math.floor(rnd() * 12);
+  let s = '';
+  for (let i = 0; i < n; i++) s += pick(alpha);
+  return s;
+}
+
+const cases = [];
+let invalid = 0;
+while (cases.length < count) {
+  let pattern = gen(0);
+  if (rnd() < 0.05) pattern = pattern.replace(/^/, pick(['(', ')', '[', '{', '*', '\\']));
+  const flags = pick(['', '', 'i', 'm', 's', 'u', 'im', 'is', 'iu', 'ms', 'su', 'ims']);
+  let re;
+  let anchoredPattern = null;
+  try {
+    re = new RegExp(pattern, flags + 'gd');
+  } catch {
+    invalid++;
+    cases.push({ pattern, flags, input: '', start: 0, expected: null, error: true });
+    continue;
+  }
+  for (let k = 0; k < 3; k++) {
+    const input = subject();
+    // Unicode mode with astral characters: V8 and the spec disagree about searching from positions inside a
+    // surrogate pair. Monarch anchors every rule at the start of a substring, so these cases are anchored at 0.
+    const astral = /[\ud800-\udbff]/.test(input);
+    if (flags.includes('u') && astral) {
+      if (!anchoredPattern) {
+        anchoredPattern = '^(?:' + pattern + ')';
+        re = new RegExp(anchoredPattern, flags + 'gd');
+      }
+      pattern = anchoredPattern;
+    }
+    let start = Math.floor(rnd() * (input.length + 1));
+    // V8 does not back up from the middle of a surrogate pair in every case (a literal emoji pattern does not), so
+    // such starts are not recorded. Monarch always searches from the start of a substring.
+    if (flags.includes('u') && start > 0 && start < input.length && /[\udc00-\udfff]/.test(input[start]) && /[\ud800-\udbff]/.test(input[start - 1])) start -= 1;
+    re.lastIndex = start;
+    const m = re.exec(input);
+    const expected = m === null ? null : {
+      start: m.index,
+      end: m.index + m[0].length,
+      groups: m.indices.slice(1).map((g) => (g === undefined ? null : [g[0], g[1]])),
+    };
+    cases.push({ pattern, flags, input, start, expected, error: false });
+  }
+}
+
+// One case per line, tab-separated: pattern (hex code units), flags, subject (hex code units), start, and the
+// expected result: "ERR" (invalid pattern), "NONE", or "start end" followed by "|" and each group as "s,e" or "-".
+const hex = (str) => { let out = ''; for (let i = 0; i < str.length; i++) out += str.charCodeAt(i).toString(16).padStart(4, '0'); return out; };
+const lines = cases.map((c) => {
+  let exp;
+  if (c.error) exp = 'ERR';
+  else if (c.expected === null) exp = 'NONE';
+  else exp = [c.expected.start, c.expected.end].join(' ') + c.expected.groups.map((g) => '|' + (g ? g.join(',') : '-')).join('');
+  return [hex(c.pattern), c.flags || '-', hex(c.input) || '-', c.start, exp].join('\t');
+});
+const out = path.join(__dirname, '../tests/fixtures/js-regex/cases.txt');
+fs.writeFileSync(out, '# Generated by scripts/gen-js-regex-fixture.cjs from Node RegExp (V8). Do not edit.\n' + lines.join('\n') + '\n');
+fs.rmSync(path.join(__dirname, '../tests/fixtures/js-regex/cases.json'), { force: true });
+console.log(`wrote ${cases.length} cases (${invalid} invalid patterns) to ${out}`);
