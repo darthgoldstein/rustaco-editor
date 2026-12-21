@@ -224,6 +224,36 @@ const cases = [
     steps: [{ do: 'updateOptions', options: { tabSize: 0 } }],
   },
 
+
+  // ---- Marker change events (onDidChangeMarkers) ------------------------
+  {
+    name: 'marker change event fires when markers are set and when they are cleared',
+    initial: 'abc',
+    steps: [
+      { do: 'setMarkers', owner: 'ev', markers: [({ owner: 'ev', message: 'a', severity: 8, ...{ startLineNumber: 1, startColumn: 1 } })] },
+      { do: 'setMarkers', owner: 'ev', markers: [] },
+      { do: 'setMarkers', owner: 'ev', markers: [] },
+    ],
+  },
+  {
+    name: 'removeAllMarkers reports the resource only when the owner had markers',
+    initial: 'abc',
+    steps: [
+      { do: 'removeAllMarkers', owner: 'none' },
+      { do: 'setMarkers', owner: 'own', markers: [({ owner: 'own', message: 'a', severity: 8, ...{ startLineNumber: 1, startColumn: 1 } })] },
+      { do: 'removeAllMarkers', owner: 'own' },
+    ],
+  },
+  {
+    name: 'marker change events for another owner do not hide this one',
+    initial: 'abc',
+    steps: [
+      { do: 'setMarkers', owner: 'p', markers: [({ owner: 'p', message: 'x', severity: 4, ...{ startLineNumber: 1, startColumn: 1 } })] },
+      { do: 'setMarkers', owner: 'q', markers: [({ owner: 'q', message: 'y', severity: 4, ...{ startLineNumber: 1, startColumn: 2 } })] },
+      { do: 'readMarkers' },
+    ],
+  },
+
 ];
 
 // Seeded random cases, so coverage is not limited to hand-written scripts.

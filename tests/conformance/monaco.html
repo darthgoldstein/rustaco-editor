@@ -187,6 +187,8 @@ function summariseOptions(o) {
     const sub = model.onDidChangeContent((e) => pending.push(...e.changes));
     // Model events for the decoration state. Decoration ids are mapped to slots after each step.
     let events = { decorations: [], lineHeight: [], font: [], options: [] };
+    let markerEvents = [];
+    const markerSub = monaco.editor.onDidChangeMarkers((uris) => markerEvents.push(uris.map((u) => u.toString())));
     const eventSubs = [
       model.onDidChangeDecorations((e) => events.decorations.push([e.affectsMinimap, e.affectsOverviewRuler, e.affectsGlyphMargin, e.affectsLineNumber])),
       model.onDidChangeLineHeight((e) => events.lineHeight.push(e.changes.map((c) => [c.decorationId, c.ownerId, c.lineNumber, c.lineHeightMultiplier ?? null]))),
@@ -268,7 +270,10 @@ function summariseOptions(o) {
         const r = model.getDecorationRange(id);
         return r ? [r.startLineNumber, r.startColumn, r.endLineNumber, r.endColumn] : null;
       });
+      // Marker events are delivered on a microtask, so the step's events are read after one tick.
+      await new Promise((r) => setTimeout(r, 0));
       const eventState = {
+        markerChanges: markerEvents,
         // A query can make the bracket-pair part compute its tree, which fires its own decoration event. That part is
         // not ported yet (milestone 5), so the query steps do not record decoration events on either side.
         decorations: step.do === 'query' ? [] : events.decorations,
@@ -277,6 +282,7 @@ function summariseOptions(o) {
         options: events.options,
       };
       events = { decorations: [], lineHeight: [], font: [], options: [] };
+      markerEvents = [];
       steps.push({ step: step.do, threw, changes: normaliseChanges(pending), state: { ...probe(model), decorations, query, markers: markerRead, events: eventState, options: optionsRead, modelOptions: summariseModelOptions(model.getOptions()) } });
     }
     sub.dispose();

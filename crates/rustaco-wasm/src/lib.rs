@@ -951,6 +951,12 @@ impl RustacoEditor {
         self.markers.remove_all(owner);
     }
 
+    /// Monaco's `onDidChangeMarkers`, as the changes since the last call: the changed resources, merged.
+    #[wasm_bindgen(js_name = takeMarkerChanges)]
+    pub fn take_marker_changes(&mut self) -> Result<JsValue, JsValue> {
+        to_js(&self.markers.take_changes())
+    }
+
     /// Monaco's `getModelMarkers(filter)`.
     #[wasm_bindgen(js_name = getModelMarkers)]
     pub fn get_model_markers(&self, filter: JsValue) -> Result<JsValue, JsValue> {

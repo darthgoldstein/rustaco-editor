@@ -303,7 +303,7 @@
    "path": "editor.onDidChangeMarkers",
    "kind": "function",
    "owner": 4,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.getModel",

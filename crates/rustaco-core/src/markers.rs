@@ -60,6 +60,8 @@ struct Entry {
 #[derive(Clone, Debug, Default)]
 pub struct MarkerService {
     entries: Vec<Entry>,
+    /// The resources whose markers changed since the last `take_changes`, in the order they changed.
+    changed: Vec<String>,
 }
 
 /// Monaco's `_toMarker`: a marker without a message is dropped, and the positions are made consistent.
@@ -120,14 +122,31 @@ impl MarkerService {
         is_truncated: bool,
     ) -> bool {
         if markers.is_empty() {
-            return self.remove_entry(owner, resource);
+            let removed = self.remove_entry(owner, resource);
+            if removed {
+                self.changed.push(resource.to_string());
+            }
+            return removed;
         }
         let markers: Vec<Marker> = markers
             .iter()
             .filter_map(|m| to_marker(owner, resource, m))
             .collect();
         self.set_entry(owner, resource, markers, is_truncated);
+        self.changed.push(resource.to_string());
         true
+    }
+
+    /// The resources that changed since the last call, each once, in order. Monaco's `onMarkerChanged` merges
+    /// the changes of one tick into one event, which is this list.
+    pub fn take_changes(&mut self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for r in std::mem::take(&mut self.changed) {
+            if !out.contains(&r) {
+                out.push(r);
+            }
+        }
+        out
     }
 
     /// Monaco's `changeAll(owner, data)`: every entry of `owner` is removed, then `data` is added, grouped by
@@ -167,6 +186,7 @@ impl MarkerService {
         for (resource, markers) in groups {
             self.set_entry(owner, &resource, markers, false);
         }
+        self.changed.extend(changes.iter().cloned());
         changes
     }
 
