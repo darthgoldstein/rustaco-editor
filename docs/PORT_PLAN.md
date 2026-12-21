@@ -480,6 +480,24 @@ Deliberate differences in `piece_tree.rs`, each of which does not change any res
 
 ## 10. Next step
 
+Re-scoped (approved): the view-dependent cursor moves (wrapped-line, folded-line and viewport moves) move to
+milestone 6, which owns the view model they need. Search (`findMatches*`), snapshots and `getNearestChunk` move
+to milestone 2. Milestones 0 to 4 are closed when their remaining gates are met: electric characters, typing
+interceptors, enter rules and the nine partly ported model declarations (milestones 3 and 4), and milestone 1's
+open items once milestone 2 ports search, snapshots and `getNearestChunk`. Until those land, the statuses below
+are the record.
+
+Previously: milestones 0, 1 and 2 had their gates met. Milestone 1 kept search, snapshots and `getNearestChunk` open, and
+those belong to milestones 2 and 7. Milestone 3 is complete apart from its deferred items, and each of those is
+blocked by a later milestone: electric characters by tokenisation (milestone 5), viewport, wrapped and folded
+moves by the view model (milestone 6), and the typing interceptors and enter rules by language configuration.
+The harness keeps the blocked behaviour out by using a language without electric characters, and that has to be
+lifted when each item is ported. The web client's `executeEdits` now joins the open undo element, as Monaco's `editor.executeEdits` does
+(`pushEditOperations` without a stop). The browser e2e tests pass, but they do not check undo grouping, so that
+has no UI-level test yet. The next milestone to start is
+milestone 4 (models and API), with milestone 5 (tokenisation) after it.
+
+
 Milestones 0, 1 and 2 have their gates met. Milestone 1 keeps search, snapshots and `getNearestChunk` open, and
 those belong to milestones 2 and 7. Milestone 3 is complete apart from its deferred items, and each of those is
 blocked by a later milestone: electric characters by tokenisation (milestone 5), viewport, wrapped and folded
