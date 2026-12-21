@@ -70,7 +70,7 @@ function loadModule(file) {
   }
   const sandbox = { __imports: imports, __exports: null };
   const body = [...names].map((n) => `${JSON.stringify(n)}: typeof ${n} !== 'undefined' ? ${n} : undefined`).join(', ');
-  const code = 'const languages = new Proxy({}, { get: () => () => undefined });\n' + bindings.join('\n') + '\n' + src +
+  const code = 'const languages = new Proxy({ IndentAction: { None: 0, Indent: 1, IndentOutdent: 2, Outdent: 3 } }, { get: (t, k) => (k in t ? t[k] : () => undefined) });\n' + bindings.join('\n') + '\n' + src +
     `\n__exports = { ${body} };`;
   vm.runInNewContext(code, sandbox);
   moduleCache.set(file, sandbox.__exports);
