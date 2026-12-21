@@ -1,0 +1,40 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Monaco search conformance page</title>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script>
+  // Search conformance, Monaco side: model.findMatches, findNextMatch and findPreviousMatch on a model, for a list
+  // of operations, with each match as [startLine, startColumn, endLine, endColumn] and its captures.
+  window.ready = new Promise((resolve) => {
+    require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+    require(['vs/editor/editor.main'], () => resolve());
+  });
+  const flat = (m) => ({
+    range: [m.range.startLineNumber, m.range.startColumn, m.range.endLineNumber, m.range.endColumn],
+    matches: m.matches === null || m.matches === undefined ? null : m.matches.map((g) => (g === undefined ? null : g)),
+  });
+  window.runSearchCase = async function (c) {
+    await window.ready;
+    const monaco = window.monaco;
+    const model = monaco.editor.createModel(c.text, 'plaintext', monaco.Uri.parse(c.resource));
+    const results = [];
+    try {
+      for (const op of c.ops) {
+        if (op.op === 'findMatches') {
+          const scopes = op.scopes ? op.scopes.map((q) => new monaco.Range(q[0], q[1], q[2], q[3])) : null;
+          const found = model.findMatches(op.search, scopes, op.isRegex, op.matchCase, op.wordSeparators, op.capture, op.limit);
+          results.push(found.map(flat));
+        } else {
+          const pos = { lineNumber: op.line, column: op.column };
+          const found = op.op === 'next'
+            ? model.findNextMatch(op.search, pos, op.isRegex, op.matchCase, op.wordSeparators, op.capture)
+            : model.findPreviousMatch(op.search, pos, op.isRegex, op.matchCase, op.wordSeparators, op.capture);
+          results.push(found ? flat(found) : null);
+        }
+      }
+    } finally {
+      model.dispose();
+    }
+    return results;
+  };
+</script>

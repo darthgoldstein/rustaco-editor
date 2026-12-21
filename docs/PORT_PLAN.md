@@ -480,6 +480,16 @@ Deliberate differences in `piece_tree.rs`, each of which does not change any res
 
 ## 10. Next step
 
+Search is ported: `findMatches`, `findNextMatch` and `findPreviousMatch` in `text_search.rs`, with the piece tree's
+line-by-line walk (`findMatchesLineByLine`, `findMatchesInNode`) in `piece_tree.rs`. `tests/conformance/search-run.cjs`
+compares them with Monaco on a fixed-seed corpus: 1402 of 1402 operations on the default corpus and 10,544 of 10,544
+on a 3000-case run, including CRLF models, surrogate pairs, scoped ranges, captures and word separators. Two Monaco
+behaviours are reproduced and not approximated: the piece tree searches the raw buffer inside one node (so a plain
+`\r` matches across a CRLF break), and `findNextMatch` and `findPreviousMatch` first validate the start position,
+moving it out of a surrogate pair. Still open: `createSnapshot` and `getNearestChunk` (milestone 2), and in
+`js_regex`, ignore-case property classes use the single-character case variants and a small table of multi-character
+simple folds (`ß`/`ẞ`, `s`/`ſ`), not the full case-folding table; the harness does not yet exercise that gap.
+
 Re-scoped (approved): the view-dependent cursor moves (wrapped-line, folded-line and viewport moves) move to
 milestone 6, which owns the view model they need. Search (`findMatches*`), snapshots and `getNearestChunk` move
 to milestone 2. Milestones 0 to 4 are closed when their remaining gates are met: electric characters, typing

@@ -252,6 +252,25 @@ impl TextModel {
         &self.applied_sources
     }
 
+    /// Monaco's `TextModel.findMatchesLineByLine`: the piece tree's own walk over the raw buffer.
+    pub(crate) fn find_matches_line_by_line(
+        &self,
+        range: Range,
+        data: &crate::text_search::SearchData,
+        capture: bool,
+        limit: usize,
+    ) -> Vec<crate::text_search::FindMatch> {
+        self.tree.find_matches_line_by_line(
+            range.start.line as i64,
+            range.start.column as i64,
+            range.end.line as i64,
+            range.end.column as i64,
+            data,
+            capture,
+            limit,
+        )
+    }
+
     pub fn line_count(&self) -> usize {
         self.tree.line_count() as usize
     }

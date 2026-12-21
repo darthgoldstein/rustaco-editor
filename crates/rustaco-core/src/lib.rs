@@ -26,6 +26,7 @@ mod paste;
 mod piece_tree;
 mod position;
 mod text_change;
+pub mod text_search;
 mod tracking;
 mod unicode_props;
 mod word;

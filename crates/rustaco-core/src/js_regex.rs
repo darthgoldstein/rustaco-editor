@@ -1352,12 +1352,57 @@ impl<'a> Matcher<'a> {
                 ClassItem::Digit(pos) => is_digit(cp) == *pos,
                 ClassItem::Word(pos) => is_word(cp, flags) == *pos,
                 ClassItem::Space(pos) => is_space(cp) == *pos,
-                // Approximation: the members are not canonicalized, so a letter's case variant may not match.
-                ClassItem::Property(table, pos) => in_table(table, cp) == *pos,
+                // A member of the property whose canonical form is the input's: one of the input's case variants.
+                ClassItem::Property(table, pos) => case_variants(cp)
+                    .into_iter()
+                    .any(|c| in_table(table, c) == *pos),
             });
         }
         found != negated
     }
+}
+
+/// The input and its single-character case variants. Under ignore-case, a member of a set matches the input when
+/// the two have the same canonical form, which for the common letters is one of these variants.
+fn case_variants(cp: u32) -> Vec<u32> {
+    let mut out = vec![cp];
+    let Some(ch) = char::from_u32(cp) else {
+        return out;
+    };
+    let single = |it: &mut dyn Iterator<Item = char>| {
+        let v: Vec<char> = it.collect();
+        if v.len() == 1 {
+            Some(v[0] as u32)
+        } else {
+            None
+        }
+    };
+    let lower = single(&mut ch.to_lowercase());
+    let upper = single(&mut ch.to_uppercase());
+    for v in [lower, upper].into_iter().flatten() {
+        if !out.contains(&v) {
+            out.push(v);
+        }
+    }
+    // Simple case folding pairs that the single-character mappings above do not reach.
+    let extra: &[u32] = match cp {
+        0xDF | 0x1E9E => &[0xDF, 0x1E9E],
+        0x73 | 0x53 | 0x17F => &[0x73, 0x53, 0x17F],
+        _ => &[],
+    };
+    for &v in extra {
+        if !out.contains(&v) {
+            out.push(v);
+        }
+    }
+    if let Some(u) = upper.and_then(char::from_u32) {
+        if let Some(l) = single(&mut u.to_lowercase()) {
+            if !out.contains(&l) {
+                out.push(l);
+            }
+        }
+    }
+    out
 }
 
 fn is_line_terminator(c: u32) -> bool {

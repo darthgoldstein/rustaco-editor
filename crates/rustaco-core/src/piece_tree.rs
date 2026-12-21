@@ -1936,3 +1936,226 @@ fn strip_trailing_break(mut text: Vec<u16>) -> Vec<u16> {
 pub fn cmp_cursor(a: Cursor, b: Cursor) -> Ordering {
     (a.line, a.column).cmp(&(b.line, b.column))
 }
+
+// Monaco's `findMatchesLineByLine`, `findMatchesInNode` and `_findMatchesInLine` on the piece tree (pieceTreeBase.js).
+impl PieceTree {
+    /// Searches a range of 1-based line and column positions, as the piece tree does. Inside one node the
+    /// search runs on the raw buffer, so a pattern can match across a line break; across nodes it is per line.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn find_matches_line_by_line(
+        &self,
+        sl: i64,
+        sc: i64,
+        el: i64,
+        ec: i64,
+        data: &crate::text_search::SearchData,
+        capture: bool,
+        limit: usize,
+    ) -> Vec<crate::text_search::FindMatch> {
+        use crate::text_search::{find_in_line, Searcher};
+        let mut result = Vec::new();
+        let mut searcher = Searcher::new(data);
+        let Some(start_pos) = self.node_at2(sl, sc) else {
+            return result;
+        };
+        let Some(end_pos) = self.node_at2(el, ec) else {
+            return result;
+        };
+        let mut start = self.position_in_buffer(start_pos.node, start_pos.remainder);
+        let end = self.position_in_buffer(end_pos.node, end_pos.remainder);
+        if start_pos.node == end_pos.node {
+            self.find_matches_in_node(
+                start_pos.node,
+                &mut searcher,
+                sl,
+                sc,
+                start,
+                end,
+                data,
+                capture,
+                limit,
+                &mut result,
+            );
+            return result;
+        }
+        let mut start_line_number = sl;
+        let mut current_node = start_pos.node;
+        while current_node != end_pos.node {
+            let piece = self.nodes[current_node].piece;
+            let line_break_cnt = self.get_line_feed_cnt(piece.buffer_index, start, piece.end);
+            if line_break_cnt >= 1 {
+                let line_starts = &self.buffers[piece.buffer_index].line_starts;
+                let start_offset_in_buffer = self.offset_in_buffer(piece.buffer_index, piece.start);
+                let next_line_start_offset = line_starts[(start.line + line_break_cnt) as usize];
+                let start_column = if start_line_number == sl { sc } else { 1 };
+                let node_end = self.position_in_buffer(
+                    current_node,
+                    next_line_start_offset - start_offset_in_buffer,
+                );
+                self.find_matches_in_node(
+                    current_node,
+                    &mut searcher,
+                    start_line_number,
+                    start_column,
+                    start,
+                    node_end,
+                    data,
+                    capture,
+                    limit,
+                    &mut result,
+                );
+                if result.len() >= limit {
+                    return result;
+                }
+                start_line_number += line_break_cnt;
+            }
+            let start_column = if start_line_number == sl { sc - 1 } else { 0 };
+            if start_line_number == el {
+                let text = js_substring(
+                    &self.get_line_content(start_line_number),
+                    start_column,
+                    ec - 1,
+                );
+                find_in_line(
+                    data,
+                    &mut searcher,
+                    &text,
+                    (el) as usize,
+                    (start_column) as usize,
+                    &mut result,
+                    capture,
+                    limit,
+                );
+                return result;
+            }
+            let text = js_substr_from(&self.get_line_content(start_line_number), start_column);
+            find_in_line(
+                data,
+                &mut searcher,
+                &text,
+                (start_line_number) as usize,
+                (start_column) as usize,
+                &mut result,
+                capture,
+                limit,
+            );
+            if result.len() >= limit {
+                return result;
+            }
+            start_line_number += 1;
+            let next = self
+                .node_at2(start_line_number, 1)
+                .expect("line within the document");
+            current_node = next.node;
+            start = self.position_in_buffer(next.node, next.remainder);
+        }
+        if start_line_number == el {
+            let start_column = if start_line_number == sl { sc - 1 } else { 0 };
+            let text = js_substring(
+                &self.get_line_content(start_line_number),
+                start_column,
+                ec - 1,
+            );
+            find_in_line(
+                data,
+                &mut searcher,
+                &text,
+                (el) as usize,
+                (start_column) as usize,
+                &mut result,
+                capture,
+                limit,
+            );
+            return result;
+        }
+        let start_column = if start_line_number == sl { sc } else { 1 };
+        self.find_matches_in_node(
+            end_pos.node,
+            &mut searcher,
+            start_line_number,
+            start_column,
+            start,
+            end,
+            data,
+            capture,
+            limit,
+            &mut result,
+        );
+        result
+    }
+
+    /// `findMatchesInNode`: the matches of a search over one piece, with the buffer text from its start.
+    #[allow(clippy::too_many_arguments)]
+    fn find_matches_in_node(
+        &self,
+        node: usize,
+        searcher: &mut crate::text_search::Searcher<'_>,
+        start_line_number: i64,
+        start_column: i64,
+        start_cursor: Cursor,
+        end_cursor: Cursor,
+        data: &crate::text_search::SearchData,
+        capture: bool,
+        limit: usize,
+        result: &mut Vec<crate::text_search::FindMatch>,
+    ) {
+        use crate::position::{Position, Range};
+        use crate::text_search::create_find_match;
+        let piece = self.nodes[node].piece;
+        let buffer_index = piece.buffer_index;
+        let start_offset_in_buffer = self.offset_in_buffer(buffer_index, piece.start);
+        let start = self.offset_in_buffer(buffer_index, start_cursor);
+        let end = self.offset_in_buffer(buffer_index, end_cursor);
+        // With word separators the search is limited to [start, end); otherwise it runs on the whole buffer.
+        let has_separators = data.word_separators.is_some();
+        let (search_text, base): (Vec<u16>, i64) = if has_separators {
+            (
+                self.buffers[buffer_index].buffer[start as usize..end as usize].to_vec(),
+                start,
+            )
+        } else {
+            (self.buffers[buffer_index].buffer.clone(), 0)
+        };
+        searcher.reset(if has_separators { 0 } else { start as usize });
+        while let Some(m) = searcher.next(&search_text) {
+            let index = m.start as i64 + base;
+            if index >= end {
+                return;
+            }
+            let ret = self.position_in_buffer(node, index - start_offset_in_buffer);
+            let line_feed_cnt = self.get_line_feed_cnt(buffer_index, start_cursor, ret);
+            let ret_start_column = if ret.line == start_cursor.line {
+                ret.column - start_cursor.column + start_column
+            } else {
+                ret.column + 1
+            };
+            let len = (m.end - m.start) as i64;
+            let ret_end_column = ret_start_column + len;
+            let line = start_line_number + line_feed_cnt;
+            let range = Range::new(
+                Position::new(line as usize, ret_start_column as usize),
+                Position::new(line as usize, ret_end_column as usize),
+            );
+            result.push(create_find_match(range, &m, &search_text, capture));
+            if index + len >= end {
+                return;
+            }
+            if result.len() >= limit {
+                return;
+            }
+        }
+    }
+}
+
+/// JavaScript's `substring(from, to)`: clamped to the text, with the arguments swapped if out of order.
+fn js_substring(s: &[u16], from: i64, to: i64) -> Vec<u16> {
+    let len = s.len() as i64;
+    let (a, b) = (from.clamp(0, len), to.clamp(0, len));
+    let (a, b) = if a > b { (b, a) } else { (a, b) };
+    s[a as usize..b as usize].to_vec()
+}
+
+/// JavaScript's `substr(from)`: from the index to the end.
+fn js_substr_from(s: &[u16], from: i64) -> Vec<u16> {
+    s[from.clamp(0, s.len() as i64) as usize..].to_vec()
+}

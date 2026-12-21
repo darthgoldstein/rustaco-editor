@@ -620,6 +620,14 @@ fn to_js<T: Serialize>(value: &T) -> Result<JsValue, JsValue> {
     serde_wasm_bindgen::to_value(value).map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
+/// Like `to_js`, but an absent value (an `Option` that is `None`) is `null`, as Monaco's search results have it.
+fn to_js_nulls<T: Serialize>(value: &T) -> Result<JsValue, JsValue> {
+    let ser = serde_wasm_bindgen::Serializer::new().serialize_missing_as_null(true);
+    value
+        .serialize(&ser)
+        .map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
 fn from_js<T: serde::de::DeserializeOwned>(value: JsValue) -> Result<T, JsValue> {
     serde_wasm_bindgen::from_value(value).map_err(|e| JsValue::from_str(&e.to_string()))
 }
@@ -1506,6 +1514,88 @@ impl RustacoModelRegistry {
         to_js(&tokens.into_iter().map(TokenDto::from).collect::<Vec<_>>())
     }
 
+    /// Monaco's `model.findMatches(search, scopes, isRegex, matchCase, wordSeparators, captureMatches, limit)`.
+    /// `scopes` is a flat list of `[startLine, startColumn, endLine, endColumn]` quadruples, or empty for the
+    /// whole model. Each match is `{range: [sl, sc, el, ec], matches: string[] | null}`.
+    #[wasm_bindgen(js_name = findMatches)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn find_matches(
+        &self,
+        uri: &str,
+        search: &str,
+        is_regex: bool,
+        match_case: bool,
+        word_separators: Option<String>,
+        scopes: Vec<u32>,
+        capture: bool,
+        limit: u32,
+    ) -> Result<JsValue, JsValue> {
+        let Some(m) = self.inner.get(uri) else {
+            return Err(JsValue::from_str("no such model"));
+        };
+        let params = search_params(search, is_regex, match_case, word_separators);
+        let scopes = (!scopes.is_empty()).then(|| {
+            scopes
+                .chunks(4)
+                .map(|q| {
+                    rustaco_core::Range::new(
+                        rustaco_core::Position::new(q[0] as usize, q[1] as usize),
+                        rustaco_core::Position::new(q[2] as usize, q[3] as usize),
+                    )
+                })
+                .collect()
+        });
+        let found =
+            rustaco_core::text_search::find_matches(m, &params, scopes, capture, limit as usize);
+        to_js_nulls(&found.into_iter().map(search_dto).collect::<Vec<_>>())
+    }
+
+    /// Monaco's `model.findNextMatch(search, position, isRegex, matchCase, wordSeparators, captureMatches)`.
+    #[allow(clippy::too_many_arguments)]
+    #[wasm_bindgen(js_name = findNextMatch)]
+    pub fn find_next_match(
+        &self,
+        uri: &str,
+        search: &str,
+        line: u32,
+        column: u32,
+        is_regex: bool,
+        match_case: bool,
+        word_separators: Option<String>,
+        capture: bool,
+    ) -> Result<JsValue, JsValue> {
+        let Some(m) = self.inner.get(uri) else {
+            return Err(JsValue::from_str("no such model"));
+        };
+        let params = search_params(search, is_regex, match_case, word_separators);
+        let at = rustaco_core::Position::new(line as usize, column as usize);
+        let found = rustaco_core::text_search::find_next_match(m, &params, at, capture);
+        to_js_nulls(&found.map(search_dto))
+    }
+
+    /// Monaco's `model.findPreviousMatch(search, position, isRegex, matchCase, wordSeparators, captureMatches)`.
+    #[allow(clippy::too_many_arguments)]
+    #[wasm_bindgen(js_name = findPreviousMatch)]
+    pub fn find_previous_match(
+        &self,
+        uri: &str,
+        search: &str,
+        line: u32,
+        column: u32,
+        is_regex: bool,
+        match_case: bool,
+        word_separators: Option<String>,
+        capture: bool,
+    ) -> Result<JsValue, JsValue> {
+        let Some(m) = self.inner.get(uri) else {
+            return Err(JsValue::from_str("no such model"));
+        };
+        let params = search_params(search, is_regex, match_case, word_separators);
+        let at = rustaco_core::Position::new(line as usize, column as usize);
+        let found = rustaco_core::text_search::find_previous_match(m, &params, at, capture);
+        to_js_nulls(&found.map(search_dto))
+    }
+
     /// The registry events since the last call, as `{kind, uri}`, with `oldLanguage` and `newLanguage` for
     /// `languageChanged`.
     #[wasm_bindgen(js_name = takeRegistryEvents)]
@@ -1600,4 +1690,42 @@ pub fn monarch_tokenize(language_id: &str, text: &str) -> Result<JsValue, JsValu
         .map(|line| line.into_iter().map(TokenDto::from).collect())
         .collect();
     to_js(&dto)
+}
+
+/// The search parameters from the JavaScript arguments.
+fn search_params(
+    search: &str,
+    is_regex: bool,
+    match_case: bool,
+    word_separators: Option<String>,
+) -> rustaco_core::text_search::SearchParams {
+    rustaco_core::text_search::SearchParams {
+        search_string: search.encode_utf16().collect(),
+        is_regex,
+        match_case,
+        word_separators,
+    }
+}
+
+/// A found match as the JavaScript side reads it: its range as a quadruple, and its captures as strings.
+#[derive(Serialize)]
+struct SearchDto {
+    range: [usize; 4],
+    matches: Option<Vec<Option<String>>>,
+}
+
+fn search_dto(f: rustaco_core::text_search::FindMatch) -> SearchDto {
+    SearchDto {
+        range: [
+            f.range.start.line,
+            f.range.start.column,
+            f.range.end.line,
+            f.range.end.column,
+        ],
+        matches: f.matches.map(|list| {
+            list.into_iter()
+                .map(|g| g.map(|units| String::from_utf16_lossy(&units)))
+                .collect()
+        }),
+    }
 }

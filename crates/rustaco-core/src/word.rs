@@ -55,6 +55,11 @@ impl WordSeparators {
         }
     }
 
+    /// Whether a code unit is a regular word character: neither whitespace nor a separator.
+    pub(crate) fn is_regular(&self, code: u16) -> bool {
+        matches!(self.class(code), CharClass::Regular)
+    }
+
     fn class(&self, code: u16) -> CharClass {
         if code == 32 || code == 9 {
             CharClass::Whitespace
