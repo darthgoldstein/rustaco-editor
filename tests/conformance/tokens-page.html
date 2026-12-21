@@ -1,0 +1,29 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Monaco tokens conformance page</title>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script>
+  // Tokens conformance, Monaco side: monaco.editor.tokenize, the classic per-line tokens of each Monarch language.
+  window.ready = new Promise((resolve) => {
+    require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+    require(['vs/editor/editor.main'], () => resolve());
+  });
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // Monaco loads a language's tokenizer asynchronously; the first call starts the load, so the harness warms up.
+  window.warmUp = async function (languageIds, rounds) {
+    await window.ready;
+    for (let r = 0; r < rounds; r++) {
+      for (const id of languageIds) monaco.editor.tokenize('warm up\n', id);
+      await sleep(400);
+    }
+  };
+  window.tokenizeCase = async function (languageId, text) {
+    await window.ready;
+    try {
+      const lines = monaco.editor.tokenize(text, languageId);
+      return { lines: lines.map((line) => line.map((t) => ({ offset: t.offset, type: t.type, language: t.language }))) };
+    } catch (e) {
+      return { threw: true, message: String(e && e.message) };
+    }
+  };
+</script>

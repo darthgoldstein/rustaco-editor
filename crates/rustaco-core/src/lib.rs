@@ -26,6 +26,7 @@ mod piece_tree;
 mod position;
 mod text_change;
 mod tracking;
+mod unicode_props;
 mod word;
 
 pub use column_select::ColumnMove;

@@ -1,6 +1,6 @@
 // Exports the Monarch language definitions shipped in monaco-editor 0.58.0 (esm/vs/languages/definitions) to JSON,
 // for the Rust Monarch port. Regular expressions are written as {"$re": source, "flags": flags}. Each entry is
-// { id, language, conf }, read from the definition module named by the register.js loader.
+// { id, aliases, mimetypes, language, conf }, read from the definition module named by the register.js loader.
 //
 //   node scripts/gen-monarch-definitions.cjs
 const fs = require('node:fs');
@@ -14,7 +14,8 @@ const entries = [];
 const skipped = [];
 
 function encode(value, where, problems) {
-  if (value instanceof RegExp) return { $re: value.source, flags: value.flags };
+  // The definitions run in a separate VM realm, so a RegExp there fails `instanceof RegExp`.
+  if (Object.prototype.toString.call(value) === '[object RegExp]') return { $re: value.source, flags: value.flags };
   if (typeof value === 'function') { problems.push(where); return null; }
   if (Array.isArray(value)) return value.map((v, i) => encode(v, `${where}[${i}]`, problems));
   if (value && typeof value === 'object') {
@@ -73,7 +74,18 @@ for (const folder of folders.sort()) {
     skipped.push(`${id}: functions at ${problems.join(', ')}`);
     continue;
   }
-  entries.push({ id, language, conf: sandbox.__out.conf ? encode(sandbox.__out.conf, id, []) : null });
+  // The registration's names: `aliases` match a language by name, `mimetypes` by MIME type (see languagesRegistry).
+  const literal = (key) => {
+    const m = new RegExp(key + ':\\s*(\\[[^\\]]*\\])').exec(reg);
+    return m ? vm.runInNewContext(m[1]) : [];
+  };
+  entries.push({
+    id,
+    aliases: literal('aliases'),
+    mimetypes: literal('mimetypes'),
+    language,
+    conf: sandbox.__out.conf ? encode(sandbox.__out.conf, id, []) : null,
+  });
 }
 
 fs.mkdirSync(path.dirname(out), { recursive: true });

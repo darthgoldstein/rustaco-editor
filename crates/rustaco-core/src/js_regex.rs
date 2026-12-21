@@ -67,6 +67,40 @@ enum ClassItem {
     Digit(bool),
     Word(bool),
     Space(bool),
+    /// `\p{...}` (true) or `\P{...}` (false): membership in a table of code point ranges.
+    Property(&'static [(u32, u32)], bool),
+}
+
+/// The table of a `\p{name}` property: a binary property, or a general category by its name or with the
+/// `General_Category=` or `gc=` prefix. Scripts and other properties are not supported.
+fn property_table(name: &str) -> Option<&'static [(u32, u32)]> {
+    use crate::unicode_props::{GENERAL_CATEGORY_NAMES, PROPERTIES};
+    let (gc_only, bare) = match name
+        .strip_prefix("General_Category=")
+        .or_else(|| name.strip_prefix("gc="))
+    {
+        Some(v) => (true, v),
+        None => (false, name),
+    };
+    if gc_only && !GENERAL_CATEGORY_NAMES.contains(&bare) {
+        return None;
+    }
+    PROPERTIES.iter().find(|(n, _)| *n == bare).map(|(_, t)| *t)
+}
+
+/// Whether a code point is in a sorted table of inclusive ranges.
+fn in_table(table: &[(u32, u32)], c: u32) -> bool {
+    table
+        .binary_search_by(|&(lo, hi)| {
+            if hi < c {
+                std::cmp::Ordering::Less
+            } else if lo > c {
+                std::cmp::Ordering::Greater
+            } else {
+                std::cmp::Ordering::Equal
+            }
+        })
+        .is_ok()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -517,6 +551,29 @@ impl Parser {
         let Some(c) = self.peek().and_then(char::from_u32) else {
             return Ok(None);
         };
+        if (c == 'p' || c == 'P') && self.flags.unicode {
+            self.pos += 1;
+            if self.peek() != Some('{' as u32) {
+                return Err(RegexError("Invalid property name".to_string()));
+            }
+            let start = self.pos + 1;
+            let mut end = start;
+            while self.src.get(end).is_some_and(|&ch| ch != '}' as u32) {
+                end += 1;
+            }
+            if self.src.get(end).is_none() {
+                return Err(RegexError("Invalid property name".to_string()));
+            }
+            let name: String = self.src[start..end]
+                .iter()
+                .filter_map(|&ch| char::from_u32(ch))
+                .collect();
+            self.pos = end + 1;
+            let Some(table) = property_table(&name) else {
+                return Err(RegexError("Invalid property name".to_string()));
+            };
+            return Ok(Some(ClassItem::Property(table, c == 'p')));
+        }
         let item = match c {
             'd' => ClassItem::Digit(true),
             'D' => ClassItem::Digit(false),
@@ -1282,6 +1339,7 @@ impl<'a> Matcher<'a> {
                 ClassItem::Digit(pos) => is_digit(c) == *pos,
                 ClassItem::Word(pos) => is_word(c, flags) == *pos,
                 ClassItem::Space(pos) => is_space(c) == *pos,
+                ClassItem::Property(table, pos) => in_table(table, c) == *pos,
             })
         };
         let mut found = hit(cp);
@@ -1294,6 +1352,8 @@ impl<'a> Matcher<'a> {
                 ClassItem::Digit(pos) => is_digit(cp) == *pos,
                 ClassItem::Word(pos) => is_word(cp, flags) == *pos,
                 ClassItem::Space(pos) => is_space(cp) == *pos,
+                // Approximation: the members are not canonicalized, so a letter's case variant may not match.
+                ClassItem::Property(table, pos) => in_table(table, cp) == *pos,
             });
         }
         found != negated

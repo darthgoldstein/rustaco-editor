@@ -1454,3 +1454,39 @@ impl RustacoModelRegistry {
         to_js(&events)
     }
 }
+
+thread_local! {
+    /// The Monarch languages of monaco-editor 0.58.0, compiled on first use.
+    static MONARCH: rustaco_core::monarch::Registry =
+        rustaco_core::monarch::Registry::bundled().expect("the bundled Monarch definitions load");
+}
+
+/// `monaco.editor.tokenize(text, languageId)`: one array of `{offset, type, language}` per line. Throws the
+/// Monarch error message when the definition fails, as Monaco's tokenizer does.
+#[wasm_bindgen(js_name = monarchTokenize)]
+pub fn monarch_tokenize(language_id: &str, text: &str) -> Result<JsValue, JsValue> {
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct TokenDto {
+        offset: usize,
+        #[serde(rename = "type")]
+        token_type: String,
+        language: String,
+    }
+    let lines = MONARCH
+        .with(|r| r.tokenize_text(language_id, text))
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let dto: Vec<Vec<TokenDto>> = lines
+        .into_iter()
+        .map(|line| {
+            line.into_iter()
+                .map(|t| TokenDto {
+                    offset: t.offset,
+                    token_type: t.token_type,
+                    language: t.language,
+                })
+                .collect()
+        })
+        .collect();
+    to_js(&dto)
+}

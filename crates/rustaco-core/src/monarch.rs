@@ -129,21 +129,6 @@ fn substitute_matches(
     let mut i = 0;
     while i < chars.len() {
         if chars[i] != '$' || i + 1 >= chars.len() {
-            if chars[i] == '@' {
-                // An `@attr` reference, with \w+ after the '@'.
-                let mut j = i + 1;
-                while j < chars.len() && is_word_char(chars[j]) {
-                    j += 1;
-                }
-                if j > i + 1 {
-                    let attr: String = chars[i + 1..j].iter().collect();
-                    if let Some(v) = lexer.attr_string(&attr) {
-                        out.push_str(&v);
-                    }
-                    i = j;
-                    continue;
-                }
-            }
             out.push(chars[i]);
             i += 1;
             continue;
@@ -157,6 +142,24 @@ fn substitute_matches(
             '#' => {
                 out.push_str(&fix_case(lexer, &String::from_utf16_lossy(id)));
                 i += 2;
+            }
+            '@' => {
+                // `$@attr`: a string attribute of the lexer. An unknown attribute, or no word after the '@', gives
+                // nothing for the attribute form; without a word the '$' stays as it is.
+                let mut j = i + 2;
+                while j < chars.len() && is_word_char(chars[j]) {
+                    j += 1;
+                }
+                if j > i + 2 {
+                    let attr: String = chars[i + 2..j].iter().collect();
+                    if let Some(v) = lexer.attr_string(&attr) {
+                        out.push_str(&v);
+                    }
+                    i = j;
+                } else {
+                    out.push('$');
+                    i += 1;
+                }
             }
             '0'..='9' => {
                 // \d\d? : one or two digits.
@@ -264,7 +267,8 @@ type Matches = Vec<Option<Vec<u16>>>;
 
 /// A compiled rule regular expression. A pattern with `$Sn` is built for each state, as `resolveRegex` does.
 enum RuleRegex {
-    Static(Regex),
+    /// The compiled regex and its full source (`^(?:...)`), which the embedded-language search reads.
+    Static(Regex, String),
     /// The expanded source, and the flags; compiled for the state at match time.
     Dynamic {
         source: String,
@@ -338,7 +342,7 @@ fn compile_regexp(
         });
     }
     match Regex::new(&s.encode_utf16().collect::<Vec<u16>>(), &flags) {
-        Ok(re) => Ok(RuleRegex::Static(re)),
+        Ok(re) => Ok(RuleRegex::Static(re, s.clone())),
         Err(e) => err(lexer, &format!("{e} in rule: {rule_name}")),
     }
 }
@@ -355,7 +359,7 @@ impl RuleRegex {
     /// `resolveRegex(state)`: the regex for a state. Static regexes are returned as they are.
     fn resolve(&self, lexer: &Lexer, state: &str) -> Result<Regex, MonarchError> {
         match self {
-            RuleRegex::Static(re) => Ok(re.clone()),
+            RuleRegex::Static(re, _) => Ok(re.clone()),
             RuleRegex::Dynamic {
                 source,
                 flags,
@@ -482,7 +486,7 @@ impl Guard {
                 let expanded = substitute_matches(lexer, pat, id, matches, state);
                 let src = format!("^{expanded}$");
                 let re = match compile_regexp(lexer, "", &src, false)? {
-                    RuleRegex::Static(re) => re,
+                    RuleRegex::Static(re, _) => re,
                     RuleRegex::Dynamic { .. } => unreachable!("handle_sn is false"),
                 };
                 re.test(&s, 0)
@@ -579,7 +583,7 @@ fn create_guard(lexer: &Lexer, rule_name: &str, tkey: &str) -> Result<Guard, Mon
     } else if matches!(op, GuardOp::Match | GuardOp::NotMatch) {
         if !pat.contains('$') {
             match compile_regexp(lexer, rule_name, &format!("^{pat}$"), false)? {
-                RuleRegex::Static(re) => GuardTester::Regex(RuleRegex::Static(re)),
+                RuleRegex::Static(re, src) => GuardTester::Regex(RuleRegex::Static(re, src)),
                 RuleRegex::Dynamic { .. } => unreachable!("handle_sn is false"),
             }
         } else {
@@ -613,7 +617,8 @@ enum Action {
     Str(String),
     Obj(ActionObj),
     Group(Vec<Rc<Action>>),
-    Cases(Vec<(Option<Guard>, CaseKind, Rc<Action>)>),
+    /// The cases, and whether one of them leaves an embedded language (`hasEmbeddedEndInCases`).
+    Cases(Vec<(Option<Guard>, CaseKind, Rc<Action>)>, bool),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -632,6 +637,15 @@ struct Rule {
     regex: RuleRegex,
     match_only_at_line_start: bool,
     action: Rc<Action>,
+}
+
+/// Monaco's `hasEmbeddedEndInCases` contribution of one action: `@pop` or `@popall` leaves an embedded language.
+fn action_has_embedded_end(a: &Action) -> bool {
+    match a {
+        Action::Obj(o) => matches!(o.next_embedded.as_deref(), Some("@pop") | Some("@popall")),
+        Action::Cases(_, has_end) => *has_end,
+        _ => false,
+    }
 }
 
 /// Monaco's `compileAction`.
@@ -714,7 +728,8 @@ fn compile_action(
                     list.push((Some(guard), CaseKind::Guard, compiled));
                 }
             }
-            Ok(Rc::new(Action::Cases(list)))
+            let has_end = list.iter().any(|(_, _, v)| action_has_embedded_end(v));
+            Ok(Rc::new(Action::Cases(list, has_end)))
         }
         _ => err(lexer, &format!("an action must be a string, an object with a 'token' or 'cases' attribute, or an array of actions; in rule: {rule_name}")),
     }
@@ -915,6 +930,8 @@ fn add_rules(
                             o.insert("next".to_string(), next);
                             Value::Object(o)
                         }
+                        // Monaco sets `next` on the array, where compileAction ignores it: a group action.
+                        Some(Value::Array(a)) => Value::Array(a.clone()),
                         _ => return err(lexer, &format!("a next state as the last element of a rule can only be given if the action is either an object or a string, at: {state}")),
                     };
                     rule.action = compile_action(lexer, &name, Some(&action))?;
@@ -1032,13 +1049,43 @@ impl StackElement {
     }
 }
 
-/// The state carried from one line to the next.
+/// The language an embedded region is in, and that language's own line state. `state` is `None` for Monaco's
+/// `NullState`: the language is not registered, or has no tokenizer.
+#[derive(Clone, Debug)]
+pub struct Embedded {
+    pub language_id: String,
+    pub state: Option<Box<LineState>>,
+}
+
+/// The state carried from one line to the next (`MonarchLineState`).
 #[derive(Clone, Debug)]
 pub struct LineState {
     pub stack: Rc<StackElement>,
+    pub embedded: Option<Embedded>,
 }
 
-/// One classic token: its start offset and its type.
+impl LineState {
+    /// Monaco's `MonarchLineState.equals`.
+    pub fn equals(&self, other: &LineState) -> bool {
+        if !self.stack.equals(&other.stack) {
+            return false;
+        }
+        match (&self.embedded, &other.embedded) {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+                a.language_id == b.language_id
+                    && match (&a.state, &b.state) {
+                        (None, None) => true,
+                        (Some(x), Some(y)) => x.equals(y),
+                        _ => false,
+                    }
+            }
+            _ => false,
+        }
+    }
+}
+
+/// One classic token: its start offset, its type and its language.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Token {
     pub offset: usize,
@@ -1051,17 +1098,46 @@ pub struct TokenizeResult {
     pub end_state: LineState,
 }
 
+/// `MonarchClassicTokensCollector`: a token is skipped when it has the same type and language as the one before.
+#[derive(Default)]
+struct Collector {
+    tokens: Vec<Token>,
+    last: Option<(String, Option<String>)>,
+    language: Option<String>,
+}
+
+impl Collector {
+    fn enter_language(&mut self, id: &str) {
+        self.language = Some(id.to_string());
+    }
+
+    fn emit(&mut self, offset: usize, token_type: String) {
+        let key = (token_type.clone(), self.language.clone());
+        if self.last.as_ref() == Some(&key) {
+            return;
+        }
+        self.last = Some(key);
+        self.tokens.push(Token {
+            offset,
+            token_type,
+            language: self.language.clone().unwrap_or_default(),
+        });
+    }
+}
+
 impl Lexer {
     /// Monaco's `getInitialState`.
     pub fn initial_state(&self) -> LineState {
         LineState {
             stack: StackElement::root(&self.start),
+            embedded: None,
         }
     }
 
-    /// Monaco's classic `tokenize(line, hasEOL, lineState)`.
+    /// Monaco's classic `tokenize(line, hasEOL, lineState)`. `reg` resolves the languages of embedded regions.
     pub fn tokenize(
         &self,
+        reg: &Registry,
         line: &[u16],
         has_eol: bool,
         state: &LineState,
@@ -1077,26 +1153,118 @@ impl Lexer {
                 end_state: state.clone(),
             });
         }
-        let mut collector = Collector {
-            tokens: Vec::new(),
-            last: None,
-            language: self.language_id.clone(),
-        };
-        let end = self.my_tokenize(line, has_eol, state, 0, &mut collector)?;
+        let mut c = Collector::default();
+        let end = self.tokenize_dispatch(reg, line, has_eol, state, 0, &mut c)?;
         Ok(TokenizeResult {
-            tokens: collector.tokens,
+            tokens: c.tokens,
             end_state: end,
         })
     }
 
+    /// Monaco's `_tokenize`: inside an embedded region the nested language tokenizes, else this one does.
+    fn tokenize_dispatch(
+        &self,
+        reg: &Registry,
+        line: &[u16],
+        has_eol: bool,
+        state: &LineState,
+        offset_delta: usize,
+        c: &mut Collector,
+    ) -> Result<LineState, MonarchError> {
+        if state.embedded.is_some() {
+            self.nested_tokenize(reg, line, has_eol, state, offset_delta, c)
+        } else {
+            self.my_tokenize(reg, line, has_eol, state, offset_delta, c)
+        }
+    }
+
+    /// Monaco's `_findLeavingNestedLanguageOffset`: where the line leaves the embedded language, or -1.
+    fn find_leaving_nested_offset(
+        &self,
+        line: &[u16],
+        state: &LineState,
+    ) -> Result<i64, MonarchError> {
+        let Some(rules) = find_rules(self, &state.stack.state) else {
+            return err(
+                self,
+                &format!("tokenizer state is not defined: {}", state.stack.state),
+            );
+        };
+        let mut pop_offset: i64 = -1;
+        let mut has_pop_rule = false;
+        for rule in rules {
+            if !action_has_embedded_pop(&rule.action) {
+                continue;
+            }
+            has_pop_rule = true;
+            let re = rule.regex.search_regex(self, &state.stack.state)?;
+            let result = match re.exec(line, 0) {
+                Some(m) => m.start as i64,
+                None => continue,
+            };
+            if result != 0 && rule.match_only_at_line_start {
+                continue;
+            }
+            if pop_offset == -1 || result < pop_offset {
+                pop_offset = result;
+            }
+        }
+        if !has_pop_rule {
+            return err(
+                self,
+                &format!(
+                    "no rule containing nextEmbedded: \"@pop\" in tokenizer embedded state: {}",
+                    state.stack.state
+                ),
+            );
+        }
+        Ok(pop_offset)
+    }
+
+    /// Monaco's `_nestedTokenize`.
+    fn nested_tokenize(
+        &self,
+        reg: &Registry,
+        line: &[u16],
+        has_eol: bool,
+        state: &LineState,
+        offset_delta: usize,
+        c: &mut Collector,
+    ) -> Result<LineState, MonarchError> {
+        let emb = state
+            .embedded
+            .as_ref()
+            .expect("nested_tokenize needs an embedded region");
+        let pop = self.find_leaving_nested_offset(line, state)?;
+        if pop == -1 {
+            // Tokenization does not leave the nested language.
+            let end = nested_language_tokenize(reg, c, line, has_eol, emb, offset_delta)?;
+            return Ok(LineState {
+                stack: state.stack.clone(),
+                embedded: Some(Embedded {
+                    language_id: emb.language_id.clone(),
+                    state: end.map(Box::new),
+                }),
+            });
+        }
+        let pop = pop as usize;
+        if pop > 0 {
+            nested_language_tokenize(reg, c, &line[..pop], false, emb, offset_delta)?;
+        }
+        self.my_tokenize(reg, &line[pop..], has_eol, state, offset_delta + pop, c)
+    }
+
+    /// Monaco's `_myTokenize`: runs this language's rules over one line.
     fn my_tokenize(
         &self,
+        reg: &Registry,
         line_without_lf: &[u16],
         has_eol: bool,
         state: &LineState,
         offset_delta: usize,
-        out: &mut Collector,
+        c: &mut Collector,
     ) -> Result<LineState, MonarchError> {
+        c.enter_language(&self.language_id);
         let line_without_lf_len = line_without_lf.len();
         let line: Vec<u16> = if has_eol && self.include_lf {
             let mut v = line_without_lf.to_vec();
@@ -1106,6 +1274,7 @@ impl Lexer {
             line_without_lf.to_vec()
         };
         let line_len = line.len();
+        let mut embedded = state.embedded.clone();
         let mut stack = state.stack.clone();
         let mut pos = 0usize;
         let mut group_matching: Option<GroupMatching> = None;
@@ -1140,14 +1309,11 @@ impl Lexer {
                     break;
                 }
                 force_evaluation = false;
-                let rules = match find_rules(self, &state_name) {
-                    Some(r) => r,
-                    None => {
-                        return err(
-                            self,
-                            &format!("tokenizer state is not defined: {state_name}"),
-                        )
-                    }
+                let Some(rules) = find_rules(self, &state_name) else {
+                    return err(
+                        self,
+                        &format!("tokenizer state is not defined: {state_name}"),
+                    );
                 };
                 let rest = &line[pos..];
                 for rule in rules {
@@ -1185,7 +1351,7 @@ impl Lexer {
             pos += matched_v.len();
             // Cases pick their action, as Monaco's `test` calls do.
             let mut action = action.unwrap();
-            while let Action::Cases(list) = &*action {
+            while let Action::Cases(list, _) = &*action {
                 let mut chosen = None;
                 for (guard, kind, value) in list {
                     let did = match kind {
@@ -1206,21 +1372,78 @@ impl Lexer {
                 action = chosen.unwrap_or_else(|| Rc::new(Action::Str(self.default_token.clone())));
             }
             // The result: a token string, or a group of actions.
-            enum Res {
-                Token(String),
-                Group(Vec<Rc<Action>>),
-            }
-            let mut result: Res = match &*action {
-                Action::Str(s) => Res::Token(s.clone()),
-                Action::Group(list) => Res::Group(list.clone()),
+            let mut entering: Option<String> = None;
+            let mut token_result: String = match &*action {
+                Action::Str(s) => s.clone(),
+                Action::Group(list) => {
+                    if group_matching
+                        .as_ref()
+                        .is_some_and(|g| !g.groups.is_empty())
+                    {
+                        return err(self, &format!("groups cannot be nested: {rule_name}"));
+                    }
+                    if matches_v.len() != list.len() + 1 {
+                        return err(
+                            self,
+                            &format!("matched number of groups does not match the number of actions in rule: {rule_name}"),
+                        );
+                    }
+                    let mut total = 0usize;
+                    for m in matches_v.iter().skip(1) {
+                        match m {
+                            Some(u) => total += u.len(),
+                            None => return err(
+                                self,
+                                "TypeError: cannot read properties of undefined (reading 'length')",
+                            ),
+                        }
+                    }
+                    if total != matched_v.len() {
+                        return err(
+                            self,
+                            &format!("with groups, all characters should be matched in consecutive groups in rule: {rule_name}"),
+                        );
+                    }
+                    let groups: Vec<(Rc<Action>, Option<Vec<u16>>)> = list
+                        .iter()
+                        .enumerate()
+                        .map(|(i, a)| (a.clone(), matches_v[i + 1].clone()))
+                        .collect();
+                    group_matching = Some(GroupMatching {
+                        rule_name: rule_name.clone(),
+                        matches: matches_v.clone(),
+                        groups,
+                    });
+                    // Call again to initiate the first group match.
+                    pos -= matched_v.len();
+                    continue;
+                }
                 Action::Obj(o) => {
                     let token = if o.token_subst {
                         substitute_matches(self, &o.token, &matched_v, &matches_v, &state_name)
                     } else {
                         o.token.clone()
                     };
-                    if o.next_embedded.is_some() {
-                        return Err(MonarchError::EmbeddedNotPorted);
+                    if let Some(ne) = &o.next_embedded {
+                        if ne == "@pop" {
+                            if embedded.is_none() {
+                                return err(self, "cannot pop embedded language if not inside one");
+                            }
+                            embedded = None;
+                        } else if embedded.is_some() {
+                            return err(
+                                self,
+                                "cannot enter embedded language from within an embedded language",
+                            );
+                        } else {
+                            entering = Some(substitute_matches(
+                                self,
+                                ne,
+                                &matched_v,
+                                &matches_v,
+                                &state_name,
+                            ));
+                        }
                     }
                     if let Some(gb) = o.go_back {
                         pos = (pos as i64 - gb).max(0) as usize;
@@ -1232,7 +1455,10 @@ impl Lexer {
                             next_state = stripped.to_string();
                         }
                         if find_rules(self, &next_state).is_none() {
-                            return err(self, &format!("trying to switch to a state '{next_state}' that is undefined in rule: {rule_name}"));
+                            return err(
+                                self,
+                                &format!("trying to switch to a state '{next_state}' that is undefined in rule: {rule_name}"),
+                            );
                         }
                         stack = stack.switch_to(&next_state);
                     } else if let Some(next) = &o.next {
@@ -1277,65 +1503,38 @@ impl Lexer {
                                     next_state = stripped.to_string();
                                 }
                                 if find_rules(self, &next_state).is_none() {
-                                    return err(self, &format!("trying to set a next state '{next_state}' that is undefined in rule: {rule_name}"));
+                                    return err(
+                                        self,
+                                        &format!("trying to set a next state '{next_state}' that is undefined in rule: {rule_name}"),
+                                    );
                                 }
                                 stack = stack.push(&next_state);
                             }
                         }
                     }
                     // `log` writes to the console only; it has no effect on the tokens.
-                    Res::Token(token)
+                    token
                 }
-                Action::Cases(_) => unreachable!("cases were resolved above"),
-            };
-            if let Res::Group(list) = &result {
-                if group_matching
-                    .as_ref()
-                    .is_some_and(|g| !g.groups.is_empty())
-                {
-                    return err(self, &format!("groups cannot be nested: {rule_name}"));
-                }
-                if matches_v.len() != list.len() + 1 {
-                    return err(self, &format!("matched number of groups does not match the number of actions in rule: {rule_name}"));
-                }
-                let mut total = 0usize;
-                for m in matches_v.iter().skip(1) {
-                    match m {
-                        Some(u) => total += u.len(),
-                        None => {
-                            return err(
-                                self,
-                                "TypeError: cannot read properties of undefined (reading 'length')",
-                            )
-                        }
-                    }
-                }
-                if total != matched_v.len() {
-                    return err(self, &format!("with groups, all characters should be matched in consecutive groups in rule: {rule_name}"));
-                }
-                let groups: Vec<(Rc<Action>, Option<Vec<u16>>)> = list
-                    .iter()
-                    .enumerate()
-                    .map(|(i, a)| (a.clone(), matches_v[i + 1].clone()))
-                    .collect();
-                group_matching = Some(GroupMatching {
-                    rule_name: rule_name.clone(),
-                    matches: matches_v.clone(),
-                    groups,
-                });
-                pos -= matched_v.len();
-                continue;
-            }
-            let Res::Token(mut token_result) =
-                std::mem::replace(&mut result, Res::Token(String::new()))
-            else {
-                unreachable!();
+                Action::Cases(_, _) => unreachable!("cases were resolved above"),
             };
             let mut matched_v = matched_v;
             if token_result == "@rematch" {
                 pos -= matched_v.len();
                 matched_v = Vec::new();
                 token_result = String::new();
+                // A state transition still happens when the rule enters an embedded language.
+                if let Some(ent) = entering.take() {
+                    return self.enter_embedded(
+                        reg,
+                        &ent,
+                        line_without_lf,
+                        pos,
+                        has_eol,
+                        &stack,
+                        offset_delta,
+                        c,
+                    );
+                }
             }
             // Progress: an empty match must change the state, or the lexer would loop.
             if matched_v.is_empty() {
@@ -1372,38 +1571,132 @@ impl Lexer {
                 sanitize(&token)
             };
             if pos0 < line_without_lf_len {
-                out.emit(pos0 + offset_delta, token_type);
+                c.emit(pos0 + offset_delta, token_type);
+            }
+            if let Some(ent) = entering.take() {
+                return self.enter_embedded(
+                    reg,
+                    &ent,
+                    line_without_lf,
+                    pos,
+                    has_eol,
+                    &stack,
+                    offset_delta,
+                    c,
+                );
             }
         }
-        Ok(LineState { stack })
+        Ok(LineState { stack, embedded })
     }
+
+    /// Monaco's `computeNewStateForEmbeddedLanguage`: enters the language named by `name`, and tokenizes the rest
+    /// of the line in it.
+    #[allow(clippy::too_many_arguments)]
+    fn enter_embedded(
+        &self,
+        reg: &Registry,
+        name: &str,
+        line_without_lf: &[u16],
+        pos: usize,
+        has_eol: bool,
+        stack: &Rc<StackElement>,
+        offset_delta: usize,
+        c: &mut Collector,
+    ) -> Result<LineState, MonarchError> {
+        let language_id = reg.resolve_language_name(name);
+        let data = Embedded {
+            language_id: language_id.clone(),
+            state: reg.initial_state_of(&language_id)?,
+        };
+        let entered = LineState {
+            stack: stack.clone(),
+            embedded: Some(data),
+        };
+        // The content after `pos` is in the embedded language; with a line feed, `pos` may be past the end.
+        if pos < line_without_lf.len() + usize::from(self.include_lf && has_eol) {
+            let rest = &line_without_lf[pos.min(line_without_lf.len())..];
+            return self.nested_tokenize(reg, rest, has_eol, &entered, offset_delta + pos, c);
+        }
+        Ok(entered)
+    }
+}
+
+impl RuleRegex {
+    /// The regex Monaco's `_findLeavingNestedLanguageOffset` searches with: the rule's source without `^(?:` and `)`.
+    fn search_regex(&self, lexer: &Lexer, state: &str) -> Result<Regex, MonarchError> {
+        let src = match self {
+            RuleRegex::Static(_, src) => src.clone(),
+            RuleRegex::Dynamic { source, .. } => substitute_matches_re(lexer, source, state),
+        };
+        let body = if src.starts_with("^(?:") && src.ends_with(')') {
+            &src[4..src.len() - 1]
+        } else {
+            &src[..]
+        };
+        let flags = format!(
+            "{}{}",
+            if lexer.ignore_case { "i" } else { "" },
+            if lexer.unicode { "u" } else { "" }
+        );
+        match Regex::new(&body.encode_utf16().collect::<Vec<u16>>(), &flags) {
+            Ok(re) => Ok(re),
+            Err(e) => err(lexer, &format!("{e}")),
+        }
+    }
+}
+
+/// Whether an action leaves an embedded language (`nextEmbedded === '@pop'`, or a `cases` that does).
+fn action_has_embedded_pop(a: &Action) -> bool {
+    match a {
+        Action::Obj(o) => o.next_embedded.as_deref() == Some("@pop"),
+        Action::Cases(_, has_end) => *has_end,
+        _ => false,
+    }
+}
+
+/// Monaco's `MonarchClassicTokensCollector.nestedLanguageTokenize`. Returns the nested language's end state, or
+/// `None` when the nested language has no tokenizer (`NullState`).
+fn nested_language_tokenize(
+    reg: &Registry,
+    c: &mut Collector,
+    line: &[u16],
+    has_eol: bool,
+    emb: &Embedded,
+    offset_delta: usize,
+) -> Result<Option<LineState>, MonarchError> {
+    let Some(nested) = reg.language(&emb.language_id)? else {
+        c.enter_language(&emb.language_id);
+        c.emit(offset_delta, String::new());
+        return Ok(emb.state.as_deref().cloned());
+    };
+    let st = emb
+        .state
+        .as_deref()
+        .cloned()
+        .unwrap_or_else(|| nested.initial_state());
+    let r = nested.tokenize(
+        reg,
+        line,
+        has_eol,
+        &st,
+        DEFAULT_MAX_TOKENIZATION_LINE_LENGTH,
+    )?;
+    for t in r.tokens {
+        c.tokens.push(Token {
+            offset: t.offset + offset_delta,
+            token_type: t.token_type,
+            language: t.language,
+        });
+    }
+    c.last = None;
+    c.language = None;
+    Ok(Some(r.end_state))
 }
 
 struct GroupMatching {
     rule_name: String,
     matches: Matches,
     groups: Vec<(Rc<Action>, Option<Vec<u16>>)>,
-}
-
-/// The classic collector: a token is skipped when it has the same type as the one before it.
-struct Collector {
-    tokens: Vec<Token>,
-    last: Option<String>,
-    language: String,
-}
-
-impl Collector {
-    fn emit(&mut self, offset: usize, token_type: String) {
-        if self.last.as_deref() == Some(token_type.as_str()) {
-            return;
-        }
-        self.last = Some(token_type.clone());
-        self.tokens.push(Token {
-            offset,
-            token_type,
-            language: self.language.clone(),
-        });
-    }
 }
 
 /// Monaco's `findBracket`: the bracket token and its kind for matched text.
@@ -1423,22 +1716,136 @@ fn find_bracket(lexer: &Lexer, matched: &[u16]) -> Option<(String, i8)> {
     None
 }
 
-/// The compiled definitions of every Monarch language in monaco-editor 0.58.0, from
-/// `data/monarch-definitions.json` (written by `scripts/gen-monarch-definitions.cjs`).
-pub fn bundled_definitions() -> Result<Map<String, Value>, String> {
-    let text = include_str!("../data/monarch-definitions.json");
-    let entries: Vec<Value> = serde_json::from_str(text).map_err(|e| e.to_string())?;
-    let mut out = Map::new();
-    for e in entries {
-        let id = e
-            .get("id")
-            .and_then(|v| v.as_str())
-            .ok_or("entry without id")?
-            .to_string();
-        let language = e.get("language").cloned().ok_or("entry without language")?;
-        out.insert(id, language);
+/// The Monarch languages of one registry: definitions compiled on first use, and the names that resolve to them.
+pub struct Registry {
+    definitions: HashMap<String, Value>,
+    /// Lower-cased alias to language id (`_lowercaseNameMap`).
+    names: HashMap<String, String>,
+    /// MIME type to language id (`_mimeTypesMap`).
+    mimes: HashMap<String, String>,
+    compiled: std::cell::RefCell<HashMap<String, Option<Rc<Lexer>>>>,
+}
+
+impl Registry {
+    /// The registry of monaco-editor 0.58.0's Monarch languages (`data/monarch-definitions.json`).
+    pub fn bundled() -> Result<Registry, String> {
+        let text = include_str!("../data/monarch-definitions.json");
+        let entries: Vec<Value> = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        let mut reg = Registry {
+            definitions: HashMap::new(),
+            names: HashMap::new(),
+            mimes: HashMap::new(),
+            compiled: std::cell::RefCell::new(HashMap::new()),
+        };
+        for e in entries {
+            let id = e
+                .get("id")
+                .and_then(|v| v.as_str())
+                .ok_or("entry without id")?
+                .to_string();
+            for alias in e
+                .get("aliases")
+                .and_then(|v| v.as_array())
+                .into_iter()
+                .flatten()
+            {
+                if let Some(a) = alias.as_str() {
+                    reg.names.insert(a.to_lowercase(), id.clone());
+                }
+            }
+            for mime in e
+                .get("mimetypes")
+                .and_then(|v| v.as_array())
+                .into_iter()
+                .flatten()
+            {
+                if let Some(m) = mime.as_str() {
+                    reg.mimes.insert(m.to_string(), id.clone());
+                }
+            }
+            let language = e.get("language").cloned().ok_or("entry without language")?;
+            reg.definitions.insert(id, language);
+        }
+        Ok(reg)
     }
-    Ok(out)
+
+    /// A registry with no languages, for a lexer that never enters another one.
+    pub fn empty() -> Registry {
+        Registry {
+            definitions: HashMap::new(),
+            names: HashMap::new(),
+            mimes: HashMap::new(),
+            compiled: std::cell::RefCell::new(HashMap::new()),
+        }
+    }
+
+    /// The compiled language with this id, or `None` when no Monarch tokenizer is defined for it.
+    pub fn language(&self, id: &str) -> Result<Option<Rc<Lexer>>, MonarchError> {
+        if let Some(v) = self.compiled.borrow().get(id) {
+            return Ok(v.clone());
+        }
+        let compiled = match self.definitions.get(id) {
+            None => None,
+            Some(json) => Some(Rc::new(compile(id, json)?)),
+        };
+        self.compiled
+            .borrow_mut()
+            .insert(id.to_string(), compiled.clone());
+        Ok(compiled)
+    }
+
+    /// Monaco's lookup of an embedded language named in a rule: by name, then by MIME type, else as given.
+    pub fn resolve_language_name(&self, name: &str) -> String {
+        if let Some(id) = self.names.get(&name.to_lowercase()) {
+            return id.clone();
+        }
+        if let Some(id) = self.mimes.get(name) {
+            return id.clone();
+        }
+        name.to_string()
+    }
+
+    /// `getInitialState` of a language, or `None` (`NullState`) when it has no tokenizer.
+    fn initial_state_of(&self, id: &str) -> Result<Option<Box<LineState>>, MonarchError> {
+        Ok(self.language(id)?.map(|l| Box::new(l.initial_state())))
+    }
+
+    /// `monaco.editor.tokenize(text, languageId)`: per line, the classic tokens.
+    pub fn tokenize_text(
+        &self,
+        language_id: &str,
+        text: &str,
+    ) -> Result<Vec<Vec<Token>>, MonarchError> {
+        let lexer = self.language(language_id)?;
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        let Some(lexer) = lexer else {
+            return Ok(text
+                .split('\n')
+                .map(|_| {
+                    vec![Token {
+                        offset: 0,
+                        token_type: String::new(),
+                        language: language_id.to_string(),
+                    }]
+                })
+                .collect());
+        };
+        let mut state = lexer.initial_state();
+        let mut out = Vec::new();
+        for line in text.split('\n') {
+            let units: Vec<u16> = line.encode_utf16().collect();
+            let r = lexer.tokenize(
+                self,
+                &units,
+                true,
+                &state,
+                DEFAULT_MAX_TOKENIZATION_LINE_LENGTH,
+            )?;
+            out.push(r.tokens);
+            state = r.end_state;
+        }
+        Ok(out)
+    }
 }
 
 #[cfg(test)]
@@ -1451,6 +1858,7 @@ mod tests {
         let units: Vec<u16> = line.encode_utf16().collect();
         lexer
             .tokenize(
+                &Registry::empty(),
                 &units,
                 true,
                 &lexer.initial_state(),
@@ -1501,6 +1909,7 @@ mod tests {
                 .unwrap();
         let lexer = compile("test", &json).unwrap();
         let r = lexer.tokenize(
+            &Registry::empty(),
             &[b'y' as u16],
             true,
             &lexer.initial_state(),
@@ -1511,7 +1920,9 @@ mod tests {
 
     #[test]
     fn bundled_definitions_load() {
-        let defs = bundled_definitions().unwrap();
-        assert!(defs.len() >= 70);
+        let reg = Registry::bundled().unwrap();
+        let ok = reg.language("html").unwrap().is_some();
+        assert!(ok);
+        assert!(reg.language("freemarker2").unwrap().is_none());
     }
 }
