@@ -320,14 +320,17 @@ divergences.
      standalone `createModel` defaults, including `detectIndentation`; `updateOptions` keeps absent fields and
      fires `onDidChangeOptions` only when the resolved options change (Monaco's `equals`, which also compares the
      link flag); `detectIndentation` applies the guess with the numeric indent size. Verified by 16 browser-oracle
-     cases and the `modelOptions` and `events.options` state, so 389/389 value cases. Not wired yet: the editor's
+     cases and the `modelOptions` and `events.options` state, so 392/392 value cases. Not wired yet: the editor's
      cursor configuration still takes its own tab size and insert-spaces settings, so changing the model's
      options does not yet change editing behaviour, as Monaco's editor follows the model's options.
    - Marker change events, done (`markers.rs`, the wasm `takeMarkerChanges`): `onDidChangeMarkers` reports the
      changed resources, merged per tick as Monaco's `MicrotaskEmitter` merges them. Verified by three oracle cases
-     (389/389 value cases); the oracle reads the event after one macrotask.
-   - Milestone 4 still open, listed so that it is not mistaken for done: the editor-level model registry (`createModel`, `getModel`, `getModels`, `onDidCreateModel`,
-     `onWillDisposeModel`), `ITextModel`'s attach and dispose events, and the editor-side wiring of model
+     (392/392 value cases); the oracle reads the event after one macrotask.
+   - Model registry, partly done (`model_registry.rs`, the wasm `RustacoModelRegistry`): creation by URI with the
+     duplicate-URI refusal, `getModel`, `getModels` in creation order, `dispose` with `onWillDisposeModel` before
+     removal, and `onDidCreateModel`. Verified by three oracle cases (392/392). Not ported: the language argument of
+     `createModel` (the registry always creates plaintext models) and the editor's own model lifecycle.
+   - Milestone 4 still open, listed so that it is not mistaken for done: `ITextModel`'s attach and dispose events, and the editor-side wiring of model
      options. The language parts (`setModelLanguage`, `onDidChangeModelLanguage`) belong to milestone 5.
    - Sticky tab stops, done (`cursor.rs`, `edit_ops.rs`): `AtomicTabMoveOperations.atomicPosition` for the left
      and right directions, `leftPositionAtomicSoftTabs` and `rightPositionAtomicSoftTabs`, and the `stickyTabStops`

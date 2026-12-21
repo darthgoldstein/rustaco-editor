@@ -1,7 +1,7 @@
 // Runs conformance cases against the Rustaco WASM editor (Node build).
 // The probe must stay identical in shape to probe() in monaco.html.
 const path = require('node:path');
-const { RustacoEditor } = require(path.join(__dirname, '../../target/pkg-node/rustaco_wasm.js'));
+const { RustacoEditor, RustacoModelRegistry } = require(path.join(__dirname, '../../target/pkg-node/rustaco_wasm.js'));
 
 const range = ([sl, sc, el, ec]) => ({ startLineNumber: sl, startColumn: sc, endLineNumber: el, endColumn: ec });
 const safe = (fn) => {
@@ -104,6 +104,9 @@ function runCase(c) {
   const steps = [];
   // Decoration ids are per side; each slot keeps the id of a decoration the case has added, in order.
   const slots = [];
+  // The model registry, with the same URI prefix as the Monaco side.
+  const regPrefix = c.resource + '/reg/';
+  const reg = new RustacoModelRegistry();
   for (const step of c.steps) {
     let result;
     let threw = false;
@@ -124,6 +127,12 @@ function runCase(c) {
         }
         case 'changeOptions':
           e.changeDecorationOptions(slots[step.slot], { ...step.options });
+          break;
+        case 'registryCreate':
+          reg.createModel(regPrefix + step.uri, step.text);
+          break;
+        case 'registryDispose':
+          reg.disposeModel(regPrefix + step.uri);
           break;
         case 'updateOptions':
           e.updateModelOptions(step.options);
@@ -187,8 +196,12 @@ function runCase(c) {
     // The same shape as the Monaco side: decoration ids mapped to slots, and the events in firing order.
     const raw = e.takeModelEvents();
     const markerChanges = e.takeMarkerChanges();
+    const regRaw = reg.takeRegistryEvents();
+    const uris = reg.getModels();
+    const registry = { models: uris, values: uris.map((u) => reg.modelValue(u)) };
     const events = {
       markerChanges: markerChanges.length ? [markerChanges] : [],
+      registry: regRaw.map((ev) => ({ kind: ev.kind, uri: ev.uri })),
       decorations: step.do === 'query' ? [] : raw.filter((ev) => ev.kind === 'decorations').map((ev) => [ev.affectsMinimap, ev.affectsOverviewRuler, ev.affectsGlyphMargin, ev.affectsLineNumber]),
       lineHeight: raw.filter((ev) => ev.kind === 'lineHeight').map((ev) => ev.changes.map((c) => [slots.indexOf(c.decorationId), c.ownerId, c.lineNumber, c.lineHeight ?? null])),
       font: raw.filter((ev) => ev.kind === 'font').map((ev) => ev.changes.map((c) => [c.ownerId, c.lineNumber])),
@@ -198,7 +211,7 @@ function runCase(c) {
       const r = e.getDecorationRange(id);
       return r ? [r.startLineNumber, r.startColumn, r.endLineNumber, r.endColumn] : null;
     });
-    steps.push({ step: step.do, threw, changes: normaliseChanges(result), state: { ...probe(e), decorations, query, markers: markerRead, events, options: optionsRead, modelOptions: e.getModelOptions() } });
+    steps.push({ step: step.do, threw, changes: normaliseChanges(result), state: { ...probe(e), decorations, query, markers: markerRead, events, options: optionsRead, modelOptions: e.getModelOptions(), registry } });
   }
   return { name: c.name, initial, steps };
 }

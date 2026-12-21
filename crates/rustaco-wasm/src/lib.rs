@@ -1324,3 +1324,78 @@ impl RustacoEditor {
         self.inner.read_only()
     }
 }
+
+/// Monaco's model registry (`editor.createModel`, `getModel`, `getModels`, and the create and dispose events).
+#[wasm_bindgen]
+pub struct RustacoModelRegistry {
+    inner: rustaco_core::model_registry::ModelRegistry,
+}
+
+#[wasm_bindgen]
+impl RustacoModelRegistry {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> RustacoModelRegistry {
+        RustacoModelRegistry {
+            inner: rustaco_core::model_registry::ModelRegistry::new(),
+        }
+    }
+
+    /// Monaco's `createModel(value, language, uri)`. Throws when the URI already has a model.
+    #[wasm_bindgen(js_name = createModel)]
+    pub fn create_model(&mut self, uri: &str, text: JsString) -> Result<(), JsValue> {
+        let text = String::from(text);
+        self.inner.create(uri, &text).map_err(|_| {
+            JsValue::from_str("ModelService: Cannot add model because it already exists!")
+        })
+    }
+
+    /// Monaco's `getModel(uri)`: whether a model exists for the URI.
+    #[wasm_bindgen(js_name = hasModel)]
+    pub fn has_model(&self, uri: &str) -> bool {
+        self.inner.get(uri).is_some()
+    }
+
+    /// Monaco's `getModel(uri).getValue()`.
+    #[wasm_bindgen(js_name = modelValue)]
+    pub fn model_value(&self, uri: &str) -> Option<String> {
+        self.inner.get(uri).map(|m| m.value())
+    }
+
+    /// Monaco's `getModels()`, as URIs in creation order.
+    #[wasm_bindgen(js_name = getModels)]
+    pub fn get_models(&self) -> Result<JsValue, JsValue> {
+        to_js(&self.inner.uris())
+    }
+
+    /// Monaco's `model.dispose()`. Returns whether a model was removed.
+    #[wasm_bindgen(js_name = disposeModel)]
+    pub fn dispose_model(&mut self, uri: &str) -> bool {
+        self.inner.dispose(uri)
+    }
+
+    /// The registry events since the last call, as `{kind: 'created' | 'willDispose', uri}`.
+    #[wasm_bindgen(js_name = takeRegistryEvents)]
+    pub fn take_registry_events(&mut self) -> Result<JsValue, JsValue> {
+        #[derive(Serialize)]
+        struct Dto {
+            kind: &'static str,
+            uri: String,
+        }
+        let events: Vec<Dto> = self
+            .inner
+            .take_events()
+            .into_iter()
+            .map(|e| match e {
+                rustaco_core::model_registry::RegistryEvent::Created(uri) => Dto {
+                    kind: "created",
+                    uri,
+                },
+                rustaco_core::model_registry::RegistryEvent::WillDispose(uri) => Dto {
+                    kind: "willDispose",
+                    uri,
+                },
+            })
+            .collect();
+        to_js(&events)
+    }
+}

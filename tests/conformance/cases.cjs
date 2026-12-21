@@ -254,6 +254,37 @@ const cases = [
     ],
   },
 
+
+  // ---- Model registry (createModel, getModels, dispose events) ----------
+  {
+    name: 'registry: create two models, values and creation order are reported',
+    initial: 'x',
+    steps: [
+      { do: 'registryCreate', uri: 'a', text: 'alpha' },
+      { do: 'registryCreate', uri: 'b', text: 'beta\ngamma' },
+    ],
+  },
+  {
+    name: 'registry: a duplicate URI throws and changes nothing',
+    initial: 'x',
+    steps: [
+      { do: 'registryCreate', uri: 'a', text: 'one' },
+      { do: 'registryCreate', uri: 'a', text: 'two' },
+    ],
+  },
+  {
+    name: 'registry: dispose fires willDispose and removes the model in order',
+    initial: 'x',
+    steps: [
+      { do: 'registryCreate', uri: 'a', text: '1' },
+      { do: 'registryCreate', uri: 'b', text: '2' },
+      { do: 'registryCreate', uri: 'c', text: '3' },
+      { do: 'registryDispose', uri: 'b' },
+      { do: 'registryDispose', uri: 'missing' },
+      { do: 'registryCreate', uri: 'b', text: 'again' },
+    ],
+  },
+
 ];
 
 // Seeded random cases, so coverage is not limited to hand-written scripts.

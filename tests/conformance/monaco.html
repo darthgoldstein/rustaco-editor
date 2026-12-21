@@ -96,7 +96,12 @@
   }
 
   // The summary of a decoration's options, with the same keys as the Rust side reports.
-  function summariseModelOptions(o) {
+  function registryState(monaco, prefix) {
+  const models = monaco.editor.getModels().filter((m) => m.uri.toString().startsWith(prefix));
+  return { models: models.map((m) => m.uri.toString()), values: models.map((m) => m.getValue()) };
+}
+
+function summariseModelOptions(o) {
   return {
     tabSize: o.tabSize,
     indentSize: o.indentSize,
@@ -188,6 +193,11 @@ function summariseOptions(o) {
     // Model events for the decoration state. Decoration ids are mapped to slots after each step.
     let events = { decorations: [], lineHeight: [], font: [], options: [] };
     let markerEvents = [];
+    // The model registry: each case uses its own URI prefix, so the models of other cases are not seen.
+    const regPrefix = c.resource + '/reg/';
+    let regEvents = [];
+    monaco.editor.onDidCreateModel((m) => { const u = m.uri.toString(); if (u.startsWith(regPrefix)) regEvents.push({ kind: 'created', uri: u }); });
+    monaco.editor.onWillDisposeModel((m) => { const u = m.uri.toString(); if (u.startsWith(regPrefix)) regEvents.push({ kind: 'willDispose', uri: u }); });
     const markerSub = monaco.editor.onDidChangeMarkers((uris) => markerEvents.push(uris.map((u) => u.toString())));
     const eventSubs = [
       model.onDidChangeDecorations((e) => events.decorations.push([e.affectsMinimap, e.affectsOverviewRuler, e.affectsGlyphMargin, e.affectsLineNumber])),
@@ -234,6 +244,12 @@ function summariseOptions(o) {
           case 'changeOptions':
             model.changeDecorations((accessor) => accessor.changeDecorationOptions(slots[step.slot], monacoExtra(step.options)));
             break;
+          case 'registryCreate':
+            monaco.editor.createModel(step.text, 'plaintext', monaco.Uri.parse(regPrefix + step.uri));
+            break;
+          case 'registryDispose':
+            monaco.editor.getModel(monaco.Uri.parse(regPrefix + step.uri))?.dispose();
+            break;
           case 'updateOptions':
             model.updateOptions(step.options);
             break;
@@ -274,6 +290,7 @@ function summariseOptions(o) {
       await new Promise((r) => setTimeout(r, 0));
       const eventState = {
         markerChanges: markerEvents,
+        registry: regEvents,
         // A query can make the bracket-pair part compute its tree, which fires its own decoration event. That part is
         // not ported yet (milestone 5), so the query steps do not record decoration events on either side.
         decorations: step.do === 'query' ? [] : events.decorations,
@@ -283,7 +300,8 @@ function summariseOptions(o) {
       };
       events = { decorations: [], lineHeight: [], font: [], options: [] };
       markerEvents = [];
-      steps.push({ step: step.do, threw, changes: normaliseChanges(pending), state: { ...probe(model), decorations, query, markers: markerRead, events: eventState, options: optionsRead, modelOptions: summariseModelOptions(model.getOptions()) } });
+      regEvents = [];
+      steps.push({ step: step.do, threw, changes: normaliseChanges(pending), state: { ...probe(model), decorations, query, markers: markerRead, events: eventState, options: optionsRead, modelOptions: summariseModelOptions(model.getOptions()), registry: registryState(monaco, regPrefix) } });
     }
     sub.dispose();
     eventSubs.forEach((d) => d.dispose());

@@ -18,6 +18,7 @@ pub mod interval_tree;
 pub mod markers;
 mod model;
 pub mod model_options;
+pub mod model_registry;
 mod paste;
 mod piece_tree;
 mod position;

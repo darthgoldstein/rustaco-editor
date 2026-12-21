@@ -273,7 +273,7 @@
    "path": "editor.createModel",
    "kind": "function",
    "owner": 4,
-   "status": "not ported"
+   "status": "partly ported"
   },
   {
    "path": "editor.setModelLanguage",
@@ -309,25 +309,25 @@
    "path": "editor.getModel",
    "kind": "function",
    "owner": 4,
-   "status": "not ported"
+   "status": "partly ported"
   },
   {
    "path": "editor.getModels",
    "kind": "function",
    "owner": 4,
-   "status": "not ported"
+   "status": "partly ported"
   },
   {
    "path": "editor.onDidCreateModel",
    "kind": "function",
    "owner": 4,
-   "status": "not ported"
+   "status": "partly ported"
   },
   {
    "path": "editor.onWillDisposeModel",
    "kind": "function",
    "owner": 4,
-   "status": "not ported"
+   "status": "partly ported"
   },
   {
    "path": "editor.onDidChangeModelLanguage",
