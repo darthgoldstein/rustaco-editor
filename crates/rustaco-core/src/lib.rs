@@ -20,6 +20,7 @@ pub mod markers;
 mod model;
 pub mod model_options;
 pub mod model_registry;
+pub mod monarch;
 mod paste;
 mod piece_tree;
 mod position;
