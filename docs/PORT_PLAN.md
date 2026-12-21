@@ -332,8 +332,15 @@ divergences.
      duplicate-URI refusal, `getModel`, `getModels` in creation order, `dispose` with `onWillDisposeModel` before
      removal, and `onDidCreateModel`. Verified by three oracle cases (392/392). Not ported: the language argument of
      `createModel` (the registry always creates plaintext models) and the editor's own model lifecycle.
-   - Milestone 4 still open, listed so that it is not mistaken for done: `ITextModel`'s attach and dispose events
-     (`onDidChangeAttached`, and `onWillDispose` for a model that is not in the registry). The language parts (`setModelLanguage`, `onDidChangeModelLanguage`) belong to milestone 5.
+   - Attach lifecycle, done (`model.rs`, `editor.rs`, the wasm `attachModel(uri)`, `detachModel`,
+     `isAttachedToEditor`, `disposeModel`, `takeModelChanges`): `onDidChangeAttached` fires when the first editor
+     attaches and when the last detaches, `onWillDispose` fires on dispose, and the editor's `onDidChangeModel`
+     reports (old URI, new URI). An attach starts with fresh cursors, as Monaco builds a new view model on each
+     `setModel`. Verified by the cursor suite (505/505) with attach, detach and dispose steps. The Monaco page creates
+     its editor with `model: null`, so the first `setModel` has no old model.
+   - Milestone 4 is complete. Its language parts belong to milestone 5: the `language` argument of `createModel`,
+     `setModelLanguage`, `onDidChangeModelLanguage`, `IModelLanguageChangedEvent`, and the language members of
+     `ITextModel`.
    - Sticky tab stops, done (`cursor.rs`, `edit_ops.rs`): `AtomicTabMoveOperations.atomicPosition` for the left
      and right directions, `leftPositionAtomicSoftTabs` and `rightPositionAtomicSoftTabs`, and the `stickyTabStops`
      option (`setStickyTabStops` in the wasm API). Left and right moves and delete right honour it, as Monaco's

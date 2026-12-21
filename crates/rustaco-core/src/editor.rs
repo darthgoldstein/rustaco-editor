@@ -25,6 +25,12 @@ pub struct Editor {
     /// Never empty. Index 0 is the primary cursor.
     cursors: Cursors,
     config: CursorConfig,
+    /// Whether this editor shows the model (Monaco's `setModel`).
+    attached: bool,
+    /// The URI the model was attached with, while attached.
+    attached_uri: Option<String>,
+    /// `onDidChangeModel` events since the last call, as (old URI, new URI).
+    model_changes: Vec<(Option<String>, Option<String>)>,
     read_only: bool,
     /// Monaco's `_prevEditOperationType`: the kind of the last cursor operation, which decides undo stops.
     prev_op: edit_ops::OpType,
@@ -47,9 +53,50 @@ impl Editor {
             read_only: false,
             prev_op: edit_ops::OpType::Other,
             column_select: None,
+            attached: false,
+            attached_uri: None,
+            model_changes: Vec::new(),
         };
         editor.sync_model_options();
         editor
+    }
+
+    /// Monaco's `setModel(model)` for this editor: attaches the model unless it is already attached.
+    pub fn attach_model(&mut self, uri: &str) {
+        if !self.attached {
+            self.attached = true;
+            self.attached_uri = Some(uri.to_string());
+            self.model_changes.push((None, Some(uri.to_string())));
+            // Monaco builds a new view model, with a new cursor controller, each time a model is set.
+            self.cursors = Cursors::default();
+            self.prev_op = edit_ops::OpType::Other;
+            self.column_select = None;
+            self.model.on_before_attached();
+        }
+    }
+
+    /// Monaco's `setModel(null)`: detaches the model unless it is already detached.
+    pub fn detach_model(&mut self) {
+        if self.attached {
+            self.attached = false;
+            self.model_changes.push((self.attached_uri.take(), None));
+            self.model.on_before_detached();
+        }
+    }
+
+    /// Whether the editor shows the model.
+    pub fn is_attached(&self) -> bool {
+        self.attached
+    }
+
+    /// The `onDidChangeModel` events since the last call, as (old URI, new URI).
+    pub fn take_model_changes(&mut self) -> Vec<(Option<String>, Option<String>)> {
+        std::mem::take(&mut self.model_changes)
+    }
+
+    /// Monaco's `editor.dispose()` followed by `model.dispose()`: the model fires `WillDispose`.
+    pub fn dispose_model(&mut self) {
+        self.model.dispose();
     }
 
     /// Monaco's cursor configuration reads `tabSize`, `indentSize` and `insertSpaces` from the model's options.

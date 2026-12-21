@@ -780,7 +780,20 @@ const modelOptionCases = [
   },
 ];
 
-const cursorCases = [...fixed, ...modelOptionCases, ...typingCases, ...indentCases, ...historyCases, ...pasteCases, ...columnCases, ...moveCases, ...surrogateCases, ...graphemeCases, ...stickyCases];
+const attachCases = [
+  {
+    name: 'detach and attach keep the document and report attachment',
+    initial: 'abc\ndef',
+    steps: [{ do: 'select', selections: [[1, 2, 1, 2]] }, { do: 'detach' }, { do: 'detach' }, { do: 'attach' }, { do: 'attach' }, { do: 'type', text: 'x' }],
+  },
+  {
+    name: 'attach after detach keeps the selections and can move',
+    initial: 'one\ntwo',
+    steps: [{ do: 'detach' }, { do: 'attach' }, { do: 'cmd', id: 'cursorDown' }, { do: 'cmd', id: 'cursorRight' }],
+  },
+];
+
+const cursorCases = [...fixed, ...attachCases, ...modelOptionCases, ...typingCases, ...indentCases, ...historyCases, ...pasteCases, ...columnCases, ...moveCases, ...surrogateCases, ...graphemeCases, ...stickyCases];
 function randomCursorCases(seed, count) {
   const out = [];
   for (let i = 0; i < count; i++) {

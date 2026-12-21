@@ -148,6 +148,9 @@ pub struct TextModel {
     pub(crate) decorations: crate::decorations::Decorations,
     /// The resolved options, as Monaco's `getOptions` reports them.
     pub(crate) options: crate::model_options::ModelOptions,
+    /// Monaco's `_attachedEditorCount`: how many editors show the model.
+    attached_editor_count: usize,
+    disposed: bool,
 }
 
 impl Default for TextModel {
@@ -179,6 +182,8 @@ impl TextModel {
             trim_auto_whitespace_lines: None,
             applied_sources: Vec::new(),
             decorations: Default::default(),
+            attached_editor_count: 0,
+            disposed: false,
             options: crate::model_options::ModelOptions::resolve(
                 options.tab_size,
                 options.indent_size,
@@ -190,6 +195,45 @@ impl TextModel {
         };
         model.options = model.resolve_creation_options(options);
         model
+    }
+
+    /// Monaco's `onBeforeAttached`: the first editor to attach fires `AttachedChanged(true)`.
+    pub fn on_before_attached(&mut self) {
+        self.attached_editor_count += 1;
+        if self.attached_editor_count == 1 {
+            self.decorations
+                .emitter
+                .events
+                .push(crate::decorations::ModelEvent::AttachedChanged(true));
+        }
+    }
+
+    /// Monaco's `onBeforeDetached`: the last editor to detach fires `AttachedChanged(false)`.
+    pub fn on_before_detached(&mut self) {
+        self.attached_editor_count -= 1;
+        if self.attached_editor_count == 0 {
+            self.decorations
+                .emitter
+                .events
+                .push(crate::decorations::ModelEvent::AttachedChanged(false));
+        }
+    }
+
+    /// Monaco's `isAttachedToEditor()`.
+    pub fn is_attached_to_editor(&self) -> bool {
+        self.attached_editor_count > 0
+    }
+
+    /// Monaco's `model.dispose()`: `WillDispose` fires first. Disposing twice fires once.
+    pub fn dispose(&mut self) {
+        if self.disposed {
+            return;
+        }
+        self.disposed = true;
+        self.decorations
+            .emitter
+            .events
+            .push(crate::decorations::ModelEvent::WillDispose);
     }
 
     pub fn eol(&self) -> Eol {

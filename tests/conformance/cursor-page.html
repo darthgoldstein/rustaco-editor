@@ -16,9 +16,9 @@
       resolve();
     });
   });
-  const selectionsOf = (editor) => editor.getSelections().map((s) => [
+  const selectionsOf = (editor) => (editor.getModel() ? editor.getSelections().map((s) => [
     s.selectionStartLineNumber, s.selectionStartColumn, s.positionLineNumber, s.positionColumn,
-  ]);
+  ]) : null);
 
   window.runCursorCase = async function (c) {
     await window.ready;
@@ -27,17 +27,26 @@
     host.style.width = '800px';
     host.style.height = '600px';
     const editor = monaco.editor.create(host, {
-      language: 'plaintext', wordWrap: 'off', minimap: { enabled: false }, autoClosingBrackets: 'never',
+      model: null, language: 'plaintext', wordWrap: 'off', minimap: { enabled: false }, autoClosingBrackets: 'never',
       autoClosingQuotes: 'never', autoClosingOvertype: 'never', autoSurround: 'never', formatOnType: false,
       autoIndent: 'none', multiCursorLimit: 10000, multiCursorMergeOverlapping: true, stickyTabStops: !!c.stickyTabStops, trimWhitespaceOnDelete: !!c.trimWhitespaceOnDelete,
       ...(c.wordSeparators !== undefined ? { wordSeparators: c.wordSeparators } : {}),
       tabSize: 4, indentSize: 4, insertSpaces: true, scrollBeyondLastLine: false, lineHeight: 19,
     });
-    const model = monaco.editor.createModel(c.initial, 'rustaco-conformance');
+    const model = monaco.editor.createModel(c.initial, 'rustaco-conformance', monaco.Uri.parse(c.resource));
     // Detected cases keep the options the model detected from its text; the others set them explicitly.
     if (!c.detectOptions) model.updateOptions({ tabSize: 4, insertSpaces: true, ...(c.modelOptions || {}) });
+    // Attach and detach events, recorded with the attached state they report; subscribed before setModel.
+    let attachLog = [];
+    let willDisposeCount = 0;
+    let modelLog = [];
+    editor.onDidChangeModel((e) => modelLog.push([e.oldModelUrl?.toString() ?? null, e.newModelUrl?.toString() ?? null]));
+    model.onDidChangeAttached(() => attachLog.push(model.isAttachedToEditor()));
+    model.onWillDispose(() => { willDisposeCount++; });
     editor.setModel(model);
-    const initial = { selections: selectionsOf(editor), value: editor.getValue() };
+    const initial = { selections: selectionsOf(editor), value: editor.getModel() ? editor.getValue() : null, attachEvents: attachLog, attached: model.isAttachedToEditor(), modelChanges: modelLog };
+    attachLog = [];
+    modelLog = [];
     const steps = [];
     for (const step of c.steps) {
       let threw = false;
@@ -60,6 +69,10 @@
         } else if (step.do === 'move') {
           // Monaco's cursorMove command with its argument object; unset fields stay undefined, as in an API call.
           editor.trigger('keyboard', 'cursorMove', { to: step.to, by: step.by, value: step.value, select: !!step.select });
+        } else if (step.do === 'attach') {
+          editor.setModel(model);
+        } else if (step.do === 'detach') {
+          editor.setModel(null);
         } else if (step.do === 'delete') {
           editor.trigger('keyboard', step.dir === 'left' ? 'deleteLeft' : 'deleteRight', null);
         } else {
@@ -73,11 +86,14 @@
         : step.do === 'type' ? `type ${JSON.stringify(step.text)}` : step.do === 'paste' ? `paste ${JSON.stringify(step.text)}`
           : step.do === 'mouse' ? `mouse column ${step.mouseColumn} line ${step.line}`
           : step.do === 'move' ? moveLabel(step)
-          : step.do === 'delete' ? `delete ${step.dir}` : 'select';
-      steps.push({ step: label, threw, selections: selectionsOf(editor), value: editor.getValue() });
+          : step.do === 'delete' ? `delete ${step.dir}` : step.do === 'attach' || step.do === 'detach' ? step.do : 'select';
+      steps.push({ step: label, threw, selections: selectionsOf(editor), value: editor.getModel() ? editor.getValue() : null, attachEvents: attachLog, attached: model.isAttachedToEditor(), modelChanges: modelLog });
+      attachLog = [];
+      modelLog = [];
     }
     editor.dispose();
     model.dispose();
-    return { name: c.name, initial, steps };
+    const willDispose = willDisposeCount;
+    return { name: c.name, initial, steps, willDispose };
   };
 </script>

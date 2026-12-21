@@ -813,7 +813,7 @@
    "path": "editor.IModelChangedEvent",
    "kind": "interface",
    "owner": 4,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IContentSizeChangedEvent",

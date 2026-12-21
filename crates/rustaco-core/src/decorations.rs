@@ -316,6 +316,10 @@ pub enum ModelEvent {
     InjectedTextChanged(Vec<usize>),
     /// `onDidChangeOptions`: which of the tab size, indent size, insert spaces and trim-auto-whitespace changed.
     OptionsChanged(crate::model_options::OptionsChange),
+    /// `onDidChangeAttached`: fired when the first editor attaches to the model and when the last one detaches.
+    AttachedChanged(bool),
+    /// `onWillDispose`: fired before the model is disposed.
+    WillDispose,
 }
 
 const NORMAL_TREE: usize = 0;

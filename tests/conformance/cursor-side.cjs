@@ -2,9 +2,9 @@
 const path = require('node:path');
 const { RustacoEditor } = require(path.join(__dirname, '../../target/pkg-node/rustaco_wasm.js'));
 
-const selectionsOf = (e) => e.getSelections().map((s) => [
+const selectionsOf = (e) => (e.isAttachedToEditor() ? e.getSelections().map((s) => [
   s.selectionStartLineNumber, s.selectionStartColumn, s.positionLineNumber, s.positionColumn,
-]);
+]) : null);
 
 const moveLabel = (step) => `cursorMove ${step.to}${step.by ? ' by ' + step.by : ''}${step.value !== undefined ? ' value ' + step.value : ''}${step.select ? ' (select)' : ''}`;
 
@@ -16,7 +16,14 @@ function runCursorCase(c) {
   if (c.stickyTabStops) e.setStickyTabStops(true);
   if (c.trimWhitespaceOnDelete) e.setTrimWhitespaceOnDelete(true);
   if (c.wordSeparators !== undefined) e.setWordSeparators(c.wordSeparators);
-  const initial = { selections: selectionsOf(e), value: e.getValue() };
+  // The editor shows the model from the start, as the Monaco page's setModel does.
+  e.attachModel(c.resource);
+  const modelChanges = () => e.takeModelChanges().map((ch) => [ch.oldModelUrl ?? null, ch.newModelUrl ?? null]);
+  const attachedEvents = () => {
+    const raw = e.takeModelEvents();
+    return raw.filter((ev) => ev.kind === 'attached').map((ev) => ev.attached);
+  };
+  const initial = { selections: selectionsOf(e), value: e.isAttachedToEditor() ? e.getValue() : null, attachEvents: attachedEvents(), attached: e.isAttachedToEditor(), modelChanges: modelChanges() };
   const steps = [];
   for (const step of c.steps) {
     let threw = false;
@@ -33,6 +40,10 @@ function runCursorCase(c) {
         e.paste(step.text, !!step.pasteOnNewLine, step.multicursorText || null, !!step.isBlock);
       } else if (step.do === 'move') {
         e.cursorMove({ to: step.to, by: step.by, value: step.value, select: !!step.select });
+      } else if (step.do === 'attach') {
+        e.attachModel(c.resource);
+      } else if (step.do === 'detach') {
+        e.detachModel();
       } else if (step.do === 'delete') {
         if (step.dir === 'left') e.deleteLeft();
         else e.deleteRight();
@@ -46,10 +57,16 @@ function runCursorCase(c) {
       : step.do === 'type' ? `type ${JSON.stringify(step.text)}` : step.do === 'paste' ? `paste ${JSON.stringify(step.text)}`
         : step.do === 'delete' ? `delete ${step.dir}` : step.do === 'mouse' ? `mouse column ${step.mouseColumn} line ${step.line}`
         : step.do === 'move' ? moveLabel(step)
+        : step.do === 'attach' || step.do === 'detach' ? step.do
         : 'select';
-    steps.push({ step: label, threw, selections: selectionsOf(e), value: e.getValue() });
+    steps.push({ step: label, threw, selections: selectionsOf(e), value: e.isAttachedToEditor() ? e.getValue() : null, attachEvents: attachedEvents(), attached: e.isAttachedToEditor(), modelChanges: modelChanges() });
   }
-  return { name: c.name, initial, steps };
+  // The page disposes the editor (which detaches) and then the model, which fires one WillDispose.
+  e.detachModel();
+  e.takeModelEvents();
+  e.disposeModel();
+  const willDispose = e.takeModelEvents().filter((ev) => ev.kind === 'willDispose').length;
+  return { name: c.name, initial, steps, willDispose };
 }
 
 module.exports = { runCursorCase };

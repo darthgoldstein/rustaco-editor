@@ -406,6 +406,10 @@ enum ModelEventDto {
         insert_spaces: bool,
         trim_auto_whitespace: bool,
     },
+    Attached {
+        attached: bool,
+    },
+    WillDispose,
 }
 
 /// Monaco's `TextModelResolvedOptions` as `getOptions` reports it.
@@ -516,6 +520,8 @@ impl From<ModelEvent> for ModelEventDto {
                     .collect(),
             },
             ModelEvent::InjectedTextChanged(lines) => ModelEventDto::InjectedText { lines },
+            ModelEvent::AttachedChanged(attached) => ModelEventDto::Attached { attached },
+            ModelEvent::WillDispose => ModelEventDto::WillDispose,
             ModelEvent::OptionsChanged(c) => ModelEventDto::Options {
                 tab_size: c.tab_size,
                 indent_size: c.indent_size,
@@ -1117,6 +1123,51 @@ impl RustacoEditor {
     pub fn detect_model_indentation(&mut self, default_insert_spaces: bool, default_tab_size: i32) {
         self.inner
             .detect_model_indentation(default_insert_spaces, i64::from(default_tab_size));
+    }
+
+    /// Monaco's `setModel(model)` for this editor.
+    #[wasm_bindgen(js_name = attachModel)]
+    pub fn attach_model(&mut self, uri: &str) {
+        self.inner.attach_model(uri);
+    }
+
+    /// Monaco's `setModel(null)` for this editor.
+    #[wasm_bindgen(js_name = detachModel)]
+    pub fn detach_model(&mut self) {
+        self.inner.detach_model();
+    }
+
+    /// Monaco's `onDidChangeModel` events since the last call: `{oldModelUrl, newModelUrl}` for each.
+    #[wasm_bindgen(js_name = takeModelChanges)]
+    pub fn take_model_changes(&mut self) -> Result<JsValue, JsValue> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct ChangeDto {
+            old_model_url: Option<String>,
+            new_model_url: Option<String>,
+        }
+        let changes: Vec<ChangeDto> = self
+            .inner
+            .take_model_changes()
+            .into_iter()
+            .map(|(old_model_url, new_model_url)| ChangeDto {
+                old_model_url,
+                new_model_url,
+            })
+            .collect();
+        to_js(&changes)
+    }
+
+    /// Monaco's `model.isAttachedToEditor()`.
+    #[wasm_bindgen(js_name = isAttachedToEditor)]
+    pub fn is_attached_to_editor(&self) -> bool {
+        self.inner.model().is_attached_to_editor()
+    }
+
+    /// Monaco's `model.dispose()`.
+    #[wasm_bindgen(js_name = disposeModel)]
+    pub fn dispose_model(&mut self) {
+        self.inner.dispose_model();
     }
 
     #[wasm_bindgen(js_name = takeModelEvents)]

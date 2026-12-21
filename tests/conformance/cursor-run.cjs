@@ -30,17 +30,22 @@ async function main() {
     page.on('pageerror', (e) => console.error('page error:', e.message));
     await page.goto(`http://localhost:${PORT}/tests/conformance/cursor-page.html`);
     for (const c of selected) {
+      c.resource = `inmemory://cursor/${cases.indexOf(c)}`;
       const monaco = await page.evaluate((cc) => window.runCursorCase(cc), c);
       const rustaco = runRustaco(c);
       const problems = [];
       if (JSON.stringify(monaco.initial) !== JSON.stringify(rustaco.initial)) {
         problems.push(`initial: monaco=${JSON.stringify(monaco.initial)} rustaco=${JSON.stringify(rustaco.initial)}`);
       }
+      if (monaco.willDispose !== rustaco.willDispose) {
+        problems.push(`willDispose: monaco=${monaco.willDispose} rustaco=${rustaco.willDispose}`);
+      }
       for (let i = 0; i < monaco.steps.length; i++) {
         const a = monaco.steps[i];
         const b = rustaco.steps[i];
         const same = JSON.stringify(a.selections) === JSON.stringify(b.selections) && a.threw === b.threw
-          && a.value === b.value;
+          && a.value === b.value && JSON.stringify(a.attachEvents) === JSON.stringify(b.attachEvents) && a.attached === b.attached
+          && JSON.stringify(a.modelChanges) === JSON.stringify(b.modelChanges);
         if (!same) {
           const what = a.value !== b.value ? `value: monaco=${JSON.stringify(a.value)} rustaco=${JSON.stringify(b.value)}` : '';
           problems.push(`step ${i + 1} (${a.step}): monaco=${JSON.stringify(a.selections)} rustaco=${JSON.stringify(b.selections)} ${what}${a.threw || b.threw ? ` threw monaco=${a.threw} rustaco=${b.threw}` : ''}`);
