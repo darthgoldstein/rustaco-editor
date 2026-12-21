@@ -1214,6 +1214,28 @@ impl RustacoEditor {
         self.inner.set_word_separators(value);
     }
 
+    /// Monaco's `autoIndent` option by name: `none`, `keep`, `brackets`, `advanced` or `full`.
+    #[wasm_bindgen(js_name = setAutoIndent)]
+    pub fn set_auto_indent(&mut self, value: &str) -> Result<(), JsValue> {
+        let level = match value {
+            "none" => 0,
+            "keep" => 1,
+            "brackets" => 2,
+            "advanced" => 3,
+            "full" => 4,
+            other => return Err(JsValue::from_str(&format!("unknown autoIndent {other}"))),
+        };
+        self.inner.set_auto_indent(level);
+        Ok(())
+    }
+
+    /// Monaco's `setModelLanguage` on this editor's model: an unregistered id becomes `plaintext`.
+    #[wasm_bindgen(js_name = setLanguage)]
+    pub fn set_language(&mut self, language_id: &str) {
+        self.inner
+            .set_language(&registered_or_plaintext(language_id));
+    }
+
     #[wasm_bindgen(js_name = setTrimWhitespaceOnDelete)]
     pub fn set_trim_whitespace_on_delete(&mut self, value: bool) {
         self.inner.set_trim_whitespace_on_delete(value);

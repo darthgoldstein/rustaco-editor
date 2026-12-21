@@ -97,6 +97,8 @@ pub enum EditError {
     Overlapping { first: Range, second: Range },
     /// The editor is read-only.
     ReadOnly,
+    /// The language configuration or its tokens could not be read.
+    Language(String),
 }
 
 impl fmt::Display for EditError {
@@ -106,6 +108,7 @@ impl fmt::Display for EditError {
                 write!(f, "edits overlap: {:?} and {:?}", first, second)
             }
             EditError::ReadOnly => write!(f, "editor is read-only"),
+            EditError::Language(message) => write!(f, "language configuration: {message}"),
         }
     }
 }

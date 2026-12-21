@@ -89,6 +89,9 @@ pub(crate) enum After {
     LastEdit,
     /// The caret goes to the end of the command's last inserted text, as `ColumnSelectionPasteCommand` places it.
     LastOpEnd,
+    /// `ReplaceCommandWithOffsetCursorState`: the caret goes to the end of the inserted text, moved by a line and a
+    /// column delta.
+    Offset { line_delta: i64, column_delta: i64 },
     /// The selection is tracked from `selection` through the whole batch. When `stays_put`, its start column is
     /// kept if an edit at the start of the selection inserted text after it (`_selectionStartColumnStaysPut`).
     Tracked {

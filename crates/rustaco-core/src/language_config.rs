@@ -258,6 +258,146 @@ impl EnterSupport {
     }
 }
 
+/// `createBracketOrRegExp`'s piece for one bracket text: word boundaries when it is only word characters and
+/// spaces, and every character escaped.
+fn bracket_piece(text: &str) -> String {
+    let words = !text.is_empty() && text.chars().all(|c| is_word_char(c) || c == ' ');
+    let escaped = escape_regexp(text);
+    if words {
+        format!("\\b{escaped}\\b")
+    } else {
+        escaped
+    }
+}
+
+/// `LanguageBracketsConfiguration.getBracketRegExp({ global: true })`: one pattern that matches any bracket
+/// text of the configuration, in the order Monaco collects them. `None` when the language has no brackets.
+pub fn bracket_regex(conf: &Value) -> Result<Option<Regex>, String> {
+    let pairs_of = |key: &str| -> Option<Vec<(String, String)>> {
+        match conf.get(key) {
+            Some(Value::Array(list)) => Some(
+                list.iter()
+                    .filter_map(|pair| {
+                        let open = pair.get(0)?.as_str()?;
+                        let close = pair.get(1)?.as_str()?;
+                        (!open.is_empty() && !close.is_empty())
+                            .then(|| (open.to_string(), close.to_string()))
+                    })
+                    .collect(),
+            ),
+            _ => None,
+        }
+    };
+    let brackets = pairs_of("brackets").unwrap_or_default();
+    // Monaco keeps the opening and closing texts in two maps, each with unique keys, and joins them.
+    let mut opening: Vec<String> = Vec::new();
+    let mut closing: Vec<String> = Vec::new();
+    let add = |list: &mut Vec<String>, text: &str| {
+        if !list.iter().any(|p| p == text) {
+            list.push(text.to_string());
+        }
+    };
+    for (open, close) in &brackets {
+        add(&mut opening, open);
+        add(&mut closing, close);
+    }
+    // Colorized pairs default to the bracket pairs without `<>`, and add keys only when given.
+    let colorized = pairs_of("colorizedBracketPairs").unwrap_or_else(|| {
+        brackets
+            .iter()
+            .filter(|(o, c)| !(o == "<" && c == ">"))
+            .cloned()
+            .collect()
+    });
+    for (open, close) in &colorized {
+        add(&mut opening, open);
+        add(&mut closing, close);
+    }
+    let pieces: Vec<String> = opening.into_iter().chain(closing).collect();
+    if pieces.is_empty() {
+        return Ok(None);
+    }
+    let source = format!(
+        "({})",
+        pieces
+            .iter()
+            .map(|p| bracket_piece(p))
+            .collect::<Vec<_>>()
+            .join(")|(")
+    );
+    let units: Vec<u16> = source.encode_utf16().collect();
+    Regex::new(&units, "gi").map(Some).map_err(|e| e.0)
+}
+
+/// Monaco's `IndentRulesSupport`: the patterns of `indentationRules`.
+pub struct IndentRules {
+    increase: Option<Regex>,
+    decrease: Option<Regex>,
+    indent_next_line: Option<Regex>,
+    unindented: Option<Regex>,
+}
+
+/// `IndentConsts` bits of `getIndentMetadata`.
+pub mod indent_mask {
+    pub const INCREASE: u8 = 1;
+    pub const DECREASE: u8 = 2;
+    pub const INDENT_NEXT_LINE: u8 = 4;
+    pub const UNINDENT: u8 = 8;
+}
+
+impl IndentRules {
+    /// The indentation rules of a `conf` object, or `None` when it has none.
+    pub fn from_conf(conf: &Value) -> Result<Option<IndentRules>, String> {
+        let Some(rules) = conf.get("indentationRules").filter(|v| !v.is_null()) else {
+            return Ok(None);
+        };
+        Ok(Some(IndentRules {
+            increase: read_optional_regex(rules, "increaseIndentPattern")?,
+            decrease: read_optional_regex(rules, "decreaseIndentPattern")?,
+            indent_next_line: read_optional_regex(rules, "indentNextLinePattern")?,
+            unindented: read_optional_regex(rules, "unIndentedLinePattern")?,
+        }))
+    }
+
+    fn matches(re: &Option<Regex>, text: &[u16]) -> bool {
+        re.as_ref().is_some_and(|r| r.test(text, 0))
+    }
+
+    pub fn should_increase(&self, text: &[u16]) -> bool {
+        Self::matches(&self.increase, text)
+    }
+
+    pub fn should_decrease(&self, text: &[u16]) -> bool {
+        Self::matches(&self.decrease, text)
+    }
+
+    pub fn should_indent_next_line(&self, text: &[u16]) -> bool {
+        Self::matches(&self.indent_next_line, text)
+    }
+
+    pub fn should_ignore(&self, text: &[u16]) -> bool {
+        Self::matches(&self.unindented, text)
+    }
+
+    /// `getIndentMetadata`: the `indent_mask` bits of a line's text.
+    pub fn indent_metadata(&self, text: &[u16]) -> u8 {
+        let mut ret = 0;
+        if self.should_increase(text) {
+            ret += indent_mask::INCREASE;
+        }
+        if self.should_decrease(text) {
+            ret += indent_mask::DECREASE;
+        }
+        if self.should_indent_next_line(text) {
+            ret += indent_mask::INDENT_NEXT_LINE;
+        }
+        if self.should_ignore(text) {
+            ret += indent_mask::UNINDENT;
+        }
+        ret
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

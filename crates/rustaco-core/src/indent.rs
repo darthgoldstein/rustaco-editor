@@ -63,7 +63,7 @@ pub(crate) fn normalize_indentation(
 
 /// `ShiftCommand.unshiftIndent`: the indentation that removes one level from a line whose content starts at
 /// `column` (1-based).
-fn unshift_indent(
+pub(crate) fn unshift_indent(
     line: &[u16],
     column: usize,
     tab_size: usize,
@@ -81,7 +81,7 @@ fn unshift_indent(
 }
 
 /// `ShiftCommand.shiftIndent`: the indentation that adds one level to a line whose content starts at `column`.
-fn shift_indent(
+pub(crate) fn shift_indent(
     line: &[u16],
     column: usize,
     tab_size: usize,

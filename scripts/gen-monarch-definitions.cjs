@@ -129,6 +129,45 @@ function literal(body, key) {
   return m ? vm.runInNewContext(m[1]) : [];
 }
 
+// Two configurations are not the export of a language module, so they are read from their source. json's
+// `richEditConfiguration` is a constant of its mode module, which Monaco registers when the language is first
+// used. plaintext's is the first argument of the language configuration registry's constructor, and plaintext
+// has no definition module at all.
+function sourceLiteral(file, from, to, keep) {
+  const text = fs.readFileSync(file, 'utf8');
+  const start = text.indexOf(from);
+  if (start < 0) throw new Error(`marker ${JSON.stringify(from)} not found in ${file}`);
+  const open = text.indexOf('{', start);
+  const end = text.indexOf(to, open);
+  if (end < 0) throw new Error(`end ${JSON.stringify(to)} not found in ${file}`);
+  return vm.runInNewContext('(' + text.slice(open, end + keep) + ')');
+}
+
+const jsonConf = sourceLiteral(
+  path.join(esm, 'languages/features/json/jsonMode.js'),
+  'const richEditConfiguration = ',
+  '\n};',
+  2,
+);
+const plaintextConf = sourceLiteral(
+  path.join(esm, 'editor/common/languages/languageConfigurationRegistry.js'),
+  'this._register(this.register(PLAINTEXT_LANGUAGE_ID, {',
+  '}, 0));',
+  1,
+);
+const jsonEntry = entries.find((e) => e.id === 'json');
+if (!jsonEntry) throw new Error('json is not a registered language');
+jsonEntry.conf = encode(jsonConf, 'json', []);
+if (!entries.some((e) => e.id === 'plaintext')) {
+  entries.push({
+    id: 'plaintext',
+    aliases: ['Plain Text', 'text'],
+    mimetypes: ['text/plain'],
+    language: null,
+    conf: encode(plaintextConf, 'plaintext', []),
+  });
+}
+
 fs.mkdirSync(path.dirname(out), { recursive: true });
 fs.writeFileSync(out, JSON.stringify(entries) + '\n');
 const withTokens = entries.filter((e) => e.language).length;

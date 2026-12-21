@@ -65,8 +65,20 @@ impl TextModel {
             let text = self.line_content_units(idx + 1).unwrap_or_default();
             // Monaco passes `hasEOL` as false for the last line only.
             let has_eol = idx + 1 < self.line_count();
+            // Monaco's `safeTokenize`: a tokenizer that throws logs the error, and the line gets one token of the
+            // model's language with its start state carried through.
             let (tokens, end) =
-                reg.tokenize_line(&self.tokens.language_id, &text, has_eol, &state)?;
+                match reg.tokenize_line(&self.tokens.language_id, &text, has_eol, &state) {
+                    Ok(result) => result,
+                    Err(_) => (
+                        vec![Token {
+                            offset: 0,
+                            token_type: String::new(),
+                            language: self.tokens.language_id.clone(),
+                        }],
+                        state.clone(),
+                    ),
+                };
             self.tokens.lines.push((tokens, end));
         }
         Ok(self.tokens.lines[target].0.clone())

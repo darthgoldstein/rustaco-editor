@@ -1,6 +1,7 @@
 //! Editor state: a text model plus its cursors, with the commands a code editor issues (typing,
 //! deleting, cursor movement, undo/redo).
 
+use crate::auto_indent;
 use crate::column_select::{self, ColumnMove, ColumnSelectData, ColumnSelection};
 use crate::cursor::{run_command, CursorConfig, CursorState, Cursors};
 use crate::cursor_move::{self, CursorMoveArgs};
@@ -224,15 +225,19 @@ impl Editor {
                 1
             };
             let ch = &text[offset..offset + len];
-            let commands = edit_ops::replace_commands(&self.cursors.selections(), ch);
             // A line break is Monaco's `EnterOperation`, which always starts an undo stop.
-            let (op, push_before) = if ch == [0x000A] {
-                (edit_ops::OpType::TypingOther, true)
+            if ch == [0x000A] {
+                let plans = self.enter_plans()?;
+                self.ensure_writable()?;
+                self.model.push_stack_element();
+                changes.extend(self.execute_commands(plans, true)?);
+                self.prev_op = edit_ops::OpType::TypingOther;
             } else {
+                let commands = edit_ops::replace_commands(&self.cursors.selections(), ch);
                 let op = edit_ops::typing_operation(&units_to_string(ch), self.prev_op);
-                (op, edit_ops::should_push_between(self.prev_op, op))
-            };
-            changes.extend(self.execute_with_undo_stop(commands, op, push_before)?);
+                let push_before = edit_ops::should_push_between(self.prev_op, op);
+                changes.extend(self.execute_with_undo_stop(commands, op, push_before)?);
+            }
             offset += len;
         }
         Ok(changes)
@@ -355,6 +360,37 @@ impl Editor {
         self.config.trim_whitespace_on_delete = value;
     }
 
+    /// Monaco's `autoIndent` option, as `EditorAutoIndentStrategy`: 0 none, 1 keep, 2 brackets, 3 advanced, 4 full.
+    pub fn set_auto_indent(&mut self, level: u8) {
+        self.config.auto_indent = level;
+    }
+
+    /// Monaco's `setModelLanguage` on the editor's model. Returns the previous language when it changed.
+    pub fn set_language(&mut self, language_id: &str) -> Option<String> {
+        self.model_mut().set_language_id(language_id)
+    }
+
+    /// Monaco's `EnterOperation.getEdits` for a line break: `_enter` for each cursor, with the bundled language
+    /// configurations and the editor's `autoIndent`.
+    fn enter_plans(&mut self) -> Result<Vec<Option<CommandPlan>>, EditError> {
+        let registry = auto_indent::bundled_registry();
+        let config = self.config.clone();
+        let selections = self.cursors.selections();
+        let mut doc = auto_indent::Doc::new(&mut self.model, &registry);
+        let mut plans = Vec::with_capacity(selections.len());
+        for selection in selections {
+            let plan = auto_indent::enter_plan(&mut doc, &config, selection.range())
+                .map_err(EditError::Language)?;
+            plans.push(Some(CommandPlan {
+                edits: vec![plan.edit],
+                after: plan.after,
+                tracked_ops: true,
+                force_move: false,
+            }));
+        }
+        Ok(plans)
+    }
+
     /// Runs one `ReplaceCommand` per cursor (`None` for a cursor with nothing to do), as `execute_commands`.
     fn execute_replace_commands(
         &mut self,
@@ -474,6 +510,15 @@ impl Editor {
                 After::LastEdit | After::LastOpEnd => {
                     let end = ends[k].unwrap_or_else(|| map_through(edit.range.end, &changes));
                     Selection::caret(end)
+                }
+                After::Offset {
+                    line_delta,
+                    column_delta,
+                } => {
+                    let end = ends[k].unwrap_or_else(|| map_through(edit.range.end, &changes));
+                    let line = (end.line as i64 + line_delta).max(1) as usize;
+                    let column = (end.column as i64 + column_delta).max(1) as usize;
+                    Selection::caret(self.model.validate_position(Position { line, column }))
                 }
                 After::Tracked {
                     selection,

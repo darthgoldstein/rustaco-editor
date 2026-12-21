@@ -1,0 +1,72 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Monaco enter conformance page</title>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script>
+  // Enter conformance, Monaco side: a real editor with a language and an autoIndent level; a line break typed
+  // with editor.trigger('keyboard', 'type'). The model is tokenized on every line first, as the Rust side assumes.
+  window.ready = new Promise((resolve) => {
+    require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+    require(['vs/editor/editor.main'], () => resolve());
+  });
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // Monarch tokenizers load asynchronously: the first tokenize call starts the load.
+  window.warmUp = async function (languageIds) {
+    await window.ready;
+    // Wait until each tokenizer answers with a real token type, so the first Enter sees its language.
+    for (const id of languageIds) {
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const lines = monaco.editor.tokenize('x {[(<"\'/*#', id);
+        if (lines.some((line) => line.some((t) => t.type !== ''))) break;
+        await sleep(100);
+      }
+    }
+    // A language's configuration (brackets, enter rules) is registered asynchronously after its first model is
+    // created: until then Enter sees no configuration. Create one model per language and let them settle.
+    const host = document.body.appendChild(Object.assign(document.createElement('div'), { style: 'width:800px;height:600px' }));
+    const editor = monaco.editor.create(host, { autoIndent: 'full', tabSize: 4, indentSize: 4, insertSpaces: true });
+    for (const id of languageIds) {
+      const model = monaco.editor.createModel('x {', id, monaco.Uri.parse('inmemory://warm/' + id));
+      editor.setModel(model);
+      editor.setSelections([new monaco.Selection(1, 4, 1, 4)]);
+      editor.trigger('keyboard', 'type', { text: '\n' });
+      model.dispose();
+    }
+    await sleep(2000);
+    editor.dispose();
+  };
+  const selectionsOf = (editor) => editor.getSelections().map((s) => [
+    s.selectionStartLineNumber, s.selectionStartColumn, s.positionLineNumber, s.positionColumn,
+  ]);
+  window.runEnterCase = async function (c) {
+    await window.ready;
+    const monaco = window.monaco;
+    const host = document.getElementById('host') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'host' }));
+    host.style.width = '800px';
+    host.style.height = '600px';
+    const editor = monaco.editor.create(host, {
+      model: null, wordWrap: 'off', minimap: { enabled: false }, autoClosingBrackets: 'never',
+      autoClosingQuotes: 'never', autoClosingOvertype: 'never', autoSurround: 'never', formatOnType: false,
+      autoIndent: c.autoIndent, multiCursorLimit: 10000, multiCursorMergeOverlapping: true,
+      tabSize: 4, indentSize: 4, insertSpaces: true, scrollBeyondLastLine: false, lineHeight: 19,
+    });
+    const language = monaco.languages.getLanguages().some((l) => l.id === c.language) ? c.language : 'plaintext';
+    const model = monaco.editor.createModel(c.initial, language, monaco.Uri.parse(c.resource));
+    model.updateOptions({ tabSize: 4, indentSize: 4, insertSpaces: true });
+    editor.setModel(model);
+    for (let line = 1; line <= model.getLineCount(); line++) {
+      model.tokenization.forceTokenization(line);
+    }
+    editor.setSelections(c.selections.map(([al, ac, pl, pc]) => new monaco.Selection(al, ac, pl, pc)));
+    let threw = false;
+    try {
+      editor.trigger('keyboard', 'type', { text: c.text });
+    } catch (e) {
+      threw = true;
+    }
+    const result = { value: editor.getValue(), selections: selectionsOf(editor), threw };
+    editor.dispose();
+    model.dispose();
+    return result;
+  };
+</script>

@@ -1729,6 +1729,8 @@ fn find_bracket(lexer: &Lexer, matched: &[u16]) -> Option<(String, i8)> {
 /// The Monarch languages of one registry: definitions compiled on first use, and the names that resolve to them.
 pub struct Registry {
     definitions: HashMap<String, Value>,
+    /// Each language's `conf` object, for languages with or without a tokenizer (`LanguageConfigurationRegistry`).
+    confs: HashMap<String, Value>,
     /// Every registered language id (`ModesRegistry`), with or without a tokenizer.
     registered: std::collections::HashSet<String>,
     /// Lower-cased alias to language id (`_lowercaseNameMap`).
@@ -1745,6 +1747,7 @@ impl Registry {
         let entries: Vec<Value> = serde_json::from_str(text).map_err(|e| e.to_string())?;
         let mut reg = Registry {
             definitions: HashMap::new(),
+            confs: HashMap::new(),
             registered: Default::default(),
             names: HashMap::new(),
             mimes: HashMap::new(),
@@ -1777,6 +1780,9 @@ impl Registry {
                 }
             }
             reg.registered.insert(id.clone());
+            if let Some(conf) = e.get("conf").filter(|v| !v.is_null()) {
+                reg.confs.insert(id.clone(), conf.clone());
+            }
             if let Some(language) = e.get("language").filter(|v| !v.is_null()) {
                 reg.definitions.insert(id, language.clone());
             }
@@ -1788,11 +1794,17 @@ impl Registry {
     pub fn empty() -> Registry {
         Registry {
             definitions: HashMap::new(),
+            confs: HashMap::new(),
             registered: Default::default(),
             names: HashMap::new(),
             mimes: HashMap::new(),
             compiled: std::cell::RefCell::new(HashMap::new()),
         }
+    }
+
+    /// The `conf` object of a language (`LanguageConfigurationRegistry`), or `None` when it has none.
+    pub fn conf(&self, id: &str) -> Option<&Value> {
+        self.confs.get(id)
     }
 
     /// The compiled language with this id, or `None` when no Monarch tokenizer is defined for it.

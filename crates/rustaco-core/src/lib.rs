@@ -4,6 +4,7 @@
 //! columns count UTF-16 code units, so positions produced here can be handed
 //! to Monaco-shaped APIs without translation.
 
+mod auto_indent;
 mod column_select;
 mod cursor;
 mod cursor_move;

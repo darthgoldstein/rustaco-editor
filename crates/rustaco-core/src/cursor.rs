@@ -26,6 +26,8 @@ use crate::word::{
 /// The configuration Monaco reads from editor and model options.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CursorConfig {
+    /// Monaco's `autoIndent` (`EditorAutoIndentStrategy`): 0 none, 1 keep, 2 brackets, 3 advanced, 4 full.
+    pub auto_indent: u8,
     pub tab_size: usize,
     pub indent_size: usize,
     /// Monaco's `insertSpaces`: indentation is spaces rather than tabs.
@@ -50,6 +52,7 @@ impl Default for CursorConfig {
     /// Monaco's defaults: `tabSize` 4, `multiCursorMergeOverlapping` true, `multiCursorLimit` 10000.
     fn default() -> Self {
         Self {
+            auto_indent: crate::language_config::auto_indent::FULL,
             tab_size: 4,
             indent_size: 4,
             insert_spaces: true,
