@@ -320,9 +320,11 @@ divergences.
      standalone `createModel` defaults, including `detectIndentation`; `updateOptions` keeps absent fields and
      fires `onDidChangeOptions` only when the resolved options change (Monaco's `equals`, which also compares the
      link flag); `detectIndentation` applies the guess with the numeric indent size. Verified by 16 browser-oracle
-     cases and the `modelOptions` and `events.options` state, so 392/392 value cases. Not wired yet: the editor's
-     cursor configuration still takes its own tab size and insert-spaces settings, so changing the model's
-     options does not yet change editing behaviour, as Monaco's editor follows the model's options.
+     cases and the `modelOptions` and `events.options` state, so 392/392 value cases.
+   - Editor follows the model's options, done (`editor.rs`): the cursor configuration's `tabSize`, `indentSize`
+     and `insertSpaces` are copied from the model after creation, `updateOptions` and `detectIndentation`, as
+     Monaco's cursor configuration reads them. Verified by four cursor cases (two detect the indentation from
+     the text, two set explicit sizes) and the cursor suite at 503/503.
    - Marker change events, done (`markers.rs`, the wasm `takeMarkerChanges`): `onDidChangeMarkers` reports the
      changed resources, merged per tick as Monaco's `MicrotaskEmitter` merges them. Verified by three oracle cases
      (392/392 value cases); the oracle reads the event after one macrotask.
