@@ -6,15 +6,19 @@
 //! shape. Content changes match `IModelContentChange`. The JavaScript layer
 //! (see `web/rustaco.js`) owns event dispatch and rendering.
 
+mod model;
+
+use std::cell::{RefCell, RefMut};
 use std::cmp::Ordering;
+use std::ops::{Deref, DerefMut};
 
 use js_sys::{Array, JsString, Object, Reflect};
 use rustaco_core::markers::{MarkerInput, MarkerService};
-use rustaco_core::model_options::ModelSettings;
+use rustaco_core::model_options::{ModelOptions, ModelSettings};
 use rustaco_core::{ActionArgs, ContributionOptions, Locale, MatchMode, WordSegmenter};
 use rustaco_core::{
     ColumnMove, Command, ContentChange, CursorMoveArgs, DecorationOptions, Edit, EditError, Editor,
-    NewDecoration, Position, Range, Selection, Stickiness, WordNavigation,
+    NewDecoration, Position, Range, Selection, Stickiness, TextModel, WordNavigation,
 };
 use rustaco_core::{
     GlyphMarginOptions, InjectedTextOptions, MinimapOptions, ModelEvent, OverviewRulerOptions,
@@ -23,10 +27,17 @@ use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
+use crate::model::{selections_from, RustacoContentEvent, RustacoModel, SharedModel};
+
 // Text crosses the boundary as JavaScript strings read and written by UTF-16 code unit, so a lone
 // surrogate in the document or in an edit arrives in JavaScript exactly as it was sent.
 
 fn js_units(s: &JsString) -> Vec<u16> {
+    // The conversion to a Rust string is fast, but it turns lone surrogates into U+FFFD.
+    let text = String::from(s);
+    if !text.contains('\u{fffd}') {
+        return text.encode_utf16().collect();
+    }
     (0..s.length()).map(|i| s.char_code_at(i) as u16).collect()
 }
 
@@ -34,6 +45,9 @@ fn js_units(s: &JsString) -> Vec<u16> {
 /// a long document is converted in chunks to stay within the engine's argument limit.
 fn to_js_string(units: &[u16]) -> JsString {
     const CHUNK: usize = 8192;
+    if let Ok(text) = String::from_utf16(units) {
+        return JsString::from(text);
+    }
     let mut out = JsString::from("");
     for chunk in units.chunks(CHUNK) {
         let piece = JsString::from_char_code(chunk);
@@ -429,6 +443,19 @@ struct ModelOptionsDto {
     default_eol: i64,
     trim_auto_whitespace: bool,
     bracket_pair_colorization_options: BracketPairDto,
+}
+
+impl From<ModelOptions> for ModelOptionsDto {
+    fn from(o: ModelOptions) -> Self {
+        Self {
+            tab_size: o.tab_size,
+            indent_size: o.indent_size,
+            insert_spaces: o.insert_spaces,
+            default_eol: o.default_eol,
+            trim_auto_whitespace: o.trim_auto_whitespace,
+            bracket_pair_colorization_options: o.bracket_pair_colorization.into(),
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -850,8 +877,51 @@ fn parse_command(id: &str) -> Result<Command, JsValue> {
 /// A text editor model with cursors and undo history.
 #[wasm_bindgen(js_name = RustacoEditor)]
 pub struct RustacoEditor {
-    inner: Editor,
+    /// Without `shared`, the editor has a model of its own.
+    inner: RefCell<Editor>,
+    /// The model that `setModel` gave to the editor, which other editors may show too.
+    shared: Option<SharedModel>,
     markers: MarkerService,
+}
+
+/// The editor for the time of one call, with the shared model in it.
+struct Lent<'a> {
+    editor: RefMut<'a, Editor>,
+    model: Option<RefMut<'a, TextModel>>,
+}
+
+impl Deref for Lent<'_> {
+    type Target = Editor;
+
+    fn deref(&self) -> &Editor {
+        &self.editor
+    }
+}
+
+impl DerefMut for Lent<'_> {
+    fn deref_mut(&mut self) -> &mut Editor {
+        &mut self.editor
+    }
+}
+
+impl Drop for Lent<'_> {
+    fn drop(&mut self) {
+        if let Some(model) = &mut self.model {
+            self.editor.track_cursor_selections();
+            self.editor.swap_model(model);
+        }
+    }
+}
+
+impl RustacoEditor {
+    fn ed(&self) -> Lent<'_> {
+        let mut editor = self.inner.borrow_mut();
+        let mut model = self.shared.as_ref().map(|m| m.borrow_mut());
+        if let Some(model) = &mut model {
+            editor.swap_model(model);
+        }
+        Lent { editor, model }
+    }
 }
 
 /// `ModelService._readModelOptions`: reads and validates the settings of models. What is missing has its default.
@@ -914,9 +984,85 @@ impl RustacoEditor {
     #[wasm_bindgen(constructor)]
     pub fn new(text: JsString, settings: JsValue) -> Result<RustacoEditor, JsValue> {
         Ok(RustacoEditor {
-            inner: Editor::with_settings(&js_units(&text), model_settings(&settings)?),
+            inner: RefCell::new(Editor::with_settings(
+                &js_units(&text),
+                model_settings(&settings)?,
+            )),
+            shared: None,
             markers: MarkerService::new(),
         })
+    }
+
+    /// Shows a shared model in place of the one before, with new cursors.
+    #[wasm_bindgen(js_name = setSharedModel)]
+    pub fn set_shared_model(&mut self, model: &RustacoModel, uri: &str) {
+        self.leave_shared_model();
+        self.shared = Some(model.model.clone());
+        let mut editor = self.ed();
+        editor.attach_model(uri);
+        editor.sync_model_options();
+        // The JavaScript side has its own event.
+        editor.take_model_changes();
+    }
+
+    /// Leaves the shared model. The editor shows nothing then.
+    #[wasm_bindgen(js_name = leaveSharedModel)]
+    pub fn leave_shared_model(&mut self) {
+        if self.shared.is_some() {
+            let mut editor = self.ed();
+            editor.detach_model();
+            editor.take_model_changes();
+            drop(editor);
+            self.shared = None;
+        }
+    }
+
+    /// The text of the shared model has changed, by other means than this editor. `focused` says whether the editor has
+    /// the focus.
+    #[wasm_bindgen(js_name = modelContentChanged)]
+    pub fn model_content_changed(&self, event: &RustacoContentEvent, focused: bool) {
+        self.ed().model_content_changed(&event.event, focused);
+    }
+
+    /// The options of the shared model have changed.
+    #[wasm_bindgen(js_name = modelOptionsChanged)]
+    pub fn model_options_changed(&self) {
+        self.ed().sync_model_options();
+    }
+
+    /// The language of the shared model has changed.
+    #[wasm_bindgen(js_name = modelLanguageChanged)]
+    pub fn model_language_changed(&self) {
+        self.ed().model_language_changed();
+    }
+
+    /// The cursors as Monaco compares them (`SingleCursorState.equals`), nine numbers for each: the anchor range, its
+    /// kind and its leftover columns, and the position and its leftover columns.
+    #[wasm_bindgen(js_name = cursorStates)]
+    pub fn cursor_states(&self) -> Vec<f64> {
+        let editor = self.ed();
+        let states = editor.cursor_states().iter();
+        states
+            .flat_map(|s| {
+                [
+                    s.selection_start.start.line as f64,
+                    s.selection_start.start.column as f64,
+                    s.selection_start.end.line as f64,
+                    s.selection_start.end.column as f64,
+                    s.selection_start_kind as u8 as f64,
+                    s.selection_start_leftover as f64,
+                    s.position.line as f64,
+                    s.position.column as f64,
+                    s.leftover as f64,
+                ]
+            })
+            .collect()
+    }
+
+    /// Sets the cursors, four numbers for each: the anchor and the position.
+    #[wasm_bindgen(js_name = setCursors)]
+    pub fn set_cursors(&self, selections: Vec<u32>) {
+        self.ed().set_selections(&selections_from(&selections));
     }
 
     /// The options of the editor have changed. `settings` are all options, and `changed` the names of those with a new
@@ -927,42 +1073,42 @@ impl RustacoEditor {
         settings: JsValue,
         changed: Vec<String>,
     ) -> Result<(), JsValue> {
-        self.inner
+        self.ed()
             .configure_model(model_settings(&settings)?, &changed);
         Ok(())
     }
 
     #[wasm_bindgen(js_name = getValue)]
     pub fn get_value(&self) -> JsString {
-        to_js_string(&self.inner.value_units())
+        to_js_string(&self.ed().value_units())
     }
 
     /// Replaces the document. Returns the change list for event dispatch.
     #[wasm_bindgen(js_name = setValue)]
     pub fn set_value(&mut self, text: JsString) -> Result<JsValue, JsValue> {
-        let change = self.inner.set_value_units(&js_units(&text));
+        let change = self.ed().set_value_units(&js_units(&text));
         changes_to_js(vec![change])
     }
 
     #[wasm_bindgen(js_name = getEOL)]
     pub fn get_eol(&self) -> String {
-        self.inner.model().eol().as_str().to_owned()
+        self.ed().model().eol().as_str().to_owned()
     }
 
     #[wasm_bindgen(js_name = getVersionId)]
     pub fn get_version_id(&self) -> f64 {
-        self.inner.model().version_id() as f64
+        self.ed().model().version_id() as f64
     }
 
     #[wasm_bindgen(js_name = getLineCount)]
     pub fn get_line_count(&self) -> usize {
-        self.inner.model().line_count()
+        self.ed().model().line_count()
     }
 
     /// Returns `undefined` for an out-of-range line.
     #[wasm_bindgen(js_name = getLineContent)]
     pub fn get_line_content(&self, line_number: usize) -> Option<JsString> {
-        self.inner
+        self.ed()
             .model()
             .line_content_units(line_number)
             .map(|u| to_js_string(&u))
@@ -970,46 +1116,46 @@ impl RustacoEditor {
 
     #[wasm_bindgen(js_name = getLineMaxColumn)]
     pub fn get_line_max_column(&self, line_number: usize) -> Option<usize> {
-        self.inner.model().line_max_column(line_number)
+        self.ed().model().line_max_column(line_number)
     }
 
     #[wasm_bindgen(js_name = getValueInRange)]
     pub fn get_value_in_range(&self, range: JsValue) -> Result<JsString, JsValue> {
         let r: RangeDto = from_js(range)?;
         Ok(to_js_string(
-            &self.inner.model().value_in_range_units(r.into()),
+            &self.ed().model().value_in_range_units(r.into()),
         ))
     }
 
     #[wasm_bindgen(js_name = getOffsetAt)]
     pub fn get_offset_at(&self, position: JsValue) -> Result<usize, JsValue> {
         let p: PositionDto = from_js(position)?;
-        Ok(self.inner.model().offset_at(p.into()))
+        Ok(self.ed().model().offset_at(p.into()))
     }
 
     #[wasm_bindgen(js_name = getPositionAt)]
     pub fn get_position_at(&self, offset: usize) -> Result<JsValue, JsValue> {
-        to_js(&PositionDto::from(self.inner.model().position_at(offset)))
+        to_js(&PositionDto::from(self.ed().model().position_at(offset)))
     }
 
     #[wasm_bindgen(js_name = validatePosition)]
     pub fn validate_position(&self, position: JsValue) -> Result<JsValue, JsValue> {
         let p: PositionDto = from_js(position)?;
         to_js(&PositionDto::from(
-            self.inner.model().validate_position(p.into()),
+            self.ed().model().validate_position(p.into()),
         ))
     }
 
     #[wasm_bindgen(js_name = validateRange)]
     pub fn validate_range(&self, range: JsValue) -> Result<JsValue, JsValue> {
         let r: RangeDto = from_js(range)?;
-        to_js(&RangeDto::from(self.inner.model().validate_range(r.into())))
+        to_js(&RangeDto::from(self.ed().model().validate_range(r.into())))
     }
 
     #[wasm_bindgen(js_name = getSelections)]
     pub fn get_selections(&self) -> Result<JsValue, JsValue> {
         let out: Vec<SelectionOut> = self
-            .inner
+            .ed()
             .selections()
             .iter()
             .copied()
@@ -1022,17 +1168,14 @@ impl RustacoEditor {
     pub fn set_selections(&mut self, selections: JsValue) -> Result<(), JsValue> {
         let input: Vec<SelectionIn> = from_js(selections)?;
         let sels: Vec<Selection> = input.into_iter().map(Selection::from).collect();
-        self.inner.set_selections(&sels);
+        self.ed().set_selections(&sels);
         Ok(())
     }
 
     /// Monaco's `type` for a non-keyboard source: one `ReplaceCommand` for the whole text.
     #[wasm_bindgen(js_name = typeText)]
     pub fn type_text(&mut self, text: JsString) -> Result<JsValue, JsValue> {
-        let changes = self
-            .inner
-            .type_units(&js_units(&text))
-            .map_err(edit_error)?;
+        let changes = self.ed().type_units(&js_units(&text)).map_err(edit_error)?;
         changes_to_js(changes)
     }
 
@@ -1055,7 +1198,7 @@ impl RustacoEditor {
                 .collect()
         };
         let changes = self
-            .inner
+            .ed()
             .paste(&js_units(&text), paste_on_new_line, &texts, is_block)
             .map_err(edit_error)?;
         changes_to_js(changes)
@@ -1064,14 +1207,14 @@ impl RustacoEditor {
     /// Monaco's `cut`, which returns the content changes.
     #[wasm_bindgen(js_name = cut)]
     pub fn cut(&mut self) -> Result<JsValue, JsValue> {
-        changes_to_js(self.inner.cut().map_err(edit_error)?)
+        changes_to_js(self.ed().cut().map_err(edit_error)?)
     }
 
     /// The text for the clipboard, with the metadata that Monaco keeps next to it: `{ text, multicursorText,
     /// isFromEmptySelection, isBlock }`.
     #[wasm_bindgen(js_name = getCopyData)]
     pub fn copy_data(&self, force_crlf: bool) -> Result<Object, JsValue> {
-        let data = self.inner.copy_data(force_crlf);
+        let data = self.ed().copy_data(force_crlf);
         let texts = data.multicursor_text.map_or(JsValue::NULL, |texts| {
             let texts = texts.iter().map(|t| JsValue::from(to_js_string(t)));
             texts.collect::<Array>().into()
@@ -1091,20 +1234,20 @@ impl RustacoEditor {
     /// Monaco's Tab command, which returns the content changes.
     #[wasm_bindgen(js_name = tab)]
     pub fn tab(&mut self) -> Result<JsValue, JsValue> {
-        changes_to_js(self.inner.tab().map_err(edit_error)?)
+        changes_to_js(self.ed().tab().map_err(edit_error)?)
     }
 
     /// Monaco's Outdent command, which returns the content changes.
     #[wasm_bindgen(js_name = outdent)]
     pub fn outdent(&mut self) -> Result<JsValue, JsValue> {
-        changes_to_js(self.inner.outdent().map_err(edit_error)?)
+        changes_to_js(self.ed().outdent().map_err(edit_error)?)
     }
 
     /// Monaco's `type` for the keyboard source: one code point at a time, with a line break as Enter.
     #[wasm_bindgen(js_name = typeKeyboard)]
     pub fn type_keyboard(&mut self, text: JsString) -> Result<JsValue, JsValue> {
         let changes = self
-            .inner
+            .ed()
             .type_keyboard_units(&js_units(&text))
             .map_err(edit_error)?;
         changes_to_js(changes)
@@ -1112,13 +1255,13 @@ impl RustacoEditor {
 
     #[wasm_bindgen(js_name = deleteLeft)]
     pub fn delete_left(&mut self) -> Result<JsValue, JsValue> {
-        let changes = self.inner.delete_left().map_err(edit_error)?;
+        let changes = self.ed().delete_left().map_err(edit_error)?;
         changes_to_js(changes)
     }
 
     #[wasm_bindgen(js_name = deleteRight)]
     pub fn delete_right(&mut self) -> Result<JsValue, JsValue> {
-        let changes = self.inner.delete_right().map_err(edit_error)?;
+        let changes = self.ed().delete_right().map_err(edit_error)?;
         changes_to_js(changes)
     }
 
@@ -1191,7 +1334,7 @@ impl RustacoEditor {
         } else {
             rustaco_core::Eol::Lf
         };
-        changes_to_js(self.inner.set_eol(eol).into_iter().collect())
+        changes_to_js(self.ed().set_eol(eol).into_iter().collect())
     }
 
     /// Monaco's `deltaDecorations`. `added` is a list of `{ range, stickiness? }` where `stickiness` is
@@ -1218,7 +1361,7 @@ impl RustacoEditor {
             .collect::<Result<_, JsValue>>()?;
         let old: Vec<u64> = old_ids.iter().map(|&id| id as u64).collect();
         Ok(self
-            .inner
+            .ed()
             .model_mut()
             .delta_decorations(owner_id, &old, &new)
             .into_iter()
@@ -1238,7 +1381,7 @@ impl RustacoEditor {
     ) -> Result<Vec<f64>, JsValue> {
         let range: RangeDto = from_js(range)?;
         Ok(self
-            .inner
+            .ed()
             .model_mut()
             .decorations_in_range(
                 range.into(),
@@ -1255,7 +1398,7 @@ impl RustacoEditor {
     /// Monaco's `getDecorationOptions(id)`, reported as the summary, or `null` for an unknown id.
     #[wasm_bindgen(js_name = getDecorationOptions)]
     pub fn get_decoration_options(&self, id: f64) -> Result<JsValue, JsValue> {
-        match self.inner.model().decoration_options(id as u64) {
+        match self.ed().model().decoration_options(id as u64) {
             Some(o) => to_js(&summary_of(o)),
             None => Ok(JsValue::NULL),
         }
@@ -1265,15 +1408,8 @@ impl RustacoEditor {
     /// Monaco's `getOptions` on the model.
     #[wasm_bindgen(js_name = getModelOptions)]
     pub fn get_model_options(&self) -> Result<JsValue, JsValue> {
-        let o = self.inner.model().options();
-        to_js(&ModelOptionsDto {
-            tab_size: o.tab_size,
-            indent_size: o.indent_size,
-            insert_spaces: o.insert_spaces,
-            default_eol: o.default_eol,
-            trim_auto_whitespace: o.trim_auto_whitespace,
-            bracket_pair_colorization_options: o.bracket_pair_colorization.into(),
-        })
+        let options = self.ed().model().options();
+        to_js(&ModelOptionsDto::from(options))
     }
 
     /// Monaco's `updateOptions` on the model. Absent fields keep their values.
@@ -1294,7 +1430,7 @@ impl RustacoEditor {
                 ))
             }
         };
-        self.inner
+        self.ed()
             .update_model_options(rustaco_core::model_options::UpdateOptions {
                 tab_size: input.tab_size,
                 indent_size,
@@ -1308,20 +1444,20 @@ impl RustacoEditor {
     /// Monaco's `detectIndentation(defaultInsertSpaces, defaultTabSize)` on the model.
     #[wasm_bindgen(js_name = detectModelIndentation)]
     pub fn detect_model_indentation(&mut self, default_insert_spaces: bool, default_tab_size: i32) {
-        self.inner
+        self.ed()
             .detect_model_indentation(default_insert_spaces, i64::from(default_tab_size));
     }
 
     /// Monaco's `setModel(model)` for this editor.
     #[wasm_bindgen(js_name = attachModel)]
     pub fn attach_model(&mut self, uri: &str) {
-        self.inner.attach_model(uri);
+        self.ed().attach_model(uri);
     }
 
     /// Monaco's `setModel(null)` for this editor.
     #[wasm_bindgen(js_name = detachModel)]
     pub fn detach_model(&mut self) {
-        self.inner.detach_model();
+        self.ed().detach_model();
     }
 
     /// Monaco's `onDidChangeModel` events since the last call: `{oldModelUrl, newModelUrl}` for each.
@@ -1334,7 +1470,7 @@ impl RustacoEditor {
             new_model_url: Option<String>,
         }
         let changes: Vec<ChangeDto> = self
-            .inner
+            .ed()
             .take_model_changes()
             .into_iter()
             .map(|(old_model_url, new_model_url)| ChangeDto {
@@ -1348,19 +1484,19 @@ impl RustacoEditor {
     /// Monaco's `model.isAttachedToEditor()`.
     #[wasm_bindgen(js_name = isAttachedToEditor)]
     pub fn is_attached_to_editor(&self) -> bool {
-        self.inner.model().is_attached_to_editor()
+        self.ed().model().is_attached_to_editor()
     }
 
     /// Monaco's `model.dispose()`.
     #[wasm_bindgen(js_name = disposeModel)]
     pub fn dispose_model(&mut self) {
-        self.inner.dispose_model();
+        self.ed().dispose_model();
     }
 
     #[wasm_bindgen(js_name = takeModelEvents)]
     pub fn take_model_events(&mut self) -> Result<JsValue, JsValue> {
         let events: Vec<ModelEventDto> = self
-            .inner
+            .ed()
             .model_mut()
             .take_model_events()
             .into_iter()
@@ -1373,7 +1509,7 @@ impl RustacoEditor {
     #[wasm_bindgen(js_name = changeDecorationOptions)]
     pub fn change_decoration_options(&mut self, id: f64, options: JsValue) -> Result<(), JsValue> {
         let d: DecorationDto = from_js(options)?;
-        self.inner
+        self.ed()
             .model_mut()
             .change_decoration_options(id as u64, options_from_dto(&d));
         Ok(())
@@ -1382,7 +1518,7 @@ impl RustacoEditor {
     /// Monaco's `getDecorationRange(id)` as a range object, or `null` for an unknown id.
     #[wasm_bindgen(js_name = getDecorationRange)]
     pub fn get_decoration_range(&self, id: f64) -> Result<JsValue, JsValue> {
-        match self.inner.model().decoration_range(id as u64) {
+        match self.ed().model().decoration_range(id as u64) {
             Some(r) => to_js(&RangeDto::from(r)),
             None => Ok(JsValue::NULL),
         }
@@ -1390,33 +1526,33 @@ impl RustacoEditor {
 
     #[wasm_bindgen(js_name = setWordSeparators)]
     pub fn set_word_separators(&mut self, value: &str) {
-        self.inner.set_word_separators(value);
+        self.ed().set_word_separators(value);
     }
 
     /// Monaco's `wordSegmenterLocales` option: a locale or a list of them. Locales that `Intl.Segmenter` does not
     /// support are ignored.
     #[wasm_bindgen(js_name = setWordSegmenterLocales)]
     pub fn set_word_segmenter_locales(&mut self, value: JsValue) -> Result<(), JsValue> {
-        self.inner.set_word_segmenter(word_segmenter(&value)?);
+        self.ed().set_word_segmenter(word_segmenter(&value)?);
         Ok(())
     }
 
     /// Monaco's `emptySelectionClipboard` option.
     #[wasm_bindgen(js_name = setEmptySelectionClipboard)]
     pub fn set_empty_selection_clipboard(&mut self, value: bool) {
-        self.inner.set_empty_selection_clipboard(value);
+        self.ed().set_empty_selection_clipboard(value);
     }
 
     /// Monaco's `multiCursorPaste` option: `spread` or `full`.
     #[wasm_bindgen(js_name = setMultiCursorPaste)]
     pub fn set_multi_cursor_paste(&mut self, value: &str) {
-        self.inner.set_multi_cursor_paste_spread(value != "full");
+        self.ed().set_multi_cursor_paste_spread(value != "full");
     }
 
     /// Monaco's `compositionStart`.
     #[wasm_bindgen(js_name = compositionStart)]
     pub fn composition_start(&mut self) {
-        self.inner.start_composition();
+        self.ed().start_composition();
     }
 
     /// Monaco's `compositionType`: the text replaces characters around each caret, which then moves by `delta`.
@@ -1429,7 +1565,7 @@ impl RustacoEditor {
         delta: i32,
     ) -> Result<JsValue, JsValue> {
         let changes =
-            self.inner
+            self.ed()
                 .composition_type(&js_units(&text), previous, next, i64::from(delta));
         changes_to_js(changes.map_err(edit_error)?)
     }
@@ -1437,7 +1573,7 @@ impl RustacoEditor {
     /// Monaco's `compositionEnd`. `keyboard` says that the user composed the text.
     #[wasm_bindgen(js_name = compositionEnd)]
     pub fn composition_end(&mut self, keyboard: bool) -> Result<JsValue, JsValue> {
-        changes_to_js(self.inner.end_composition(keyboard).map_err(edit_error)?)
+        changes_to_js(self.ed().end_composition(keyboard).map_err(edit_error)?)
     }
 
     /// Monaco's `autoIndent` option by name: `none`, `keep`, `brackets`, `advanced` or `full`.
@@ -1451,43 +1587,42 @@ impl RustacoEditor {
             "full" => 4,
             other => return Err(JsValue::from_str(&format!("unknown autoIndent {other}"))),
         };
-        self.inner.set_auto_indent(level);
+        self.ed().set_auto_indent(level);
         Ok(())
     }
 
     /// Monaco's `autoClosingBrackets` option: `always`, `languageDefined`, `beforeWhitespace` or `never`.
     #[wasm_bindgen(js_name = setAutoClosingBrackets)]
     pub fn set_auto_closing_brackets(&mut self, value: &str) -> Result<(), JsValue> {
-        self.inner.set_auto_closing_brackets(auto_close(value)?);
+        self.ed().set_auto_closing_brackets(auto_close(value)?);
         Ok(())
     }
 
     /// Monaco's `autoClosingComments` option: `always`, `languageDefined`, `beforeWhitespace` or `never`.
     #[wasm_bindgen(js_name = setAutoClosingComments)]
     pub fn set_auto_closing_comments(&mut self, value: &str) -> Result<(), JsValue> {
-        self.inner.set_auto_closing_comments(auto_close(value)?);
+        self.ed().set_auto_closing_comments(auto_close(value)?);
         Ok(())
     }
 
     /// Monaco's `autoClosingQuotes` option: `always`, `languageDefined`, `beforeWhitespace` or `never`.
     #[wasm_bindgen(js_name = setAutoClosingQuotes)]
     pub fn set_auto_closing_quotes(&mut self, value: &str) -> Result<(), JsValue> {
-        self.inner.set_auto_closing_quotes(auto_close(value)?);
+        self.ed().set_auto_closing_quotes(auto_close(value)?);
         Ok(())
     }
 
     /// Monaco's `autoClosingDelete` option: `always`, `auto` or `never`.
     #[wasm_bindgen(js_name = setAutoClosingDelete)]
     pub fn set_auto_closing_delete(&mut self, value: &str) -> Result<(), JsValue> {
-        self.inner.set_auto_closing_delete(auto_close_edit(value)?);
+        self.ed().set_auto_closing_delete(auto_close_edit(value)?);
         Ok(())
     }
 
     /// Monaco's `autoClosingOvertype` option: `always`, `auto` or `never`.
     #[wasm_bindgen(js_name = setAutoClosingOvertype)]
     pub fn set_auto_closing_overtype(&mut self, value: &str) -> Result<(), JsValue> {
-        self.inner
-            .set_auto_closing_overtype(auto_close_edit(value)?);
+        self.ed().set_auto_closing_overtype(auto_close_edit(value)?);
         Ok(())
     }
 
@@ -1495,7 +1630,7 @@ impl RustacoEditor {
     #[wasm_bindgen(js_name = setAutoSurround)]
     pub fn set_auto_surround(&mut self, value: &str) -> Result<(), JsValue> {
         use rustaco_core::AutoSurround;
-        self.inner.set_auto_surround(match value {
+        self.ed().set_auto_surround(match value {
             "languageDefined" => AutoSurround::LanguageDefined,
             "quotes" => AutoSurround::Quotes,
             "brackets" => AutoSurround::Brackets,
@@ -1508,35 +1643,35 @@ impl RustacoEditor {
     /// Monaco's `useTabStops` option.
     #[wasm_bindgen(js_name = setUseTabStops)]
     pub fn set_use_tab_stops(&mut self, value: bool) {
-        self.inner.set_use_tab_stops(value);
+        self.ed().set_use_tab_stops(value);
     }
 
     /// Monaco's `setModelLanguage` on this editor's model: an unregistered id becomes `plaintext`.
     #[wasm_bindgen(js_name = setLanguage)]
     pub fn set_language(&mut self, language_id: &str) {
-        self.inner
+        self.ed()
             .set_language(&registered_or_plaintext(language_id));
     }
 
     #[wasm_bindgen(js_name = setTrimWhitespaceOnDelete)]
     pub fn set_trim_whitespace_on_delete(&mut self, value: bool) {
-        self.inner.set_trim_whitespace_on_delete(value);
+        self.ed().set_trim_whitespace_on_delete(value);
     }
 
     #[wasm_bindgen(js_name = setStickyTabStops)]
     pub fn set_sticky_tab_stops(&mut self, value: bool) {
-        self.inner.set_sticky_tab_stops(value);
+        self.ed().set_sticky_tab_stops(value);
     }
 
     #[wasm_bindgen(js_name = setLayout)]
     pub fn set_layout(&mut self, height: f64, line_height: f64) {
-        self.inner.set_layout(height, line_height);
+        self.ed().set_layout(height, line_height);
     }
 
     /// Monaco's mouse `ColumnSelect` command, with a 1-based mouse column in visual columns.
     #[wasm_bindgen(js_name = columnSelect)]
     pub fn column_select(&mut self, line: u32, mouse_column: u32, do_column_select: bool) {
-        self.inner
+        self.ed()
             .column_select_mouse(line as usize, mouse_column as i64, do_column_select);
     }
 
@@ -1556,7 +1691,7 @@ impl RustacoEditor {
         let Some(parsed) = CursorMoveArgs::parse(&to, by.as_deref(), select, value) else {
             return Ok(());
         };
-        self.inner.cursor_move(parsed).ok_or_else(|| {
+        self.ed().cursor_move(parsed).ok_or_else(|| {
             JsValue::from_str(
                 "cursorMove viewport directions need the scroll position, which is not ported",
             )
@@ -1568,42 +1703,42 @@ impl RustacoEditor {
     #[wasm_bindgen(js_name = runCursorCommand)]
     pub fn run_cursor_command(&mut self, id: &str, select: bool) -> Result<(), JsValue> {
         match id {
-            "tab" => self.inner.tab().map(|_| ()).map_err(edit_error),
+            "tab" => self.ed().tab().map(|_| ()).map_err(edit_error),
             "cursorColumnSelectLeft" => {
-                self.inner.column_select_move(ColumnMove::Left);
+                self.ed().column_select_move(ColumnMove::Left);
                 Ok(())
             }
             "cursorColumnSelectRight" => {
-                self.inner.column_select_move(ColumnMove::Right);
+                self.ed().column_select_move(ColumnMove::Right);
                 Ok(())
             }
             "cursorColumnSelectUp" => {
-                self.inner.column_select_move(ColumnMove::Up);
+                self.ed().column_select_move(ColumnMove::Up);
                 Ok(())
             }
             "cursorColumnSelectPageUp" => {
-                self.inner.column_select_move(ColumnMove::PageUp);
+                self.ed().column_select_move(ColumnMove::PageUp);
                 Ok(())
             }
             "cursorColumnSelectDown" => {
-                self.inner.column_select_move(ColumnMove::Down);
+                self.ed().column_select_move(ColumnMove::Down);
                 Ok(())
             }
             "cursorColumnSelectPageDown" => {
-                self.inner.column_select_move(ColumnMove::PageDown);
+                self.ed().column_select_move(ColumnMove::PageDown);
                 Ok(())
             }
-            "outdent" => self.inner.outdent().map(|_| ()).map_err(edit_error),
+            "outdent" => self.ed().outdent().map(|_| ()).map_err(edit_error),
             "undo" => {
-                self.inner.undo();
+                self.ed().undo();
                 Ok(())
             }
             "redo" => {
-                self.inner.redo();
+                self.ed().redo();
                 Ok(())
             }
             _ => {
-                self.inner.run_cursor_command(parse_command(id)?, select);
+                self.ed().run_cursor_command(parse_command(id)?, select);
                 Ok(())
             }
         }
@@ -1625,7 +1760,7 @@ impl RustacoEditor {
             only_word: get("onlyWord")?.is_truthy(),
             text_focus: get("textFocus")?.is_truthy(),
         };
-        match self.inner.run_action(id, &args, &HostLocale::new()) {
+        match self.ed().run_action(id, &args, &HostLocale::new()) {
             Some(changes) => changes_to_js(changes.map_err(edit_error)?),
             None => Ok(JsValue::UNDEFINED),
         }
@@ -1635,31 +1770,31 @@ impl RustacoEditor {
     #[wasm_bindgen(js_name = indentPasted)]
     pub fn indent_pasted(&mut self, range: JsValue) -> Result<JsValue, JsValue> {
         let range: RangeDto = from_js(range)?;
-        changes_to_js(self.inner.indent_pasted(range.into()).map_err(edit_error)?)
+        changes_to_js(self.ed().indent_pasted(range.into()).map_err(edit_error)?)
     }
 
     /// Tells the core that the page is idle for the first time, or that the user is about to interact with it.
     #[wasm_bindgen(js_name = contributionsReady)]
     pub fn contributions_ready(&mut self) {
-        self.inner.contributions_ready();
+        self.ed().contributions_ready();
     }
 
     /// Tells the core that an editor option has changed its value: Monaco's `onDidChangeConfiguration`.
     #[wasm_bindgen(js_name = configurationChanged)]
     pub fn configuration_changed(&mut self) {
-        self.inner.configuration_changed();
+        self.ed().configuration_changed();
     }
 
     /// Reports the scroll position of the view, which `cursorUndo` restores.
     #[wasm_bindgen(js_name = setScrollPosition)]
     pub fn set_scroll_position(&mut self, top: f64, left: f64) {
-        self.inner.set_scroll_position(top, left);
+        self.ed().set_scroll_position(top, left);
     }
 
     /// The scroll position `[top, left]` that the last action asks for, or `undefined`.
     #[wasm_bindgen(js_name = takeScrollRequest)]
     pub fn take_scroll_request(&mut self) -> Option<Vec<f64>> {
-        let (top, left) = self.inner.take_scroll_request()?;
+        let (top, left) = self.ed().take_scroll_request()?;
         Some(vec![top, left])
     }
 
@@ -1667,36 +1802,36 @@ impl RustacoEditor {
     /// the one before.
     #[wasm_bindgen(js_name = takeHighlightTimer)]
     pub fn take_highlight_timer(&mut self) -> Option<u32> {
-        self.inner.take_highlight_timer()
+        self.ed().take_highlight_timer()
     }
 
     #[wasm_bindgen(js_name = updateSelectionHighlights)]
     pub fn update_selection_highlights(&mut self) {
-        self.inner.update_selection_highlights();
+        self.ed().update_selection_highlights();
     }
 
     /// The text of the editor lost the focus.
     #[wasm_bindgen(js_name = textBlurred)]
     pub fn text_blurred(&mut self) {
-        self.inner.text_blurred();
+        self.ed().text_blurred();
     }
 
     /// The text of the editor got the focus.
     #[wasm_bindgen(js_name = textFocused)]
     pub fn text_focused(&mut self) {
-        self.inner.text_focused();
+        self.ed().text_focused();
     }
 
     /// Monaco's context key `selectionAnchorSet`.
     #[wasm_bindgen(js_name = isSelectionAnchorSet)]
     pub fn is_selection_anchor_set(&self) -> bool {
-        self.inner.is_selection_anchor_set()
+        self.ed().is_selection_anchor_set()
     }
 
     fn update_contribution_options(&mut self, update: impl FnOnce(&mut ContributionOptions)) {
-        let mut options = self.inner.contribution_options().clone();
+        let mut options = self.ed().contribution_options().clone();
         update(&mut options);
-        self.inner.set_contribution_options(options);
+        self.ed().set_contribution_options(options);
     }
 
     #[wasm_bindgen(js_name = setAutoIndentOnPaste)]
@@ -1766,7 +1901,7 @@ impl RustacoEditor {
             Some(sels.into_iter().map(Selection::from).collect())
         };
         let changes = self
-            .inner
+            .ed()
             .execute_edits(&edits, after, coalesce)
             .map_err(edit_error)?;
         changes_to_js(changes)
@@ -1774,14 +1909,14 @@ impl RustacoEditor {
 
     /// Returns the change list, or `undefined` when there is nothing to undo.
     pub fn undo(&mut self) -> Result<JsValue, JsValue> {
-        match self.inner.undo() {
+        match self.ed().undo() {
             Some(changes) => changes_to_js(changes),
             None => Ok(JsValue::UNDEFINED),
         }
     }
 
     pub fn redo(&mut self) -> Result<JsValue, JsValue> {
-        match self.inner.redo() {
+        match self.ed().redo() {
             Some(changes) => changes_to_js(changes),
             None => Ok(JsValue::UNDEFINED),
         }
@@ -1789,27 +1924,27 @@ impl RustacoEditor {
 
     #[wasm_bindgen(js_name = canUndo)]
     pub fn can_undo(&self) -> bool {
-        self.inner.model().can_undo()
+        self.ed().model().can_undo()
     }
 
     #[wasm_bindgen(js_name = canRedo)]
     pub fn can_redo(&self) -> bool {
-        self.inner.model().can_redo()
+        self.ed().model().can_redo()
     }
 
     #[wasm_bindgen(js_name = pushUndoStop)]
     pub fn push_undo_stop(&mut self) {
-        self.inner.push_undo_stop();
+        self.ed().push_undo_stop();
     }
 
     #[wasm_bindgen(js_name = setReadOnly)]
     pub fn set_read_only(&mut self, read_only: bool) {
-        self.inner.set_read_only(read_only);
+        self.ed().set_read_only(read_only);
     }
 
     #[wasm_bindgen(js_name = isReadOnly)]
     pub fn is_read_only(&self) -> bool {
-        self.inner.read_only()
+        self.ed().read_only()
     }
 }
 

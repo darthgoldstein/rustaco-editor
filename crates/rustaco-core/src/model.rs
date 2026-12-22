@@ -163,11 +163,18 @@ pub struct ContentEvent {
     pub is_eol_change: bool,
     pub reasons_change_lengths: Vec<usize>,
     pub resulting_selection: Option<Vec<Selection>>,
+    /// The events that were merged into this one. The editors get those, each as it happens. Empty when there was only
+    /// one.
+    pub parts: Vec<ContentEvent>,
 }
 
 impl ContentEvent {
     /// `InternalModelContentChangeEvent.merge`, for the events of one deferred operation.
     fn merge(mut self, other: ContentEvent) -> ContentEvent {
+        if self.parts.is_empty() {
+            self.parts.push(self.clone());
+        }
+        self.parts.push(other.clone());
         self.changes.extend(other.changes);
         self.forces.extend(other.forces);
         self.eol = other.eol;
@@ -723,6 +730,7 @@ impl TextModel {
                 is_eol_change: false,
                 reasons_change_lengths: vec![changes.len()],
                 resulting_selection: None,
+                parts: Vec::new(),
                 changes: changes.clone(),
             };
             self.pending_event = Some(event);
@@ -756,6 +764,10 @@ impl TextModel {
     /// `DidChangeContentEmitter.endDeferredEmit(resultingSelection)`.
     fn flush_batch_event(&mut self, resulting_selection: Option<Vec<Selection>>) {
         if let Some(mut event) = self.pending_event.take() {
+            // The edits come first. A change of the line ending after them says nothing about the cursors.
+            if let Some(edits) = event.parts.first_mut() {
+                edits.resulting_selection.clone_from(&resulting_selection);
+            }
             event.resulting_selection = resulting_selection;
             self.log_content_event(event);
         }
@@ -1065,6 +1077,7 @@ impl TextModel {
             is_eol_change: !is_flush,
             reasons_change_lengths: vec![1],
             resulting_selection: None,
+            parts: Vec::new(),
         }
     }
 
@@ -1131,7 +1144,7 @@ impl TextModel {
 
     /// Records that the most recent edit left the cursors to follow the text, as Monaco does with a null cursor
     /// state: redo then moves the cursors with the text too.
-    pub(crate) fn clear_cursor_after(&mut self) {
+    pub fn clear_cursor_after(&mut self) {
         if let Some(entry) = self.undo_stack.last_mut() {
             entry.cursor_after = None;
         }

@@ -646,6 +646,17 @@ impl TextModel {
         result
     }
 
+    /// `beginDeferredEmit` of the decorations: until `end_decoration_changes`, the events are held back and merged.
+    /// Such pairs can be nested.
+    pub fn begin_decoration_changes(&mut self) {
+        self.decorations.emitter.begin_deferred();
+    }
+
+    /// The end of `begin_decoration_changes`.
+    pub fn end_decoration_changes(&mut self) {
+        self.decorations.emitter.end_deferred();
+    }
+
     /// Monaco's `changeDecoration(id, newRange)`, which runs inside `changeDecorations`.
     pub fn change_decoration_range(&mut self, id: u64, range: Range) {
         let Some(entry) = self.decorations.entries.get(&id).cloned() else {

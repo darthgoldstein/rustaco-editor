@@ -18,6 +18,7 @@ use crate::model_options::{ModelDefaults, ModelSettings};
 use crate::monarch::bundled_registry;
 use crate::paste;
 use crate::position::{Position, Range, Selection};
+use crate::shared_model::TrackedCursor;
 use crate::tracking::{Stickiness, TrackedRange};
 use crate::typing::{self, Composition, TypeOperation};
 use crate::word::WordSegmenter;
@@ -30,7 +31,7 @@ pub type Movement = Command;
 /// `AutoClosedAction`: the closing texts that one operation inserted, and the ranges from their opening texts to
 /// their ends, as decorations that follow the edits.
 #[derive(Debug, Clone)]
-struct AutoClosed {
+pub(crate) struct AutoClosed {
     characters: Vec<u64>,
     enclosing: Vec<u64>,
 }
@@ -55,12 +56,14 @@ pub struct Editor {
     model_changes: Vec<(Option<String>, Option<String>)>,
     read_only: bool,
     /// Monaco's `_prevEditOperationType`: the kind of the last cursor operation, which decides undo stops.
-    prev_op: edit_ops::OpType,
+    pub(crate) prev_op: edit_ops::OpType,
     /// Monaco's `_columnSelectData`: the rectangle the last column selection covers. Any change of the cursors
     /// clears it, but a whole-document replacement does not.
-    column_select: Option<ColumnSelectData>,
+    pub(crate) column_select: Option<ColumnSelectData>,
     /// Monaco's `_autoClosedActions`: the closing characters that typing may skip and deleting may take along.
-    auto_closed: Vec<AutoClosed>,
+    pub(crate) auto_closed: Vec<AutoClosed>,
+    /// The decorations over the selections of the cursors, in an editor that shares its model.
+    pub(crate) tracked_cursors: Vec<TrackedCursor>,
     /// Set while an input method composes text.
     composition: Option<Composition>,
     /// The state of Monaco's editor contributions.
@@ -70,9 +73,9 @@ pub struct Editor {
 }
 
 /// The cursors and the version of the model before a cursor operation, as Monaco's `CursorModelState` keeps them.
-struct Before {
-    states: Vec<CursorState>,
-    version: u64,
+pub(crate) struct Before {
+    pub(crate) states: Vec<CursorState>,
+    pub(crate) version: u64,
 }
 
 impl Editor {
@@ -98,6 +101,7 @@ impl Editor {
             prev_op: edit_ops::OpType::Other,
             column_select: None,
             auto_closed: Vec::new(),
+            tracked_cursors: Vec::new(),
             composition: None,
             contrib: Contributions::default(),
             attached: false,
@@ -129,6 +133,7 @@ impl Editor {
     pub fn detach_model(&mut self) {
         if self.attached {
             self.attached = false;
+            self.untrack_cursor_selections();
             self.dispose_auto_closed();
             self.contrib.model_changed();
             self.paste_listener_changed();
@@ -272,7 +277,7 @@ impl Editor {
     }
 
     /// Monaco's `_emitStateChangedIfNecessary`, with what the contributions do on its `CursorStateChangedEvent`.
-    fn cursors_changed(&mut self, before: Before, reason: Reason) {
+    pub(crate) fn cursors_changed(&mut self, before: Before, reason: Reason) {
         let states = self.cursors.states();
         let same_states = before.states.len() == states.len()
             && before
@@ -558,7 +563,7 @@ impl Editor {
 
     /// Monaco's `_validateAutoClosedActions`: an action goes when a cursor leaves its enclosing range, or that range
     /// spans lines.
-    fn validate_auto_closed(&mut self) {
+    pub(crate) fn validate_auto_closed(&mut self) {
         if self.auto_closed.is_empty() {
             return;
         }

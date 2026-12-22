@@ -218,6 +218,42 @@ impl ModelDefaults {
         model.apply_creation_options(after, Some(before));
     }
 
+    /// `_onWillDispose`: the options of a disposed model are computed anew when a model
+    /// with its URI is created.
+    pub fn forget(&mut self, language: &str, uri: &str) {
+        self.computed
+            .remove(&(language.to_string(), uri.to_string()));
+    }
+
+    /// The first half of `_updateModelOptions`, for a host that keeps the models: the settings have changed. The
+    /// options that models had until now are returned, for `configure_model`.
+    pub fn begin_configure(&mut self, settings: ModelSettings) -> ModelDefaults {
+        let old = std::mem::take(&mut self.computed);
+        ModelDefaults {
+            settings: std::mem::replace(&mut self.settings, settings),
+            computed: old,
+        }
+    }
+
+    /// The second half, for one model. `old` is what `begin_configure` returned.
+    pub fn configure_model(
+        &mut self,
+        old: &mut ModelDefaults,
+        changed: &[String],
+        uri: &str,
+        model: &mut TextModel,
+    ) {
+        let language = model.language_id().to_string();
+        // `affectsConfiguration('editor')`: a setting that the language overrides has not changed for it.
+        let overridden = overridden_settings(&language);
+        if changed.iter().all(|c| overridden.contains(&c.as_str())) {
+            return;
+        }
+        let after = self.creation_options(&language, uri);
+        let before = old.computed.remove(&(language, uri.to_string()));
+        model.apply_creation_options(after, before);
+    }
+
     /// `_updateModelOptions`: the settings have changed. `changed` names the `editor.*` settings that have a new value,
     /// which need not be settings of a model.
     pub fn configure<'a>(
@@ -229,18 +265,9 @@ impl ModelDefaults {
         if changed.is_empty() {
             return;
         }
-        self.settings = settings;
-        let mut old = std::mem::take(&mut self.computed);
+        let mut old = self.begin_configure(settings);
         for (uri, model) in models {
-            let language = model.language_id().to_string();
-            // `affectsConfiguration('editor')`: a setting that the language overrides has not changed for it.
-            let overridden = overridden_settings(&language);
-            if changed.iter().all(|c| overridden.contains(&c.as_str())) {
-                continue;
-            }
-            let after = self.creation_options(&language, uri);
-            let before = old.remove(&(language, uri.to_string()));
-            model.apply_creation_options(after, before);
+            self.configure_model(&mut old, changed, uri, model);
         }
     }
 }
@@ -281,7 +308,11 @@ impl TextModel {
     }
 
     /// `ModelService._setModelOptionsForModel`. Without `current`, the options are applied even if they are the same.
-    fn apply_creation_options(&mut self, new: CreationOptions, current: Option<CreationOptions>) {
+    pub fn apply_creation_options(
+        &mut self,
+        new: CreationOptions,
+        current: Option<CreationOptions>,
+    ) {
         if let Some(current) = current {
             if current.default_eol != new.default_eol && self.line_count() == 1 {
                 self.set_eol(if new.default_eol == 1 {

@@ -1,7 +1,9 @@
 // Exports the language registrations of monaco-editor 0.58.0 for the Rust Monarch port: one entry per registered
 // language id, with its aliases, MIME types and its Monarch definition (the module export its loader returns).
 // Regular expressions are written as {"$re": source, "flags": flags}. Each entry is
-// { id, aliases, mimetypes, language, conf }. `language` is null for a registered id that has no Monarch tokenizer.
+// { id, aliases, mimetypes, extensions, filenames, firstLine, language, conf }. `language` is null for a registered id
+// that has no Monarch tokenizer. The entries are in the order that Monaco registers them, which decides which of two
+// languages a file extension belongs to.
 //
 //   node scripts/gen-monarch-definitions.cjs
 const fs = require('node:fs');
@@ -121,7 +123,22 @@ for (const { file, body } of registrations) {
       skipped.push(`${id}: no Monarch tokenizer`);
     }
   }
-  entries.push({ id, aliases, mimetypes, language, conf });
+  entries.push({
+    id,
+    aliases,
+    mimetypes,
+    extensions: literal(body, 'extensions'),
+    filenames: literal(body, 'filenames'),
+    firstLine: firstLine(body),
+    language,
+    conf,
+    file,
+  });
+}
+
+function firstLine(body) {
+  const m = /firstLine:\s*("(?:[^"\\]|\\.)*")/.exec(body);
+  return m ? vm.runInNewContext(m[1]) : undefined;
 }
 
 function literal(body, key) {
@@ -163,10 +180,19 @@ if (!entries.some((e) => e.id === 'plaintext')) {
     id: 'plaintext',
     aliases: ['Plain Text', 'text'],
     mimetypes: ['text/plain'],
+    extensions: ['.txt'],
+    filenames: [],
     language: null,
     conf: encode(plaintextConf, 'plaintext', []),
   });
 }
+
+// plaintext comes first, then the languages of `register.all.js`, then JSON.
+const order = [...fs.readFileSync(path.join(definitionsRoot, 'register.all.js'), 'utf8').matchAll(/import '\.\/(.*)'/g)]
+  .map((m) => path.join(definitionsRoot, m[1]));
+const rank = ({ id, file }) => (id === 'plaintext' ? -1 : order.includes(file) ? order.indexOf(file) : order.length);
+entries.sort((a, b) => rank(a) - rank(b));
+for (const entry of entries) delete entry.file;
 
 fs.mkdirSync(path.dirname(out), { recursive: true });
 fs.writeFileSync(out, JSON.stringify(entries) + '\n');

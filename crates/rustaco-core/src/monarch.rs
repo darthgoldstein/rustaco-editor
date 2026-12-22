@@ -17,6 +17,7 @@ use serde_json::{Map, Value};
 
 use crate::js_regex::Regex;
 use crate::json_tokens::{self, JsonState};
+use crate::language_detection::Associations;
 use crate::language_support::LanguageSupport;
 
 /// The `maxTokenizationLineLength` default of the standalone editor.
@@ -1749,6 +1750,7 @@ pub struct Registry {
     names: HashMap<String, String>,
     /// MIME type to language id (`_mimeTypesMap`).
     mimes: HashMap<String, String>,
+    associations: Associations,
     compiled: RefCell<HashMap<String, Option<Rc<Lexer>>>>,
     /// What the editor reads from each language configuration, built on first use.
     pub(crate) supports: RefCell<HashMap<String, Rc<LanguageSupport>>>,
@@ -1807,16 +1809,20 @@ impl Registry {
                     reg.names.insert(a.to_lowercase(), id.clone());
                 }
             }
-            for mime in e
+            let mimes: Vec<&str> = e
                 .get("mimetypes")
                 .and_then(|v| v.as_array())
                 .into_iter()
                 .flatten()
-            {
-                if let Some(m) = mime.as_str() {
-                    reg.mimes.insert(m.to_string(), id.clone());
-                }
+                .filter_map(|m| m.as_str())
+                .collect();
+            if mimes.is_empty() {
+                reg.mimes.insert(format!("text/x-{id}"), id.clone());
             }
+            for mime in mimes {
+                reg.mimes.insert(mime.to_string(), id.clone());
+            }
+            reg.associations.register(&id, &e);
             reg.registered.insert(id.clone());
             if let Some(conf) = e.get("conf").filter(|v| !v.is_null()) {
                 reg.confs.insert(id.clone(), conf.clone());
@@ -1836,6 +1842,7 @@ impl Registry {
             registered: Default::default(),
             names: HashMap::new(),
             mimes: HashMap::new(),
+            associations: Associations::default(),
             compiled: RefCell::new(HashMap::new()),
             supports: RefCell::new(HashMap::new()),
             bracket_keys: RefCell::new(HashMap::new()),
@@ -1866,6 +1873,15 @@ impl Registry {
     /// other id.
     pub fn is_registered(&self, id: &str) -> bool {
         id == "plaintext" || self.registered.contains(id)
+    }
+
+    pub(crate) fn associations(&self) -> &Associations {
+        &self.associations
+    }
+
+    /// Monaco's `getLanguageIdByMimeType(mimeType)`.
+    pub fn language_of_mime_type(&self, mime: &str) -> Option<&str> {
+        self.mimes.get(mime).map(String::as_str)
     }
 
     /// Every registered language id, sorted.
