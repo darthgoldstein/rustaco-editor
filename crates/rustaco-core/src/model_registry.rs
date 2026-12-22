@@ -2,6 +2,7 @@
 //! `onDidCreateModel` and `onWillDisposeModel`.
 
 use crate::model::{units, TextModel};
+use crate::model_options::{ModelDefaults, ModelSettings};
 
 /// A registry event, in the order it fired.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,6 +27,7 @@ pub struct DuplicateModel;
 pub struct ModelRegistry {
     models: Vec<(String, TextModel)>,
     events: Vec<RegistryEvent>,
+    defaults: ModelDefaults,
 }
 
 impl ModelRegistry {
@@ -48,7 +50,10 @@ impl ModelRegistry {
         if self.models.iter().any(|(u, _)| u == uri) {
             return Err(DuplicateModel);
         }
-        let mut model = TextModel::new_units(&units(text));
+        let options = self
+            .defaults
+            .creation_options(language.unwrap_or("plaintext"), uri);
+        let mut model = TextModel::with_creation_options(&units(text), options);
         if let Some(language) = language {
             model.set_language_id(language);
         }
@@ -68,10 +73,11 @@ impl ModelRegistry {
     /// Monaco's `setModelLanguage`: fires `LanguageChanged` when the language changes. Returns false when there
     /// is no such model.
     pub fn set_language(&mut self, uri: &str, language: &str) -> bool {
-        let Some(model) = self.get_mut(uri) else {
+        let Some((_, model)) = self.models.iter_mut().find(|(u, _)| u == uri) else {
             return false;
         };
         if let Some(old) = model.set_language_id(language) {
+            self.defaults.language_changed(model, uri, &old);
             self.events.push(RegistryEvent::LanguageChanged {
                 uri: uri.to_string(),
                 old,
@@ -79,6 +85,13 @@ impl ModelRegistry {
             });
         }
         true
+    }
+
+    /// The options of an editor have changed the settings of all models. `changed` names the settings that have a new
+    /// value.
+    pub fn configure(&mut self, settings: ModelSettings, changed: &[String]) {
+        let models = self.models.iter_mut().map(|(u, m)| (u.as_str(), m));
+        self.defaults.configure(settings, changed, models);
     }
 
     /// Monaco's `getModel(uri)`.

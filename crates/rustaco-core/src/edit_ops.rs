@@ -98,6 +98,53 @@ pub(crate) enum After {
         stickiness: Stickiness,
         stays_put: bool,
     },
+    /// `ReplaceCommandThatSelectsText`: the command's first inserted text is selected.
+    SelectInserted,
+    /// `ReplaceCommandWithoutChangingPosition`: the caret goes to the start of the command's first inserted text.
+    InsertedStart,
+    /// A selection that does not depend on the edits, as `MoveCaretCommand` gives.
+    Fixed(Selection),
+    /// `CopyLinesCommand`: a tracked selection. An end with a line delta moves down by it, to the first column. The
+    /// result then has the direction `ltr`.
+    Copied {
+        selection: Selection,
+        stickiness: Stickiness,
+        start_delta: usize,
+        end_delta: usize,
+        ltr: bool,
+    },
+    /// `MoveLinesCommand`: a tracked selection. With `end_down` its end moves to the start of the next line, and with
+    /// `shrink` the end of a selection of several lines goes to column 2.
+    Moved {
+        selection: Selection,
+        stickiness: Stickiness,
+        end_down: bool,
+        shrink: bool,
+    },
+}
+
+impl After {
+    /// The selection that is tracked through the batch, if the command tracks one.
+    pub fn tracked(&self) -> Option<(Selection, Stickiness)> {
+        match *self {
+            After::Tracked {
+                selection,
+                stickiness,
+                ..
+            }
+            | After::Copied {
+                selection,
+                stickiness,
+                ..
+            }
+            | After::Moved {
+                selection,
+                stickiness,
+                ..
+            } => Some((selection, stickiness)),
+            _ => None,
+        }
+    }
 }
 
 /// One command's edits and how it places the selection afterwards, as one `ICommand` in Monaco's executor.
@@ -114,6 +161,9 @@ pub(crate) struct CommandPlan {
     /// The lengths of the opening and closing texts that this command auto-closes
     /// (`BaseTypeWithAutoClosingCommand`). They end where the command's last inserted text ends.
     pub auto_closes: Option<(usize, usize)>,
+    /// Whether the edits that change nothing are run too. `MoveLinesCommand` adds one, with a null text, so that its
+    /// cursor moves.
+    pub keep_empty: bool,
 }
 
 impl CommandPlan {
@@ -126,6 +176,31 @@ impl CommandPlan {
             tracked_ops: true,
             force_move: false,
             auto_closes: None,
+            keep_empty: false,
+        }
+    }
+
+    /// A command of plain `addEditOperation` edits, which keeps `selection` with `trackSelection`.
+    pub fn tracking(model: &TextModel, edits: Vec<Edit>, selection: Selection) -> Self {
+        Self::untracked(
+            edits,
+            After::Tracked {
+                selection,
+                stickiness: crate::indent::tracked_stickiness(model, selection),
+                stays_put: false,
+            },
+        )
+    }
+
+    /// A command of plain `addEditOperation` edits.
+    pub fn untracked(edits: Vec<Edit>, after: After) -> Self {
+        Self {
+            edits,
+            after,
+            tracked_ops: false,
+            force_move: false,
+            auto_closes: None,
+            keep_empty: false,
         }
     }
 }

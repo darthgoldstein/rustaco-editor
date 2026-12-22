@@ -198,6 +198,17 @@ impl CursorState {
         }
     }
 
+    /// Monaco's `SingleCursorState.equals` on the model states.
+    pub(crate) fn same_model_state(&self, other: &Self) -> bool {
+        Self {
+            view: None,
+            ..*self
+        } == Self {
+            view: None,
+            ..*other
+        }
+    }
+
     pub fn has_selection(&self) -> bool {
         !self.selection().is_empty() || !self.selection_start.is_empty()
     }

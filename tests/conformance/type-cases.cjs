@@ -190,4 +190,4 @@ const cases = [
   ...randomCases(Number(process.env.TYPE_SEED || 20250117), Number(process.env.TYPE_COUNT || 600)),
 ];
 
-module.exports = { cases, LANGUAGES };
+module.exports = { cases, LANGUAGES, DEFAULTS, VALUES, COMMON, PIECES, KEYS, mulberry32 };

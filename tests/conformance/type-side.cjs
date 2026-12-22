@@ -6,9 +6,9 @@ const upper = (name) => name[0].toUpperCase() + name.slice(1);
 
 function runTypeCase(c) {
   const e = new RustacoEditor(c.initial);
-  e.updateModelOptions(c.modelOptions);
   e.setLayout(600, 19);
   e.setLanguage(c.language);
+  e.updateModelOptions(c.modelOptions);
   e.attachModel(c.resource || 'inmemory://type/0');
   for (const [name, value] of Object.entries(c.options)) e[`set${upper(name)}`](value);
   e.setSelections(c.selections.map(([al, ac, pl, pc]) => ({

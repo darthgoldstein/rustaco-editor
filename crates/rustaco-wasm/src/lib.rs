@@ -6,8 +6,12 @@
 //! shape. Content changes match `IModelContentChange`. The JavaScript layer
 //! (see `web/rustaco.js`) owns event dispatch and rendering.
 
+use std::cmp::Ordering;
+
 use js_sys::{Array, JsString, Object, Reflect};
 use rustaco_core::markers::{MarkerInput, MarkerService};
+use rustaco_core::model_options::ModelSettings;
+use rustaco_core::{ActionArgs, ContributionOptions, Locale, MatchMode};
 use rustaco_core::{
     ColumnMove, Command, ContentChange, CursorMoveArgs, DecorationOptions, Edit, EditError, Editor,
     NewDecoration, Position, Range, Selection, Stickiness, WordNavigation,
@@ -632,6 +636,38 @@ fn from_js<T: serde::de::DeserializeOwned>(value: JsValue) -> Result<T, JsValue>
     serde_wasm_bindgen::from_value(value).map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
+/// The locale-dependent functions of the JavaScript engine.
+struct HostLocale {
+    compare: js_sys::Function,
+}
+
+impl HostLocale {
+    fn new() -> Self {
+        Self {
+            compare: js_sys::Intl::Collator::new(&Array::new(), &Object::new()).compare(),
+        }
+    }
+}
+
+impl Locale for HostLocale {
+    fn compare(&self, a: &[u16], b: &[u16]) -> Ordering {
+        self.compare
+            .call2(&JsValue::UNDEFINED, &to_js_string(a), &to_js_string(b))
+            .ok()
+            .and_then(|v| v.as_f64())
+            .and_then(|v| v.partial_cmp(&0.0))
+            .unwrap_or(Ordering::Equal)
+    }
+
+    fn upper(&self, text: &[u16]) -> Vec<u16> {
+        js_units(&to_js_string(text).to_locale_upper_case(None))
+    }
+
+    fn lower(&self, text: &[u16]) -> Vec<u16> {
+        js_units(&to_js_string(text).to_locale_lower_case(None))
+    }
+}
+
 fn edit_error(e: EditError) -> JsValue {
     JsValue::from_str(&e.to_string())
 }
@@ -770,14 +806,82 @@ pub struct RustacoEditor {
     markers: MarkerService,
 }
 
+/// `ModelService._readModelOptions`: reads and validates the settings of models. What is missing has its default.
+/// `defaultEOL` is not a setting: the host sets it to 2 on Windows.
+fn model_settings(settings: &JsValue) -> Result<ModelSettings, JsValue> {
+    let defaults = ModelSettings::default();
+    if !settings.is_object() {
+        return Ok(defaults);
+    }
+    let get = |name: &str| Reflect::get(settings, &JsValue::from_str(name));
+    let boolean = |name: &str, default: bool| {
+        let value = get(name)?;
+        Ok::<_, JsValue>(match value.as_string().as_deref() {
+            _ if value.is_undefined() => default,
+            Some("false") => false,
+            _ => value.is_truthy(),
+        })
+    };
+    // `clampedInt(value, default, 1, 100)`.
+    let size = |name: &str| {
+        let value = get(name)?;
+        let number = match value.as_string() {
+            Some(text) => js_sys::parse_int(&text, 10),
+            None => value.as_f64().unwrap_or(f64::NAN),
+        };
+        Ok::<_, JsValue>((!number.is_nan()).then(|| number.clamp(1.0, 100.0) as i64))
+    };
+    let colors = get("bracketPairColorization")?;
+    let color = |name: &str| Ok::<_, JsValue>(Reflect::get(&colors, &name.into())?.is_truthy());
+    Ok(ModelSettings {
+        tab_size: size("tabSize")?.unwrap_or(defaults.tab_size),
+        indent_size: size("indentSize")?.map_or(
+            rustaco_core::model_options::IndentSize::TabSize,
+            rustaco_core::model_options::IndentSize::Size,
+        ),
+        insert_spaces: boolean("insertSpaces", defaults.insert_spaces)?,
+        detect_indentation: boolean("detectIndentation", defaults.detect_indentation)?,
+        trim_auto_whitespace: boolean("trimAutoWhitespace", defaults.trim_auto_whitespace)?,
+        bracket_pair_colorization: if colors.is_object() {
+            rustaco_core::model_options::BracketPairColorizationOptions {
+                enabled: color("enabled")?,
+                independent_color_pool_per_bracket_type: color(
+                    "independentColorPoolPerBracketType",
+                )?,
+            }
+        } else {
+            defaults.bracket_pair_colorization
+        },
+        default_eol: if get("defaultEOL")?.as_f64() == Some(2.0) {
+            2
+        } else {
+            1
+        },
+    })
+}
+
 #[wasm_bindgen(js_class = RustacoEditor)]
 impl RustacoEditor {
+    /// `settings` are the options of the editor, of which the settings for models are read. It may be left out.
     #[wasm_bindgen(constructor)]
-    pub fn new(text: JsString) -> RustacoEditor {
-        RustacoEditor {
-            inner: Editor::new_units(&js_units(&text)),
+    pub fn new(text: JsString, settings: JsValue) -> Result<RustacoEditor, JsValue> {
+        Ok(RustacoEditor {
+            inner: Editor::with_settings(&js_units(&text), model_settings(&settings)?),
             markers: MarkerService::new(),
-        }
+        })
+    }
+
+    /// The options of the editor have changed. `settings` are all options, and `changed` the names of those with a new
+    /// value.
+    #[wasm_bindgen(js_name = configureModel)]
+    pub fn configure_model(
+        &mut self,
+        settings: JsValue,
+        changed: Vec<String>,
+    ) -> Result<(), JsValue> {
+        self.inner
+            .configure_model(model_settings(&settings)?, &changed);
+        Ok(())
     }
 
     #[wasm_bindgen(js_name = getValue)]
@@ -1383,6 +1487,133 @@ impl RustacoEditor {
         }
     }
 
+    /// Runs one of Monaco's editor actions by its id, and returns the content changes, or `undefined` for an id that is
+    /// not one of them. `args` is the action's payload. The host adds `textFocus`, whether the text has the focus.
+    #[wasm_bindgen(js_name = runAction)]
+    pub fn run_action(&mut self, id: &str, args: JsValue) -> Result<JsValue, JsValue> {
+        let get = |name: &str| {
+            if args.is_object() {
+                Reflect::get(&args, &JsValue::from_str(name))
+            } else {
+                Ok(JsValue::UNDEFINED)
+            }
+        };
+        let args = ActionArgs {
+            auto_save: get("reason")?.as_string().as_deref() == Some("auto-save"),
+            only_word: get("onlyWord")?.is_truthy(),
+            text_focus: get("textFocus")?.is_truthy(),
+        };
+        match self.inner.run_action(id, &args, &HostLocale::new()) {
+            Some(changes) => changes_to_js(changes.map_err(edit_error)?),
+            None => Ok(JsValue::UNDEFINED),
+        }
+    }
+
+    /// `AutoIndentOnPaste`: indents the lines of a paste by the user, and returns the content changes.
+    #[wasm_bindgen(js_name = indentPasted)]
+    pub fn indent_pasted(&mut self, range: JsValue) -> Result<JsValue, JsValue> {
+        let range: RangeDto = from_js(range)?;
+        changes_to_js(self.inner.indent_pasted(range.into()).map_err(edit_error)?)
+    }
+
+    /// Tells the core that the page is idle for the first time, or that the user is about to interact with it.
+    #[wasm_bindgen(js_name = contributionsReady)]
+    pub fn contributions_ready(&mut self) {
+        self.inner.contributions_ready();
+    }
+
+    /// Tells the core that an editor option has changed its value: Monaco's `onDidChangeConfiguration`.
+    #[wasm_bindgen(js_name = configurationChanged)]
+    pub fn configuration_changed(&mut self) {
+        self.inner.configuration_changed();
+    }
+
+    /// Reports the scroll position of the view, which `cursorUndo` restores.
+    #[wasm_bindgen(js_name = setScrollPosition)]
+    pub fn set_scroll_position(&mut self, top: f64, left: f64) {
+        self.inner.set_scroll_position(top, left);
+    }
+
+    /// The scroll position `[top, left]` that the last action asks for, or `undefined`.
+    #[wasm_bindgen(js_name = takeScrollRequest)]
+    pub fn take_scroll_request(&mut self) -> Option<Vec<f64>> {
+        let (top, left) = self.inner.take_scroll_request()?;
+        Some(vec![top, left])
+    }
+
+    /// The delay in milliseconds after which to call `updateSelectionHighlights`, or `undefined`. A new delay replaces
+    /// the one before.
+    #[wasm_bindgen(js_name = takeHighlightTimer)]
+    pub fn take_highlight_timer(&mut self) -> Option<u32> {
+        self.inner.take_highlight_timer()
+    }
+
+    #[wasm_bindgen(js_name = updateSelectionHighlights)]
+    pub fn update_selection_highlights(&mut self) {
+        self.inner.update_selection_highlights();
+    }
+
+    /// The text of the editor lost the focus.
+    #[wasm_bindgen(js_name = textBlurred)]
+    pub fn text_blurred(&mut self) {
+        self.inner.text_blurred();
+    }
+
+    /// The text of the editor got the focus.
+    #[wasm_bindgen(js_name = textFocused)]
+    pub fn text_focused(&mut self) {
+        self.inner.text_focused();
+    }
+
+    /// Monaco's context key `selectionAnchorSet`.
+    #[wasm_bindgen(js_name = isSelectionAnchorSet)]
+    pub fn is_selection_anchor_set(&self) -> bool {
+        self.inner.is_selection_anchor_set()
+    }
+
+    fn update_contribution_options(&mut self, update: impl FnOnce(&mut ContributionOptions)) {
+        let mut options = self.inner.contribution_options().clone();
+        update(&mut options);
+        self.inner.set_contribution_options(options);
+    }
+
+    #[wasm_bindgen(js_name = setAutoIndentOnPaste)]
+    pub fn set_auto_indent_on_paste(&mut self, value: bool) {
+        self.update_contribution_options(|o| o.auto_indent_on_paste = value);
+    }
+
+    #[wasm_bindgen(js_name = setAutoIndentOnPasteWithinString)]
+    pub fn set_auto_indent_on_paste_within_string(&mut self, value: bool) {
+        self.update_contribution_options(|o| o.auto_indent_on_paste_within_string = value);
+    }
+
+    /// `findOptions`, `caseSensitive` or `caseInsensitive`. Any other value gives the default, as in Monaco.
+    #[wasm_bindgen(js_name = setSelectedTextMatchMode)]
+    pub fn set_selected_text_match_mode(&mut self, value: &str) {
+        let mode = match value {
+            "caseSensitive" => MatchMode::CaseSensitive,
+            "caseInsensitive" => MatchMode::CaseInsensitive,
+            _ => MatchMode::FindOptions,
+        };
+        self.update_contribution_options(|o| o.selected_text_match_mode = mode);
+    }
+
+    #[wasm_bindgen(js_name = setSelectionHighlight)]
+    pub fn set_selection_highlight(&mut self, value: bool) {
+        self.update_contribution_options(|o| o.selection_highlight = value);
+    }
+
+    #[wasm_bindgen(js_name = setSelectionHighlightMultiline)]
+    pub fn set_selection_highlight_multiline(&mut self, value: bool) {
+        self.update_contribution_options(|o| o.selection_highlight_multiline = value);
+    }
+
+    /// The longest selection whose other occurrences are marked. 0 is no limit.
+    #[wasm_bindgen(js_name = setSelectionHighlightMaxLength)]
+    pub fn set_selection_highlight_max_length(&mut self, value: u32) {
+        self.update_contribution_options(|o| o.selection_highlight_max_length = value as usize);
+    }
+
     /// Applies Monaco-style edit operations `{ range, text }`.
     /// `selectionsAfter` may be an `ISelection[]` or nullish to keep mapped cursors.
     #[wasm_bindgen(js_name = executeEdits)]
@@ -1499,6 +1730,13 @@ impl RustacoModelRegistry {
             .map_err(|_| {
                 JsValue::from_str("ModelService: Cannot add model because it already exists!")
             })
+    }
+
+    /// The options of an editor have changed, which all models follow. `settings` are all options, and `changed` the names
+    /// of those with a new value.
+    pub fn configure(&mut self, settings: JsValue, changed: Vec<String>) -> Result<(), JsValue> {
+        self.inner.configure(model_settings(&settings)?, &changed);
+        Ok(())
     }
 
     /// Monaco's `getModel(uri)`: whether a model exists for the URI.

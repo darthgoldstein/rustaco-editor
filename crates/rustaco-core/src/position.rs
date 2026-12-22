@@ -67,6 +67,31 @@ impl Selection {
     pub fn is_empty(&self) -> bool {
         self.anchor == self.active
     }
+
+    /// Monaco's `Selection.createWithDirection`: `ltr` puts the cursor at the end.
+    pub fn directed(start: Position, end: Position, ltr: bool) -> Self {
+        if ltr {
+            Self {
+                anchor: start,
+                active: end,
+            }
+        } else {
+            Self {
+                anchor: end,
+                active: start,
+            }
+        }
+    }
+
+    /// Whether the cursor is at the end, or the selection is empty (`getDirection() === LTR`).
+    pub fn is_ltr(&self) -> bool {
+        self.anchor <= self.active
+    }
+
+    /// Monaco's `setEndPosition`: the end moves and the direction stays.
+    pub fn with_end(&self, end: Position) -> Self {
+        Self::directed(self.range().start, end, self.is_ltr())
+    }
 }
 
 /// Maps a position from before a single replacement to after it.

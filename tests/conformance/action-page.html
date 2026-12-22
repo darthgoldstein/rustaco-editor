@@ -1,0 +1,114 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Monaco editor action conformance page</title>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script>
+  // Action conformance, Monaco side: a real editor whose steps go through editor.trigger('keyboard', ...). The model
+  // is tokenized to its end before each step, which is the state Monaco's background tokenization reaches.
+  window.ready = new Promise((resolve) => {
+    require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+    require(['vs/editor/editor.main'], () => resolve());
+  });
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // Monarch tokenizers load asynchronously: the first tokenize call starts the load.
+  window.warmUp = async function (languageIds) {
+    await window.ready;
+    // Wait until each tokenizer answers with a real token type, so the first Enter sees its language.
+    for (const id of languageIds) {
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const lines = monaco.editor.tokenize('x {[(<"\'/*#', id);
+        if (lines.some((line) => line.some((t) => t.type !== ''))) break;
+        await sleep(100);
+      }
+    }
+    // A language's configuration (brackets, enter rules) is registered asynchronously after its first model is
+    // created: until then Enter sees no configuration. Create one model per language and let them settle.
+    const host = document.body.appendChild(Object.assign(document.createElement('div'), { style: 'width:800px;height:600px' }));
+    const editor = monaco.editor.create(host, { autoIndent: 'full', tabSize: 4, indentSize: 4, insertSpaces: true });
+    for (const id of languageIds) {
+      const model = monaco.editor.createModel('x {', id, monaco.Uri.parse('inmemory://warm/' + id));
+      editor.setModel(model);
+      editor.setSelections([new monaco.Selection(1, 4, 1, 4)]);
+      editor.trigger('keyboard', 'type', { text: '\n' });
+      model.dispose();
+    }
+    await sleep(2000);
+    editor.dispose();
+  };
+  const selectionsOf = (editor) => editor.getSelections().map((s) => [
+    s.selectionStartLineNumber, s.selectionStartColumn, s.positionLineNumber, s.positionColumn,
+  ]);
+  const settle = (model) => {
+    for (let line = 1; line <= model.getLineCount(); line++) model.tokenization.forceTokenization(line);
+  };
+  // An action that fails reports its error later, in a timer.
+  let errors = 0;
+  window.addEventListener('error', (e) => {
+    // Not errors of the command: a worker script whose load was cut off, and a grammar's error, which Monaco's
+    // tokenizer catches, reports and recovers from, or an error of the bracket colors that are drawn later.
+    if (/NetworkError|in rule:|Token length and text length/.test(e.message)) return;
+    errors++;
+    console.log('error: ' + e.message);
+  });
+  const decorationsOf = (model) => model.getAllDecorations()
+    .filter((d) => /^(selectionHighlight|selection-anchor)$/.test(d.options.className || ''))
+    .map((d) => [d.options.className, d.range.startLineNumber, d.range.startColumn, d.range.endLineNumber, d.range.endColumn])
+    .sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1));
+  let editor;
+  window.runActionCase = async function (c) {
+    await window.ready;
+    const monaco = window.monaco;
+    if (editor) editor.dispose();
+    const host = document.getElementById('host') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'host' }));
+    host.style.width = '800px';
+    host.style.height = '600px';
+    editor = monaco.editor.create(host, {
+      model: null, wordWrap: 'off', minimap: { enabled: false }, formatOnType: false, multiCursorLimit: 10000,
+      multiCursorMergeOverlapping: true, scrollBeyondLastLine: false, lineHeight: 19, detectIndentation: false,
+      quickSuggestions: false, suggestOnTriggerCharacters: false, wordBasedSuggestions: 'off', parameterHints: { enabled: false },
+      pasteAs: { enabled: false }, tabSize: 4, insertSpaces: true, readOnly: false, ...c.options,
+    });
+    const model = monaco.editor.createModel(c.initial, c.language, monaco.Uri.parse(c.resource));
+    model.updateOptions(c.modelOptions);
+    editor.setModel(model);
+    editor.focus();
+    settle(model);
+    // The bracket tree reads the tokens only once the background tokenization is done (state 2).
+    for (let i = 0; i < 200 && model.tokenization.backgroundTokenizationState !== 2; i++) await sleep(5);
+    editor.setSelections(c.selections.map(([al, ac, pl, pc]) => new monaco.Selection(al, ac, pl, pc)));
+    const version = model.getVersionId();
+    const language = model.getLanguageId();
+    const steps = [];
+    for (const step of c.steps) {
+      settle(model);
+      errors = 0;
+      let threw = false;
+      try {
+        if (step.do === 'select') editor.setSelections(step.selections.map(([al, ac, pl, pc]) => new monaco.Selection(al, ac, pl, pc)));
+        else if (step.do === 'type') editor.trigger('keyboard', 'type', { text: step.text });
+        else if (step.do === 'paste') editor.trigger('keyboard', 'paste', { text: step.text, pasteOnNewLine: false, multicursorText: null });
+        else if (step.do === 'options') editor.updateOptions(step.options);
+        else if (step.do === 'language') monaco.editor.setModelLanguage(model, step.language);
+        else if (step.do === 'idle') await sleep(300);
+        else editor.trigger('keyboard', step.do === 'action' ? step.id : step.do, step.args ? { ...step.args } : null);
+      } catch (e) {
+        threw = true;
+      }
+      await sleep(0);
+      const { tabSize, indentSize, insertSpaces } = model.getOptions();
+      const result = {
+        value: editor.getValue(), selections: selectionsOf(editor), threw: threw || errors > 0,
+        version: model.getVersionId() - version, options: [tabSize, indentSize, insertSpaces],
+        history: [model.canUndo(), model.canRedo()],
+      };
+      if (c.highlights) {
+        const now = decorationsOf(model);
+        await sleep(330);
+        result.decorations = [now, decorationsOf(model)];
+      }
+      steps.push(result);
+    }
+    model.dispose();
+    return { steps, language };
+  };
+</script>

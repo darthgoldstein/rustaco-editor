@@ -479,6 +479,12 @@ pub(crate) struct Decorations {
 }
 
 impl Decorations {
+    /// Drops every decoration without an event, as `_setValueFromTextBuffer` does. The ids are not used again.
+    pub(crate) fn clear(&mut self) {
+        self.trees = Default::default();
+        self.entries.clear();
+    }
+
     /// Monaco's `DecorationsTrees.acceptReplace`, called once per applied change.
     pub(crate) fn accept_replace(
         &mut self,

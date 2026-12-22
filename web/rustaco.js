@@ -129,11 +129,21 @@ const CURSOR_COMMANDS = new Set([
   'removeSecondaryCursors', 'editor.action.insertCursorAbove', 'editor.action.insertCursorBelow',
 ]);
 
-// Monaco's typing options, which the core applies by the same names.
-const TYPING_OPTIONS = [
+// Monaco's options that the core applies by the same names.
+const CORE_OPTIONS = [
   'autoIndent', 'autoClosingBrackets', 'autoClosingComments', 'autoClosingQuotes', 'autoClosingDelete',
-  'autoClosingOvertype', 'autoSurround', 'useTabStops',
+  'autoClosingOvertype', 'autoSurround', 'useTabStops', 'autoIndentOnPaste', 'autoIndentOnPasteWithinString',
+  'selectedTextMatchMode', 'selectionHighlight', 'selectionHighlightMultiline', 'selectionHighlightMaxLength',
 ];
+
+// Options of the model or the service, whose change is not a change of the editor's configuration.
+const NOT_EDITOR_OPTIONS = new Set([
+  'value', 'language', 'model', 'theme', 'tabSize', 'indentSize', 'insertSpaces', 'detectIndentation',
+  'trimAutoWhitespace', 'largeFileOptimizations', 'autoDetectHighContrast',
+]);
+
+/** The settings for models among the options. The line ending of a text without one depends on the system. */
+const modelSettings = (options) => ({ ...options, defaultEOL: /Windows/.test(navigator.userAgent) ? 2 : 1 });
 
 const WORD_CHAR = /[\p{L}\p{N}_]/u;
 
@@ -251,6 +261,7 @@ export class StandaloneEditor {
   #last = -1;
   #scrollPending = false;
   #resizeObserver = null;
+  #highlightTimer = undefined;
   static OVERSCAN = 30;
   static SCROLL_MARGIN = 6;
 
@@ -266,7 +277,7 @@ export class StandaloneEditor {
       tabSize: 4,
       ...options,
     };
-    this.#core = new Core(options.value ?? '');
+    this.#core = new Core(options.value ?? '', modelSettings(this.#options));
     this.#core.setReadOnly(!!this.#options.readOnly);
     this.#model = new Model(this, this.#contentEmitter);
 
@@ -276,6 +287,12 @@ export class StandaloneEditor {
     this.#render();
     this.#renderSelections();
     this.#emitCursorIfChanged('api');
+
+    // Monaco creates its contributions at the first idle time, or before the first interaction.
+    const idle = window.requestIdleCallback ?? ((callback) => setTimeout(callback));
+    idle(() => {
+      if (!this.#disposed) this.#core.contributionsReady();
+    });
   }
 
   /** Used by the model facade. Kept off the public surface. */
@@ -362,7 +379,8 @@ export class StandaloneEditor {
    * Runs a command by name. Supports `type`, `deleteLeft`, `deleteRight`, `undo`, `redo`, and the
    * cursor commands by their Monaco ids (`cursorLeft`, `cursorLineEnd`, `cursorTop`, `editor.action.selectAll`,
    * `editor.action.insertCursorAbove`, ...). The `...Select` form of a movement is `trigger` with
-   * `payload.select`.
+   * `payload.select`. Monaco's line, indentation, word deletion, multi-cursor, selection anchor and cursor undo
+   * actions run by their ids too (`editor.action.moveLinesDownAction`, `deleteWordLeft`, `cursorUndo`, ...).
    */
   trigger(source, handlerId, payload) {
     this.#assertAlive();
@@ -377,13 +395,54 @@ export class StandaloneEditor {
         return this.undo(source);
       case 'redo':
         return this.redo(source);
+      case 'paste':
+        return payload?.text ? this.#paste(payload, source) : undefined;
       default:
         if (CURSOR_COMMANDS.has(handlerId)) {
           const select = !!payload?.select;
           return this.#move(handlerId, select, source);
         }
-        return undefined;
+        return this.#runAction(handlerId, payload, source);
     }
+  }
+
+  /** Runs an action of the core, and answers `undefined` for an id that is not one. */
+  #runAction(id, payload, source) {
+    this.#core.setScrollPosition(this.#scroller.scrollTop, this.#scroller.scrollLeft);
+    const changes = this.#core.runAction(id, { ...payload, textFocus: this.hasTextFocus() });
+    if (changes === undefined) return undefined;
+    this.#applyTabSize();
+    this.#commit(changes, { source });
+    const scroll = this.#core.takeScrollRequest();
+    if (scroll) [this.#scroller.scrollTop, this.#scroller.scrollLeft] = scroll;
+    return true;
+  }
+
+  /** Pastes as the user does: Monaco's `editor.trigger('keyboard', 'paste', payload)`. */
+  #paste({ text, pasteOnNewLine, multicursorText, isBlock }, source) {
+    const start = this.getSelection();
+    const pasted = this.#run(() => this.#core.paste(text, !!pasteOnNewLine, multicursorText ?? null, !!isBlock), source);
+    if (pasted && source === 'keyboard') {
+      const end = this.getSelection();
+      const range = {
+        startLineNumber: start.startLineNumber,
+        startColumn: start.startColumn,
+        endLineNumber: end.startLineNumber,
+        endColumn: end.startColumn,
+      };
+      this.#run(() => this.#core.indentPasted(range), source);
+    }
+    return pasted;
+  }
+
+  /** Updates the marks of the other occurrences of the selected text once the core asks for it. */
+  #scheduleHighlights() {
+    const delay = this.#core.takeHighlightTimer();
+    if (delay === undefined) return;
+    clearTimeout(this.#highlightTimer);
+    this.#highlightTimer = setTimeout(() => {
+      if (!this.#disposed) this.#core.updateSelectionHighlights();
+    }, delay);
   }
 
   undo(source = 'api') {
@@ -406,9 +465,14 @@ export class StandaloneEditor {
 
   updateOptions(options) {
     this.#assertAlive();
-    this.#options = { ...this.#options, ...options };
+    const previous = this.#options;
+    this.#options = { ...previous, ...options };
     this.#core.setReadOnly(!!this.#options.readOnly);
+    const changed = Object.keys(options)
+      .filter((name) => JSON.stringify(options[name]) !== JSON.stringify(previous[name]));
+    this.#core.configureModel(modelSettings(this.#options), changed);
     this.#applyOptions();
+    if (changed.some((name) => !NOT_EDITOR_OPTIONS.has(name))) this.#core.configurationChanged();
     this.#syncWindow(true);
   }
 
@@ -563,15 +627,21 @@ export class StandaloneEditor {
 
   #applyOptions() {
     const o = this.#options;
-    for (const name of TYPING_OPTIONS) {
+    for (const name of CORE_OPTIONS) {
       if (o[name] !== undefined) this.#core[`set${name[0].toUpperCase()}${name.slice(1)}`](o[name]);
     }
     this.#root.style.fontFamily = o.fontFamily;
     this.#root.style.fontSize = `${o.fontSize}px`;
     this.#root.style.lineHeight = `${o.lineHeight}px`;
-    this.#root.style.tabSize = String(o.tabSize);
-    this.#linesEl.style.tabSize = String(o.tabSize);
+    this.#applyTabSize();
     this.#input.readOnly = !!o.readOnly;
+  }
+
+  /** The model's tab size, which its text or a command may have changed, sets the width of a tab. */
+  #applyTabSize() {
+    const { tabSize } = this.#core.getModelOptions();
+    this.#root.style.tabSize = String(tabSize);
+    this.#linesEl.style.tabSize = String(tabSize);
   }
 
   #bindEvents() {
@@ -580,6 +650,11 @@ export class StandaloneEditor {
       this.#listenerCleanup.push(() => target.removeEventListener(type, handler, opts));
     };
 
+    for (const type of ['keydown', 'mousedown', 'mousemove', 'mouseup', 'wheel', 'contextmenu']) {
+      listen(this.#root, type, () => this.#core.contributionsReady(), { capture: true, passive: true });
+    }
+    listen(this.#input, 'focus', () => this.#core.textFocused());
+    listen(this.#input, 'blur', () => this.#core.textBlurred());
     listen(this.#content, 'mousedown', (e) => this.#onMouseDown(e));
     const onMove = (e) => this.#onMouseMove(e);
     const onUp = () => {
@@ -808,6 +883,7 @@ export class StandaloneEditor {
     const selectionKey = JSON.stringify(sels.map((s) => [s.startLineNumber, s.startColumn, s.endLineNumber, s.endColumn]));
     const primary = sels[0];
     const selections = sels.map(toSelection);
+    this.#scheduleHighlights();
 
     if (positionKey !== this.#lastPositionKey) {
       this.#lastPositionKey = positionKey;
@@ -1011,7 +1087,7 @@ export class StandaloneEditor {
   #onPaste(e) {
     e.preventDefault();
     const text = e.clipboardData?.getData('text/plain');
-    if (text) this.#run(() => this.#core.paste(text, false, null, false), 'keyboard');
+    if (text) this.#paste({ text }, 'keyboard');
   }
 }
 

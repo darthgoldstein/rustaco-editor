@@ -4,6 +4,7 @@
 //! columns count UTF-16 code units, so positions produced here can be handed
 //! to Monaco-shaped APIs without translation.
 
+mod actions;
 mod auto_indent;
 mod brackets;
 mod column_select;
@@ -21,12 +22,14 @@ pub mod js_regex;
 mod json_tokens;
 pub mod language_config;
 mod language_support;
+mod lines;
 pub mod markers;
 mod model;
 pub mod model_options;
 pub mod model_registry;
 pub mod model_tokens;
 pub mod monarch;
+mod move_lines;
 mod paste;
 mod piece_tree;
 mod position;
@@ -38,6 +41,7 @@ mod typing;
 mod unicode_props;
 mod word;
 
+pub use actions::{ActionArgs, ContributionOptions, MatchMode};
 pub use column_select::ColumnMove;
 pub use cursor::{
     AutoClose, AutoCloseEdit, AutoSurround, Command, CursorConfig, CursorState, Cursors,
@@ -49,6 +53,7 @@ pub use decorations::{
     MinimapOptions, ModelEvent, NewDecoration, OverviewRulerOptions,
 };
 pub use editor::{Editor, Movement};
+pub use lines::Locale;
 pub use model::{
     units, units_to_string, ContentChange, Edit, EditError, Eol, HistoryResult, TextModel,
 };

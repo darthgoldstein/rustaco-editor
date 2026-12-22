@@ -289,6 +289,7 @@ pub(crate) fn shift_command(
         tracked_ops: use_last_edit,
         force_move: false,
         auto_closes: None,
+        keep_empty: false,
     })
 }
 

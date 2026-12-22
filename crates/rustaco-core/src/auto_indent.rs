@@ -295,12 +295,22 @@ fn remove_all(input: &[u16], re: &Regex) -> Vec<u16> {
     out
 }
 
+/// The virtual model that a command looks at while its edits are not applied yet (`createVirtualModel` of
+/// `moveLinesCommand.js`). The languages are always those of the real model at the same line.
+pub(crate) struct Virtual {
+    /// Which real line stands at a virtual one, for its tokens and its text.
+    pub line_of: Box<dyn Fn(usize) -> usize>,
+    /// The text of one virtual line, when it is not the text of the real line there.
+    pub text: Option<(usize, Vec<u16>)>,
+}
+
 /// The model, as the indentation code sees it: its tokens, and at most one line replaced by a virtual one
-/// (`createVirtualModelWithModifiedTokensAtLine`).
+/// (`createVirtualModelWithModifiedTokensAtLine`), or a whole virtual model.
 pub(crate) struct Doc<'a> {
     pub(crate) model: &'a mut TextModel,
     pub(crate) reg: &'a Registry,
     over: Option<(usize, Line)>,
+    pub(crate) virt: Option<Virtual>,
 }
 
 impl<'a> Doc<'a> {
@@ -309,6 +319,7 @@ impl<'a> Doc<'a> {
             model,
             reg,
             over: None,
+            virt: None,
         }
     }
 
@@ -348,15 +359,25 @@ impl<'a> Doc<'a> {
                 return Ok(tokens.clone());
             }
         }
+        let line = self.virt.as_ref().map_or(line, |v| (v.line_of)(line));
         self.model_line(line)
     }
 
     /// `getLineContent(line)` of the (virtual) model.
-    fn text(&mut self, line: usize) -> Result<Vec<u16>, String> {
-        Ok(match &self.over {
-            Some((l, tokens)) if *l == line => tokens.text.clone(),
-            _ => self.model_text(line),
-        })
+    pub(crate) fn text(&self, line: usize) -> Vec<u16> {
+        if let Some((l, tokens)) = &self.over {
+            if *l == line {
+                return tokens.text.clone();
+            }
+        }
+        match &self.virt {
+            Some(Virtual {
+                text: Some((l, text)),
+                ..
+            }) if *l == line => text.clone(),
+            Some(v) => self.model_text((v.line_of)(line)),
+            None => self.model_text(line),
+        }
     }
 
     /// `getLanguageIdAtPosition(line, column)` of the real model. Monaco validates the position first, so a
@@ -444,16 +465,16 @@ fn processed_contexts(doc: &mut Doc, range: Range) -> Result<Contexts, String> {
 }
 
 /// `ProcessedIndentRulesSupport`: the rule tests on a line's processed text.
-fn processed_line_text(doc: &mut Doc, line: usize) -> Result<Vec<u16>, String> {
-    // The virtual model has no `forceTokenization`.
-    if doc.over.is_none() {
+pub(crate) fn processed_line_text(doc: &mut Doc, line: usize) -> Result<Vec<u16>, String> {
+    // The virtual models have no `forceTokenization`.
+    if doc.over.is_none() && doc.virt.is_none() {
         doc.force(line)?;
     }
     let tokens = doc.line(line)?;
     Ok(processed(&tokens, doc.reg)?.text)
 }
 
-fn rules_of(support: &LanguageSupport) -> Result<&IndentRules, String> {
+pub(crate) fn rules_of(support: &LanguageSupport) -> Result<&IndentRules, String> {
     support
         .indent
         .as_ref()
@@ -465,6 +486,8 @@ pub(crate) struct Inherit {
     pub indentation: Vec<u16>,
     /// Monaco's `action === IndentAction.Indent`.
     pub indent: bool,
+    /// The line that the indentation comes from, when there is one.
+    pub line: Option<usize>,
 }
 
 /// `getPrecedingValidLine`: the closest line above that is not ignored or blank, in the same language.
@@ -476,7 +499,7 @@ fn preceding_valid_line(doc: &mut Doc, line: usize, rules: &IndentRules) -> Resu
             if doc.language_at(last, 0)? != language {
                 return Ok(result);
             }
-            let text = doc.text(last)?;
+            let text = doc.text(last);
             let processed_text = processed_line_text(doc, last)?;
             if rules.should_ignore(&processed_text) || is_blank(&text) {
                 result = last as i64;
@@ -488,8 +511,7 @@ fn preceding_valid_line(doc: &mut Doc, line: usize, rules: &IndentRules) -> Resu
     Ok(-1)
 }
 
-/// `getInheritIndentForLine(autoIndent, model, lineNumber, honorIntentialIndent)`. The result's `line` is not
-/// needed here, so it is not returned.
+/// `getInheritIndentForLine(autoIndent, model, lineNumber, honorIntentialIndent)`.
 pub(crate) fn inherit_indent_for_line(
     doc: &mut Doc,
     auto_indent_level: u8,
@@ -508,12 +530,13 @@ pub(crate) fn inherit_indent_for_line(
     let empty = Inherit {
         indentation: Vec::new(),
         indent: false,
+        line: None,
     };
     if line <= 1 {
         return Ok(Some(empty));
     }
     for prior in (1..line).rev() {
-        if !doc.text(prior)?.is_empty() {
+        if !doc.text(prior).is_empty() {
             break;
         }
         if prior == 1 {
@@ -526,29 +549,32 @@ pub(crate) fn inherit_indent_for_line(
     }
     let preceding = preceding as usize;
     let preceding_processed = processed_line_text(doc, preceding)?;
-    let preceding_text = doc.text(preceding)?;
+    let preceding_text = doc.text(preceding);
     if rules.should_increase(&preceding_processed)
         || rules.should_indent_next_line(&preceding_processed)
     {
         return Ok(Some(Inherit {
             indentation: leading_whitespace(&preceding_text),
             indent: true,
+            line: Some(preceding),
         }));
     }
     if rules.should_decrease(&preceding_processed) {
         return Ok(Some(Inherit {
             indentation: leading_whitespace(&preceding_text),
             indent: false,
+            line: Some(preceding),
         }));
     }
     if preceding == 1 {
         return Ok(Some(Inherit {
             indentation: leading_whitespace(&preceding_text),
             indent: false,
+            line: Some(preceding),
         }));
     }
     let previous_line = preceding - 1;
-    let previous_text = doc.text(previous_line)?;
+    let previous_text = doc.text(previous_line);
     let meta = rules.indent_metadata(&previous_text);
     if meta & (indent_mask::INCREASE | indent_mask::DECREASE) == 0
         && meta & indent_mask::INDENT_NEXT_LINE != 0
@@ -561,25 +587,28 @@ pub(crate) fn inherit_indent_for_line(
             stop_line = i;
             break;
         }
-        let text = doc.text(stop_line + 1)?;
+        let text = doc.text(stop_line + 1);
         return Ok(Some(Inherit {
             indentation: leading_whitespace(&text),
             indent: false,
+            line: Some(stop_line + 1),
         }));
     }
     if honor_intentional_indent {
         return Ok(Some(Inherit {
             indentation: leading_whitespace(&preceding_text),
             indent: false,
+            line: Some(preceding),
         }));
     }
     for i in (1..=preceding).rev() {
         let processed_i = processed_line_text(doc, i)?;
         if rules.should_increase(&processed_i) {
-            let text = doc.text(i)?;
+            let text = doc.text(i);
             return Ok(Some(Inherit {
                 indentation: leading_whitespace(&text),
                 indent: true,
+                line: Some(i),
             }));
         } else if rules.should_indent_next_line(&processed_i) {
             // Monaco tests `shouldIndentNextLine(i)` inside its loop, not `shouldIndentNextLine(j)`, so the loop
@@ -592,23 +621,26 @@ pub(crate) fn inherit_indent_for_line(
                 stop_line = j;
                 break;
             }
-            let text = doc.text(stop_line + 1)?;
+            let text = doc.text(stop_line + 1);
             return Ok(Some(Inherit {
                 indentation: leading_whitespace(&text),
                 indent: false,
+                line: Some(stop_line + 1),
             }));
         } else if rules.should_decrease(&processed_i) {
-            let text = doc.text(i)?;
+            let text = doc.text(i);
             return Ok(Some(Inherit {
                 indentation: leading_whitespace(&text),
                 indent: false,
+                line: Some(i),
             }));
         }
     }
-    let text = doc.text(1)?;
+    let text = doc.text(1);
     Ok(Some(Inherit {
         indentation: leading_whitespace(&text),
         indent: false,
+        line: Some(1),
     }))
 }
 

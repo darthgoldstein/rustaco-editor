@@ -4,9 +4,9 @@ const { RustacoEditor } = require(path.join(__dirname, '../../target/pkg-node/ru
 
 function runEnterCase(c) {
   const e = new RustacoEditor(c.initial);
-  e.updateModelOptions({ tabSize: 4, insertSpaces: true });
   e.setLayout(600, 19);
   e.setLanguage(c.language);
+  e.updateModelOptions({ tabSize: 4, indentSize: 4, insertSpaces: true });
   e.setAutoIndent(c.autoIndent);
   e.setAutoClosingBrackets('never');
   e.setAutoClosingQuotes('never');

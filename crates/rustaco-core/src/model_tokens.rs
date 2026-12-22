@@ -435,6 +435,11 @@ impl TextModel {
         self.tokens.background_complete = true;
     }
 
+    /// Monaco's `isTooLargeForTokenization()`.
+    pub(crate) fn is_too_large_for_tokenization(&self) -> bool {
+        self.tokens.too_large
+    }
+
     /// `hasAccurateTokensForLine(line)`.
     pub(crate) fn has_accurate_tokens(
         &self,

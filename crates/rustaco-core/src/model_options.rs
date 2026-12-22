@@ -1,8 +1,10 @@
 //! Monaco's `TextModelResolvedOptions` and the model option updates (`textModel.js`: `resolveOptions`,
 //! `updateOptions`, `detectIndentation`).
 
+use std::collections::HashMap;
+
 use crate::indentation::guess_indentation;
-use crate::model::TextModel;
+use crate::model::{Eol, TextModel};
 
 /// `EDITOR_MODEL_DEFAULTS.bracketPairColorizationOptions` and the shape of the resolved option.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,6 +123,128 @@ impl Default for CreationOptions {
     }
 }
 
+/// The settings that new models take their options from: the `editor.*` values of Monaco's configuration service,
+/// which the options of `editor.create` and `editor.updateOptions` change for every model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModelSettings {
+    pub tab_size: i64,
+    pub indent_size: IndentSize,
+    pub insert_spaces: bool,
+    pub detect_indentation: bool,
+    pub trim_auto_whitespace: bool,
+    pub bracket_pair_colorization: BracketPairColorizationOptions,
+    /// The line ending of a text without one, which depends on the operating system: 1 for LF, 2 for CRLF.
+    pub default_eol: i64,
+}
+
+impl Default for ModelSettings {
+    fn default() -> Self {
+        Self {
+            tab_size: 4,
+            indent_size: IndentSize::TabSize,
+            insert_spaces: true,
+            detect_indentation: true,
+            trim_auto_whitespace: true,
+            bracket_pair_colorization: BracketPairColorizationOptions::default(),
+            default_eol: 1,
+        }
+    }
+}
+
+/// The `editor.*` settings that Monaco's `modesRegistry.js` overrides for a language. An override wins over what the
+/// user sets for all languages.
+fn overridden_settings(language: &str) -> &'static [&'static str] {
+    match language {
+        "go" | "makefile" => &["insertSpaces"],
+        "yaml" => &["insertSpaces", "tabSize"],
+        _ => &[],
+    }
+}
+
+impl ModelSettings {
+    /// `ModelService.getCreationOptions(language)`.
+    pub fn creation_options(&self, language: &str) -> CreationOptions {
+        let mut options = CreationOptions {
+            tab_size: self.tab_size,
+            indent_size: self.indent_size,
+            insert_spaces: self.insert_spaces,
+            detect_indentation: self.detect_indentation,
+            default_eol: self.default_eol,
+            trim_auto_whitespace: self.trim_auto_whitespace,
+            bracket_pair_colorization: self.bracket_pair_colorization,
+        };
+        match language {
+            "go" | "makefile" => options.insert_spaces = false,
+            "yaml" => {
+                options.insert_spaces = true;
+                options.tab_size = 2;
+            }
+            "shellscript" => options.default_eol = 1,
+            _ => {}
+        }
+        options
+    }
+}
+
+/// The settings with `ModelService._modelCreationOptionsByLanguageAndResource`: the creation options that were last
+/// computed for a language and a URI.
+#[derive(Clone, Debug, Default)]
+pub struct ModelDefaults {
+    settings: ModelSettings,
+    computed: HashMap<(String, String), CreationOptions>,
+}
+
+impl ModelDefaults {
+    pub fn new(settings: ModelSettings) -> Self {
+        Self {
+            settings,
+            computed: HashMap::new(),
+        }
+    }
+
+    /// `getCreationOptions(language, uri)`.
+    pub fn creation_options(&mut self, language: &str, uri: &str) -> CreationOptions {
+        let settings = self.settings;
+        *self
+            .computed
+            .entry((language.to_string(), uri.to_string()))
+            .or_insert_with(|| settings.creation_options(language))
+    }
+
+    /// `_onDidChangeLanguage`: gives a model the options of its new language, when they differ from the old ones.
+    pub fn language_changed(&mut self, model: &mut TextModel, uri: &str, old: &str) {
+        let before = self.creation_options(old, uri);
+        let after = self.creation_options(model.language_id(), uri);
+        model.apply_creation_options(after, Some(before));
+    }
+
+    /// `_updateModelOptions`: the settings have changed. `changed` names the `editor.*` settings that have a new value,
+    /// which need not be settings of a model.
+    pub fn configure<'a>(
+        &mut self,
+        settings: ModelSettings,
+        changed: &[String],
+        models: impl Iterator<Item = (&'a str, &'a mut TextModel)>,
+    ) {
+        if changed.is_empty() {
+            return;
+        }
+        self.settings = settings;
+        let mut old = std::mem::take(&mut self.computed);
+        for (uri, model) in models {
+            let language = model.language_id().to_string();
+            // `affectsConfiguration('editor')`: a setting that the language overrides has not changed for it.
+            let overridden = overridden_settings(&language);
+            if changed.iter().all(|c| overridden.contains(&c.as_str())) {
+                continue;
+            }
+            let after = self.creation_options(&language, uri);
+            let before = old.remove(&(language, uri.to_string()));
+            model.apply_creation_options(after, before);
+        }
+    }
+}
+
 /// Monaco's `updateOptions` argument. An absent field keeps the current value.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct UpdateOptions {
@@ -154,6 +278,42 @@ impl TextModel {
             o.trim_auto_whitespace,
             o.bracket_pair_colorization,
         )
+    }
+
+    /// `ModelService._setModelOptionsForModel`. Without `current`, the options are applied even if they are the same.
+    fn apply_creation_options(&mut self, new: CreationOptions, current: Option<CreationOptions>) {
+        if let Some(current) = current {
+            if current.default_eol != new.default_eol && self.line_count() == 1 {
+                self.set_eol(if new.default_eol == 1 {
+                    Eol::Lf
+                } else {
+                    Eol::CrLf
+                });
+            }
+            let same = CreationOptions {
+                default_eol: new.default_eol,
+                ..current
+            };
+            if same == new {
+                return;
+            }
+        }
+        if new.detect_indentation {
+            self.detect_indentation(new.insert_spaces, new.tab_size);
+            self.update_options(UpdateOptions {
+                trim_auto_whitespace: Some(new.trim_auto_whitespace),
+                bracket_pair_colorization: Some(new.bracket_pair_colorization),
+                ..Default::default()
+            });
+        } else {
+            self.update_options(UpdateOptions {
+                tab_size: Some(new.tab_size),
+                indent_size: Some(new.indent_size),
+                insert_spaces: Some(new.insert_spaces),
+                trim_auto_whitespace: Some(new.trim_auto_whitespace),
+                bracket_pair_colorization: Some(new.bracket_pair_colorization),
+            });
+        }
     }
 
     /// Monaco's `getOptions`.

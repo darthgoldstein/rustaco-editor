@@ -99,6 +99,7 @@ fn auto_closing_plan(range: Range, ch: &[u16], insert_open: bool, close: &[u16])
             column_delta: -(close.len() as i64),
         },
         auto_closes: Some((ch.len(), close.len())),
+        keep_empty: false,
         ..CommandPlan::replace(edit(range, text))
     }
 }

@@ -3,14 +3,14 @@
 //! - `common/cursor/cursorWordOperations.js` (`WordOperations`, `WordPartOperations`)
 //! - `common/core/wordCharacterClassifier.js` and `common/core/wordHelper.js` (character classes)
 //! - `contrib/wordOperations/browser/wordOperations.js` and `contrib/wordPartOperations/browser/`
-//!   (the `cursorWord*` and `cursorWordPart*` commands)
+//!   (the `cursorWord*`, `cursorWordPart*`, `deleteWord*` and `deleteInsideWord` commands)
 //!
 //! Only the default `wordSegmenterLocales` (empty) path is ported. Monaco then never calls
 //! `Intl.Segmenter`, so word boundaries come from the character classes below. A non-empty
 //! `wordSegmenterLocales` depends on the platform's ICU segmenter and is not ported.
 
 use crate::model::TextModel;
-use crate::position::Position;
+use crate::position::{Position, Range, Selection};
 
 /// `wordHelper.js` `USUAL_WORD_SEPARATORS`: the default `wordSeparators` option.
 pub const USUAL_WORD_SEPARATORS: &str = "`~!@#$%^&*()-=+[{]}\\|;:'\",.<>/?";
@@ -505,4 +505,261 @@ pub fn move_word_part_right_op(
     ];
     candidates.sort();
     candidates[0]
+}
+
+fn is_blank_unit(line: &[u16], index: usize) -> bool {
+    matches!(line.get(index), Some(32 | 9))
+}
+
+/// `WordOperations.getWordAtPosition`: the columns of the regular word that touches the position.
+pub(crate) fn word_at_position(
+    sep: &WordSeparators,
+    model: &TextModel,
+    position: Position,
+) -> Option<(usize, usize)> {
+    let at = position.column as isize - 1;
+    [find_previous_word, find_next_word]
+        .iter()
+        .filter_map(|find| find(sep, model, position))
+        .find(|w| w.word_type == WordType::Regular && w.start <= at && at <= w.end)
+        .map(|w| (w.start as usize + 1, w.end as usize + 1))
+}
+
+/// Which text a word deletion takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WordDelete {
+    /// `deleteWordStartLeft`, `deleteWordEndLeft` and `deleteWordLeft`. With `heuristics`, two or more blanks before
+    /// the caret go on their own.
+    Left {
+        to_start: bool,
+        heuristics: bool,
+    },
+    /// `deleteWordStartRight`, `deleteWordEndRight` and `deleteWordRight`. With `heuristics`, the blanks after the
+    /// caret go on their own.
+    Right {
+        to_end: bool,
+        heuristics: bool,
+    },
+    PartLeft,
+    PartRight,
+    /// `deleteInsideWord`. With `only_word`, the blanks around the word stay.
+    Inside {
+        only_word: bool,
+    },
+}
+
+/// The range that a word deletion takes for one selection. `pair` answers whether the caret is inside an
+/// auto-closed pair, which goes as a whole when deleting to the left.
+pub(crate) fn delete_word_range(
+    sep: &WordSeparators,
+    model: &TextModel,
+    selection: Selection,
+    kind: WordDelete,
+    pair: bool,
+) -> Range {
+    if !selection.is_empty() {
+        return selection.range();
+    }
+    let position = selection.active;
+    let document_start = Range::new(Position::new(1, 1), Position::new(1, 1));
+    let document_end = Range::new(model.end_position(), model.end_position());
+    match kind {
+        WordDelete::Left {
+            to_start,
+            heuristics,
+        } => delete_word_left(sep, model, position, to_start, heuristics, pair)
+            .unwrap_or(document_start),
+        WordDelete::Right { to_end, heuristics } => {
+            delete_word_right(sep, model, position, to_end, heuristics).unwrap_or(document_end)
+        }
+        WordDelete::PartLeft => {
+            let part = Range::new(position, move_word_part_left(model, position));
+            let mut candidates = vec![
+                delete_word_left(sep, model, position, true, true, pair),
+                delete_word_left(sep, model, position, false, true, pair),
+                Some(part),
+            ];
+            candidates.retain(Option::is_some);
+            candidates.sort_by_key(|r| r.map(|r| (r.end, r.start)));
+            candidates
+                .get(2)
+                .copied()
+                .flatten()
+                .unwrap_or(document_start)
+        }
+        WordDelete::PartRight => {
+            let part = Range::new(position, move_word_part_right(model, position));
+            [
+                delete_word_right(sep, model, position, false, true),
+                delete_word_right(sep, model, position, true, true),
+                Some(part),
+            ]
+            .into_iter()
+            .flatten()
+            .min_by_key(|r| (r.start, r.end))
+            .unwrap_or(document_end)
+        }
+        WordDelete::Inside { only_word } => delete_inside_word(sep, model, position, only_word),
+    }
+}
+
+/// `WordOperations.deleteWordLeft` at a caret.
+fn delete_word_left(
+    sep: &WordSeparators,
+    model: &TextModel,
+    position: Position,
+    to_start: bool,
+    heuristics: bool,
+    pair: bool,
+) -> Option<Range> {
+    let Position { line, column } = position;
+    if pair {
+        return Some(Range::new(
+            Position::new(line, column - 1),
+            Position::new(line, column + 1),
+        ));
+    }
+    if line == 1 && column == 1 {
+        return None;
+    }
+    if heuristics {
+        // `_deleteWordLeftWhitespace`
+        let text = line_of(model, line);
+        let blanks = (0..column - 1)
+            .rev()
+            .take_while(|&i| is_blank_unit(&text, i))
+            .count();
+        if blanks >= 2 {
+            return Some(Range::new(Position::new(line, column - blanks), position));
+        }
+    }
+    let mut word = find_previous_word(sep, model, position);
+    if !to_start {
+        if let Some(w) = word {
+            if column as isize <= w.end + 1 {
+                word = find_previous_word(sep, model, Position::new(line, w.start as usize + 1));
+            }
+        }
+    }
+    let start = match word {
+        Some(w) if to_start => Position::new(line, w.start as usize + 1),
+        Some(w) => Position::new(line, w.end as usize + 1),
+        None if column > 1 => Position::new(line, 1),
+        None => Position::new(line - 1, max_column(model, line - 1)),
+    };
+    Some(Range::new(start, position))
+}
+
+/// `WordOperations.deleteWordRight` at a caret.
+fn delete_word_right(
+    sep: &WordSeparators,
+    model: &TextModel,
+    position: Position,
+    to_end: bool,
+    heuristics: bool,
+) -> Option<Range> {
+    let Position { line, column } = position;
+    let last_line = model.line_count();
+    let max = max_column(model, line);
+    if line == last_line && column == max {
+        return None;
+    }
+    if heuristics {
+        // `_deleteWordRightWhitespace`
+        let text = line_of(model, line);
+        let blanks = (column - 1..text.len())
+            .take_while(|&i| is_blank_unit(&text, i))
+            .count();
+        if blanks > 0 {
+            return Some(Range::new(position, Position::new(line, column + blanks)));
+        }
+    }
+    let mut word = find_next_word(sep, model, position);
+    if !to_end {
+        if let Some(w) = word {
+            if column as isize > w.start {
+                word = find_next_word(sep, model, Position::new(line, w.end as usize + 1));
+            }
+        }
+    }
+    let end = match word {
+        Some(w) if to_end => Position::new(line, w.end as usize + 1),
+        Some(w) => Position::new(line, w.start as usize + 1),
+        None if column < max || line == last_line => Position::new(line, max),
+        None => {
+            let next = find_next_word(sep, model, Position::new(line + 1, 1));
+            let column = next.map_or_else(|| max_column(model, line + 1), |w| w.start as usize + 1);
+            Position::new(line + 1, column)
+        }
+    };
+    Some(Range::new(end, position))
+}
+
+/// `WordOperations.deleteInsideWord` at a caret.
+fn delete_inside_word(
+    sep: &WordSeparators,
+    model: &TextModel,
+    position: Position,
+    only_word: bool,
+) -> Range {
+    let Position { line, column } = position;
+    let text = line_of(model, line);
+    let len = text.len();
+    if len == 0 {
+        let caret = Position::new(line, 1);
+        return if line > 1 {
+            Range::new(Position::new(line - 1, max_column(model, line - 1)), caret)
+        } else if line < model.line_count() {
+            Range::new(caret, Position::new(line + 1, 1))
+        } else {
+            Range::new(caret, caret)
+        };
+    }
+    // `_deleteInsideWordWhitespace`: blanks on both sides go together.
+    let mut left = column.saturating_sub(2);
+    let mut right = (column - 1).min(len - 1);
+    if is_blank_unit(&text, left) && is_blank_unit(&text, right) {
+        while left > 0 && is_blank_unit(&text, left - 1) {
+            left -= 1;
+        }
+        while is_blank_unit(&text, right + 1) {
+            right += 1;
+        }
+        return Range::new(
+            Position::new(line, left + 1),
+            Position::new(line, right + 2),
+        );
+    }
+    let with_position = |start: usize, end: usize| {
+        Range::new(
+            Position::new(line, start.min(column)),
+            Position::new(line, end.max(column)),
+        )
+    };
+    let columns = |w: Word| (w.start as usize + 1, w.end as usize + 1);
+    let previous = find_previous_word(sep, model, position).map(columns);
+    let next = find_next_word(sep, model, position).map(columns);
+    let touching = [previous, next]
+        .into_iter()
+        .flatten()
+        .find(|&(start, end)| start <= column && column <= end);
+    if let Some((mut start, mut end)) = touching {
+        if !only_word {
+            let word_end = end;
+            while is_blank_unit(&text, end - 1) {
+                end += 1;
+            }
+            if end == word_end {
+                while start > 1 && is_blank_unit(&text, start - 2) {
+                    start -= 1;
+                }
+            }
+        }
+        return with_position(start, end);
+    }
+    match (previous, next) {
+        (Some((_, end)), Some((start, _))) => with_position(end, start),
+        (Some((start, end)), None) | (None, Some((start, end))) => with_position(start, end),
+        (None, None) => with_position(1, len + 1),
+    }
 }
