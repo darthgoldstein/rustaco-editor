@@ -13,8 +13,12 @@ function runCursorCase(c) {
   if (!c.detectOptions) e.updateModelOptions({ tabSize: 4, insertSpaces: true, ...(c.modelOptions || {}) });
   // The layout the Monaco harness page uses: a 600 px high editor with a 19 px line height.
   e.setLayout(600, 19);
-  // The Monaco page runs with autoIndent 'none' (cursor-page.html), so the Rust side does too.
+  // The Monaco page switches the typing interceptors off (cursor-page.html), so the Rust side does too.
   e.setAutoIndent('none');
+  e.setAutoClosingBrackets('never');
+  e.setAutoClosingQuotes('never');
+  e.setAutoClosingOvertype('never');
+  e.setAutoSurround('never');
   if (c.stickyTabStops) e.setStickyTabStops(true);
   if (c.trimWhitespaceOnDelete) e.setTrimWhitespaceOnDelete(true);
   if (c.wordSeparators !== undefined) e.setWordSeparators(c.wordSeparators);

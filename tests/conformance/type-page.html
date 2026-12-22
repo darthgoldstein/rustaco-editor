@@ -1,0 +1,79 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Monaco typing conformance page</title>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script>
+  // Typing conformance, Monaco side: a real editor whose steps go through editor.trigger('keyboard', ...). The model
+  // is tokenized to its end before each step, which is the state Monaco's background tokenization reaches.
+  window.ready = new Promise((resolve) => {
+    require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+    require(['vs/editor/editor.main'], () => resolve());
+  });
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // Monarch tokenizers load asynchronously: the first tokenize call starts the load.
+  window.warmUp = async function (languageIds) {
+    await window.ready;
+    // Wait until each tokenizer answers with a real token type, so the first Enter sees its language.
+    for (const id of languageIds) {
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const lines = monaco.editor.tokenize('x {[(<"\'/*#', id);
+        if (lines.some((line) => line.some((t) => t.type !== ''))) break;
+        await sleep(100);
+      }
+    }
+    // A language's configuration (brackets, enter rules) is registered asynchronously after its first model is
+    // created: until then Enter sees no configuration. Create one model per language and let them settle.
+    const host = document.body.appendChild(Object.assign(document.createElement('div'), { style: 'width:800px;height:600px' }));
+    const editor = monaco.editor.create(host, { autoIndent: 'full', tabSize: 4, indentSize: 4, insertSpaces: true });
+    for (const id of languageIds) {
+      const model = monaco.editor.createModel('x {', id, monaco.Uri.parse('inmemory://warm/' + id));
+      editor.setModel(model);
+      editor.setSelections([new monaco.Selection(1, 4, 1, 4)]);
+      editor.trigger('keyboard', 'type', { text: '\n' });
+      model.dispose();
+    }
+    await sleep(2000);
+    editor.dispose();
+  };
+  const selectionsOf = (editor) => editor.getSelections().map((s) => [
+    s.selectionStartLineNumber, s.selectionStartColumn, s.positionLineNumber, s.positionColumn,
+  ]);
+  const settle = (model) => {
+    for (let line = 1; line <= model.getLineCount(); line++) model.tokenization.forceTokenization(line);
+  };
+  let editor;
+  window.runTypeCase = async function (c) {
+    await window.ready;
+    const monaco = window.monaco;
+    if (editor) editor.dispose();
+    const host = document.getElementById('host') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'host' }));
+    host.style.width = '800px';
+    host.style.height = '600px';
+    editor = monaco.editor.create(host, {
+      model: null, wordWrap: 'off', minimap: { enabled: false }, formatOnType: false, multiCursorLimit: 10000,
+      multiCursorMergeOverlapping: true, scrollBeyondLastLine: false, lineHeight: 19, detectIndentation: false,
+      quickSuggestions: false, suggestOnTriggerCharacters: false, wordBasedSuggestions: 'off', parameterHints: { enabled: false },
+      ...c.options,
+    });
+    const model = monaco.editor.createModel(c.initial, c.language, monaco.Uri.parse(c.resource));
+    model.updateOptions(c.modelOptions);
+    editor.setModel(model);
+    settle(model);
+    // The bracket tree reads the tokens only once the background tokenization is done (state 2).
+    for (let i = 0; i < 200 && model.tokenization.backgroundTokenizationState !== 2; i++) await sleep(5);
+    editor.setSelections(c.selections.map(([al, ac, pl, pc]) => new monaco.Selection(al, ac, pl, pc)));
+    const steps = [];
+    for (const step of c.steps) {
+      settle(model);
+      let threw = false;
+      try {
+        editor.trigger('keyboard', step.do, step.do === 'type' ? { text: step.text } : null);
+      } catch (e) {
+        threw = String(e);
+      }
+      steps.push({ value: editor.getValue(), selections: selectionsOf(editor), threw });
+    }
+    model.dispose();
+    return { steps, language: model.getLanguageId() };
+  };
+</script>

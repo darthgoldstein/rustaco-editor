@@ -69,7 +69,7 @@ pub struct EnterSupport {
 }
 
 /// The characters `escapeRegExpCharacters` escapes.
-fn escape_regexp(s: &str) -> String {
+pub(crate) fn escape_regexp(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         if matches!(
@@ -85,7 +85,7 @@ fn escape_regexp(s: &str) -> String {
 
 /// `\w` in a non-Unicode pattern: ASCII letters, digits and underscore. Monaco tests this with `\B` on one
 /// character, which is the same test.
-fn is_word_char(c: char) -> bool {
+pub(crate) fn is_word_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
 
@@ -128,7 +128,7 @@ fn read_regex(value: &Value) -> Result<Regex, String> {
     Regex::new(&units, flags).map_err(|e| e.0)
 }
 
-fn read_optional_regex(object: &Value, key: &str) -> Result<Option<Regex>, String> {
+pub(crate) fn read_optional_regex(object: &Value, key: &str) -> Result<Option<Regex>, String> {
     match object.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(v) => read_regex(v).map(Some),
@@ -260,7 +260,7 @@ impl EnterSupport {
 
 /// `createBracketOrRegExp`'s piece for one bracket text: word boundaries when it is only word characters and
 /// spaces, and every character escaped.
-fn bracket_piece(text: &str) -> String {
+pub(crate) fn bracket_piece(text: &str) -> String {
     let words = !text.is_empty() && text.chars().all(|c| is_word_char(c) || c == ' ');
     let escaped = escape_regexp(text);
     if words {

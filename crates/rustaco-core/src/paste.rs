@@ -130,6 +130,7 @@ fn simple_paste(
                     },
                     tracked_ops: true,
                     force_move: true,
+                    auto_closes: None,
                 })
             } else {
                 Some(replace_plan(sel.range(), text))
@@ -150,6 +151,7 @@ fn replace_plan(range: Range, text: &[u16]) -> CommandPlan {
         after: After::LastEdit,
         tracked_ops: true,
         force_move: false,
+        auto_closes: None,
     }
 }
 
@@ -229,6 +231,7 @@ fn block_paste(
         after: After::LastOpEnd,
         tracked_ops: true,
         force_move: false,
+        auto_closes: None,
     }
 }
 

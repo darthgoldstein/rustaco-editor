@@ -1,46 +1,26 @@
-//! Monaco's indentation for a line break: `languages/autoIndent.js` (`getInheritIndentForLine`,
-//! `getIndentForEnter`), `languages/enterAction.js` (`getEnterAction`), the token contexts of
+//! Monaco's automatic indentation: `languages/autoIndent.js` (`getInheritIndentForLine`, `getIndentForEnter`,
+//! `getIndentActionForType`), `languages/enterAction.js` (`getEnterAction`), the token contexts of
 //! `supports/indentationLineProcessor.js`, and `EnterOperation._enter` of `cursor/cursorTypeEditOperations.js`.
 //!
-//! The model is tokenized on demand, so `isCheapToTokenize` is always true here. Monaco answers it from its
-//! asynchronous tokenization state, and the conformance harness tokenizes the whole model first, which is the
-//! state in which Monaco answers true for every line.
+//! A line is tokenized only where Monaco forces it. Everywhere else the tokens are read as they are, which after an
+//! edit in the same call may be the moved tokens of the old text.
 
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::cursor::{visible_column_from_column, CursorConfig};
 use crate::edit_ops::After;
 use crate::indent::{normalize_indentation, shift_indent, unshift_indent};
 use crate::js_regex::Regex;
-use crate::language_config::{
-    auto_indent, bracket_regex, indent_mask, EnterAction, EnterSupport, IndentAction, IndentRules,
-};
+use crate::language_config::{auto_indent, indent_mask, EnterAction, IndentAction, IndentRules};
+use crate::language_support::LanguageSupport;
 use crate::model::{Edit, TextModel};
-use crate::monarch::{MonarchError, Registry, Token};
+use crate::model_tokens::LineTokenList;
+use crate::monarch::{MonarchError, Registry};
 use crate::position::{Position, Range};
-
-/// `StandardTokenType`: `Other`, `Comment`, `String`, `RegEx`.
-const STD_COMMENT: u8 = 1;
-const STD_STRING: u8 = 2;
-const STD_REGEX: u8 = 3;
-
-/// Monaco's `toStandardTokenType`: the first of `comment`, `string`, `regex` or `regexp` that is a whole word of
-/// the token type, with `\b` word boundaries on `\w` characters.
-pub(crate) fn standard_token_type(token_type: &str) -> u8 {
-    for word in token_type.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
-        match word {
-            "comment" => return STD_COMMENT,
-            "string" => return STD_STRING,
-            "regex" | "regexp" => return STD_REGEX,
-            _ => {}
-        }
-    }
-    0
-}
+use crate::token_theme::{self, Metadata, STD_OTHER};
 
 /// `strings.getLeadingWhitespace`: the leading spaces and tabs.
-fn leading_whitespace(text: &[u16]) -> Vec<u16> {
+pub(crate) fn leading_whitespace(text: &[u16]) -> Vec<u16> {
     text.iter()
         .take_while(|&&u| u == u16::from(b' ') || u == u16::from(b'\t'))
         .copied()
@@ -48,14 +28,14 @@ fn leading_whitespace(text: &[u16]) -> Vec<u16> {
 }
 
 /// `firstNonWhitespaceIndex`: the index of the first character that is not a space or tab, or -1.
-fn first_non_whitespace_index(text: &[u16]) -> i64 {
+pub(crate) fn first_non_whitespace_index(text: &[u16]) -> i64 {
     text.iter()
         .position(|&u| u != u16::from(b' ') && u != u16::from(b'\t'))
         .map_or(-1, |i| i as i64)
 }
 
 /// `/^\s*$/` over UTF-16: JavaScript's whitespace set.
-fn is_blank(text: &[u16]) -> bool {
+pub(crate) fn is_blank(text: &[u16]) -> bool {
     text.iter().all(|&u| is_js_space(u))
 }
 
@@ -72,8 +52,15 @@ fn units(s: &str) -> Vec<u16> {
 pub(crate) struct Tok {
     pub start: usize,
     pub end: usize,
-    pub std: u8,
+    pub meta: Metadata,
     pub language: String,
+}
+
+impl Tok {
+    /// The standard token type.
+    pub fn std(&self) -> u8 {
+        self.meta.std
+    }
 }
 
 /// A line's text with its tokens (`LineTokens`, and `SliceLineTokens` for a slice of one).
@@ -83,26 +70,56 @@ pub(crate) struct Line {
     pub toks: Vec<Tok>,
     /// `getLanguageId(0)` of the line, or of the first token of a slice (`_firstTokenIndex`).
     pub first_language: String,
+    /// Monaco's `BALANCED_BRACKETS` bit of the line's tokens.
+    pub balanced: bool,
 }
 
 /// `createScopedLineTokens`: the run of tokens around an offset that share its language.
-struct Scoped {
-    language: String,
-    first_char: usize,
-    last_char: usize,
+pub(crate) struct Scoped {
+    pub language: String,
+    pub first_char: usize,
+    pub last_char: usize,
 }
 
 impl Line {
-    /// A line from the classic tokens of the model. A line with no tokens gets one empty token, as
-    /// `LineTokens.createEmpty` does.
-    fn from_tokens(text: Vec<u16>, tokens: &[Token], model_language: &str) -> Line {
-        let mut toks = Vec::with_capacity(tokens.len().max(1));
-        for (i, t) in tokens.iter().enumerate() {
-            let end = tokens.get(i + 1).map_or(text.len(), |n| n.offset);
+    /// The tokens of a model's line as the model has them now, without forcing them.
+    pub(crate) fn of_model(
+        model: &mut TextModel,
+        reg: &Registry,
+        line: usize,
+    ) -> Result<Line, String> {
+        let tokens = model
+            .current_line_tokens(reg, line)
+            .map_err(|e: MonarchError| e.to_string())?;
+        let text = model.line_content_units(line).unwrap_or_default();
+        Ok(Line::from_tokens(
+            text,
+            tokens.as_deref(),
+            model.language_id(),
+        ))
+    }
+
+    /// A line from its stored tokens. A line without any is one token of the model's language. Neighbouring tokens
+    /// of equal metadata are one token, as Monaco's tokenizer joins them.
+    pub(crate) fn from_tokens(
+        text: Vec<u16>,
+        list: Option<&LineTokenList>,
+        model_language: &str,
+    ) -> Line {
+        let list = list.filter(|l| !l.blank && !l.tokens.is_empty());
+        let mut toks: Vec<Tok> = Vec::new();
+        for t in list.map_or(&[][..], |l| &l.tokens) {
+            let meta = token_theme::metadata(&t.token_type);
+            if let Some(last) = toks.last_mut() {
+                if last.meta == meta && last.language == t.language {
+                    continue;
+                }
+                last.end = t.offset;
+            }
             toks.push(Tok {
                 start: t.offset,
-                end,
-                std: standard_token_type(&t.token_type),
+                end: text.len(),
+                meta,
                 language: t.language.clone(),
             });
         }
@@ -110,7 +127,7 @@ impl Line {
             toks.push(Tok {
                 start: 0,
                 end: text.len(),
-                std: 0,
+                meta: Metadata::DEFAULT,
                 language: model_language.to_string(),
             });
         }
@@ -119,6 +136,7 @@ impl Line {
             text,
             toks,
             first_language,
+            balanced: list.is_none_or(|l| l.balanced),
         }
     }
 
@@ -129,15 +147,16 @@ impl Line {
             toks: vec![Tok {
                 start: 0,
                 end: 0,
-                std: 0,
+                meta: Metadata::DEFAULT,
                 language: String::new(),
             }],
             first_language: String::new(),
+            balanced: true,
         }
     }
 
     /// `findIndexInTokensArray`: a binary search over the token end offsets, as Monaco runs it.
-    fn find_index(&self, desired: i64) -> usize {
+    pub(crate) fn find_index(&self, desired: i64) -> usize {
         let count = self.toks.len();
         if count <= 1 {
             return 0;
@@ -159,12 +178,12 @@ impl Line {
     }
 
     /// `findTokenIndexAtOffset` and the language of that token.
-    fn language_at(&self, offset: i64) -> String {
+    pub(crate) fn language_at(&self, offset: i64) -> String {
         self.toks[self.find_index(offset)].language.clone()
     }
 
     /// `createScopedLineTokens(lineTokens, offset)`.
-    fn scoped(&self, offset: i64) -> Scoped {
+    pub(crate) fn scoped(&self, offset: i64) -> Scoped {
         let index = self.find_index(offset);
         let language = self.toks[index].language.clone();
         let mut last = index;
@@ -200,7 +219,7 @@ impl Line {
             toks.push(Tok {
                 start: s - start,
                 end: e - start,
-                std: tok.std,
+                meta: tok.meta,
                 language: tok.language.clone(),
             });
         }
@@ -208,7 +227,7 @@ impl Line {
             toks.push(Tok {
                 start: 0,
                 end: 0,
-                std: 0,
+                meta: Metadata::DEFAULT,
                 language: first_language.clone(),
             });
         }
@@ -216,6 +235,7 @@ impl Line {
             text,
             toks,
             first_language,
+            balanced: self.balanced,
         }
     }
 
@@ -225,61 +245,17 @@ impl Line {
     }
 }
 
-/// The language support Enter needs for one language id: its enter rules, its indentation rules and the
-/// pattern of its brackets (`bracketsNew`).
-pub(crate) struct LanguageSupport {
-    enter: Option<EnterSupport>,
-    indent: Option<IndentRules>,
-    brackets: Option<Regex>,
-}
-
-/// The language supports of a registry, built on first use.
-pub(crate) struct Supports<'r> {
-    reg: &'r Registry,
-    cache: HashMap<String, Rc<LanguageSupport>>,
-}
-
-impl<'r> Supports<'r> {
-    fn new(reg: &'r Registry) -> Self {
-        Supports {
-            reg,
-            cache: HashMap::new(),
-        }
-    }
-
-    fn get(&mut self, language: &str) -> Result<Rc<LanguageSupport>, String> {
-        if let Some(s) = self.cache.get(language) {
-            return Ok(s.clone());
-        }
-        let support = match self.reg.conf(language) {
-            None => LanguageSupport {
-                enter: None,
-                indent: None,
-                brackets: None,
-            },
-            Some(conf) => LanguageSupport {
-                enter: EnterSupport::from_conf(conf)?,
-                indent: IndentRules::from_conf(conf)?,
-                brackets: bracket_regex(conf)?,
-            },
-        };
-        let rc = Rc::new(support);
-        self.cache.insert(language.to_string(), rc.clone());
-        Ok(rc)
-    }
-}
-
 /// `IndentationLineProcessor.getProcessedTokens`: the brackets are removed from the string, comment and regex
 /// tokens, each token on its own, with the bracket patterns of the first token's language.
-fn processed(line: &Line, supports: &mut Supports) -> Result<Line, String> {
-    let brackets = supports.get(&line.first_language)?.brackets.clone();
+fn processed(line: &Line, reg: &Registry) -> Result<Line, String> {
+    let support = LanguageSupport::get(reg, &line.first_language)?;
     let mut text = Vec::with_capacity(line.text.len());
     let mut toks = Vec::with_capacity(line.toks.len());
     for tok in &line.toks {
         let mut piece =
             line.text[tok.start.min(line.text.len())..tok.end.min(line.text.len())].to_vec();
-        if matches!(tok.std, STD_COMMENT | STD_STRING | STD_REGEX) {
-            if let Some(re) = &brackets {
+        if tok.std() != STD_OTHER {
+            if let Some(re) = &support.brackets {
                 piece = remove_all(&piece, re);
             }
         }
@@ -288,7 +264,7 @@ fn processed(line: &Line, supports: &mut Supports) -> Result<Line, String> {
         toks.push(Tok {
             start,
             end: text.len(),
-            std: tok.std,
+            meta: tok.meta,
             language: tok.language.clone(),
         });
     }
@@ -296,6 +272,7 @@ fn processed(line: &Line, supports: &mut Supports) -> Result<Line, String> {
         text,
         toks,
         first_language: line.first_language.clone(),
+        balanced: line.balanced,
     })
 }
 
@@ -321,9 +298,8 @@ fn remove_all(input: &[u16], re: &Regex) -> Vec<u16> {
 /// The model, as the indentation code sees it: its tokens, and at most one line replaced by a virtual one
 /// (`createVirtualModelWithModifiedTokensAtLine`).
 pub(crate) struct Doc<'a> {
-    model: &'a mut TextModel,
-    reg: &'a Registry,
-    pub(crate) supports: Supports<'a>,
+    pub(crate) model: &'a mut TextModel,
+    pub(crate) reg: &'a Registry,
     over: Option<(usize, Line)>,
 }
 
@@ -332,19 +308,37 @@ impl<'a> Doc<'a> {
         Doc {
             model,
             reg,
-            supports: Supports::new(reg),
             over: None,
         }
     }
 
-    fn model_line(&mut self, line: usize) -> Result<Line, String> {
-        let text = self.model.line_content_units(line).unwrap_or_default();
-        let tokens = self
-            .model
-            .line_tokens(self.reg, line)
-            .map_err(|e: MonarchError| e.to_string())?;
-        let language = self.model.language_id().to_string();
-        Ok(Line::from_tokens(text, &tokens, &language))
+    /// The support of a language.
+    pub(crate) fn support(&self, language: &str) -> Result<Rc<LanguageSupport>, String> {
+        LanguageSupport::get(self.reg, language)
+    }
+
+    /// `forceTokenization(line)`.
+    pub(crate) fn force(&mut self, line: usize) -> Result<(), String> {
+        self.model
+            .force_tokenization(self.reg, line)
+            .map_err(|e| e.to_string())
+    }
+
+    /// `isCheapToTokenize(line)`.
+    pub(crate) fn is_cheap(&mut self, line: usize) -> Result<bool, String> {
+        self.model
+            .is_cheap_to_tokenize(self.reg, line)
+            .map_err(|e| e.to_string())
+    }
+
+    /// `getLineTokens(line)` of the real model.
+    pub(crate) fn model_line(&mut self, line: usize) -> Result<Line, String> {
+        Line::of_model(self.model, self.reg, line)
+    }
+
+    /// `getLineContent(line)` of the real model.
+    pub(crate) fn model_text(&self, line: usize) -> Vec<u16> {
+        self.model.line_content_units(line).unwrap_or_default()
     }
 
     /// `getLineTokens(line)` of the (virtual) model.
@@ -359,7 +353,10 @@ impl<'a> Doc<'a> {
 
     /// `getLineContent(line)` of the (virtual) model.
     fn text(&mut self, line: usize) -> Result<Vec<u16>, String> {
-        Ok(self.line(line)?.text)
+        Ok(match &self.over {
+            Some((l, tokens)) if *l == line => tokens.text.clone(),
+            _ => self.model_text(line),
+        })
     }
 
     /// `getLanguageIdAtPosition(line, column)` of the real model. Monaco validates the position first, so a
@@ -371,7 +368,7 @@ impl<'a> Doc<'a> {
         Ok(self.model_line(line)?.language_at(column as i64 - 1))
     }
 
-    fn model_language(&self) -> String {
+    pub(crate) fn model_language(&self) -> String {
         self.model.language_id().to_string()
     }
 }
@@ -382,6 +379,7 @@ fn is_language_different_from_line_start(
     line: usize,
     column: usize,
 ) -> Result<bool, String> {
+    doc.force(line)?;
     let tokens = doc.model_line(line)?;
     let scoped = tokens.scoped(column as i64 - 1);
     let starts_at_zero = scoped.first_char == 0;
@@ -400,6 +398,7 @@ struct Contexts {
 fn processed_contexts(doc: &mut Doc, range: Range) -> Result<Contexts, String> {
     let start = range.start;
     // Before the range.
+    doc.force(start.line)?;
     let start_line = doc.model_line(start.line)?;
     let scoped = start_line.scoped(start.column as i64 - 1);
     let before_slice = if is_language_different_from_line_start(doc, start.line, start.column)? {
@@ -409,7 +408,7 @@ fn processed_contexts(doc: &mut Doc, range: Range) -> Result<Contexts, String> {
     } else {
         start_line.slice(0, start.column - 1)
     };
-    let before = processed(&before_slice, &mut doc.supports)?;
+    let before = processed(&before_slice, doc.reg)?;
 
     // After the range.
     let position = if range.is_empty() {
@@ -417,22 +416,24 @@ fn processed_contexts(doc: &mut Doc, range: Range) -> Result<Contexts, String> {
     } else {
         range.end
     };
+    doc.force(position.line)?;
     let end_line = doc.model_line(position.line)?;
     let end_scoped = end_line.scoped(position.column as i64 - 1);
     let after_slice = end_line.slice(position.column - 1, end_scoped.last_char);
-    let after = processed(&after_slice, &mut doc.supports)?;
+    let after = processed(&after_slice, doc.reg)?;
 
     // The previous line, when the language of the range's line starts there and continues from it.
     let previous = if start.line == 1 || scoped.first_char != 0 {
         Line::empty()
     } else {
+        doc.force(start.line - 1)?;
         let prev_line = doc.model_line(start.line - 1)?;
         let prev_scoped = prev_line.scoped(prev_line.text.len() as i64);
         if scoped.language != prev_scoped.language {
             Line::empty()
         } else {
             let slice = prev_line.slice(prev_scoped.first_char, prev_scoped.last_char);
-            processed(&slice, &mut doc.supports)?
+            processed(&slice, doc.reg)?
         }
     };
     Ok(Contexts {
@@ -444,8 +445,12 @@ fn processed_contexts(doc: &mut Doc, range: Range) -> Result<Contexts, String> {
 
 /// `ProcessedIndentRulesSupport`: the rule tests on a line's processed text.
 fn processed_line_text(doc: &mut Doc, line: usize) -> Result<Vec<u16>, String> {
+    // The virtual model has no `forceTokenization`.
+    if doc.over.is_none() {
+        doc.force(line)?;
+    }
     let tokens = doc.line(line)?;
-    Ok(processed(&tokens, &mut doc.supports)?.text)
+    Ok(processed(&tokens, doc.reg)?.text)
 }
 
 fn rules_of(support: &LanguageSupport) -> Result<&IndentRules, String> {
@@ -484,7 +489,7 @@ fn preceding_valid_line(doc: &mut Doc, line: usize, rules: &IndentRules) -> Resu
 }
 
 /// `getInheritIndentForLine(autoIndent, model, lineNumber, honorIntentialIndent)`. The result's `line` is not
-/// needed by the Enter paths, so it is not returned.
+/// needed here, so it is not returned.
 pub(crate) fn inherit_indent_for_line(
     doc: &mut Doc,
     auto_indent_level: u8,
@@ -495,7 +500,7 @@ pub(crate) fn inherit_indent_for_line(
         return Ok(None);
     }
     let model_language = doc.model_language();
-    let support = doc.supports.get(&model_language)?;
+    let support = doc.support(&model_language)?;
     if support.indent.is_none() {
         return Ok(None);
     }
@@ -609,7 +614,7 @@ pub(crate) fn inherit_indent_for_line(
 
 /// The config's `shiftIndent` and `unshiftIndent` (`cursorTypeEditOperations.js`): one level more or less,
 /// computed from the indentation length plus one.
-fn shift(cfg: &CursorConfig, indentation: &[u16]) -> Vec<u16> {
+pub(crate) fn shift(cfg: &CursorConfig, indentation: &[u16]) -> Vec<u16> {
     shift_indent(
         indentation,
         indentation.len() + 1,
@@ -619,7 +624,7 @@ fn shift(cfg: &CursorConfig, indentation: &[u16]) -> Vec<u16> {
     )
 }
 
-fn unshift(cfg: &CursorConfig, indentation: &[u16]) -> Vec<u16> {
+pub(crate) fn unshift(cfg: &CursorConfig, indentation: &[u16]) -> Vec<u16> {
     unshift_indent(
         indentation,
         indentation.len() + 1,
@@ -629,7 +634,7 @@ fn unshift(cfg: &CursorConfig, indentation: &[u16]) -> Vec<u16> {
     )
 }
 
-fn normalize(cfg: &CursorConfig, text: &[u16]) -> Vec<u16> {
+pub(crate) fn normalize(cfg: &CursorConfig, text: &[u16]) -> Vec<u16> {
     normalize_indentation(text, cfg.indent_size, cfg.insert_spaces)
 }
 
@@ -647,10 +652,11 @@ pub(crate) fn indent_for_enter(
         return Ok(None);
     }
     let language = doc.language_at(range.start.line, range.start.column)?;
-    let support = doc.supports.get(&language)?;
+    let support = doc.support(&language)?;
     if support.indent.is_none() {
         return Ok(None);
     }
+    doc.force(range.start.line)?;
     let contexts = processed_contexts(doc, range)?;
     let before_enter_text = contexts.before.text.clone();
     let before_enter_indent = leading_whitespace(&before_enter_text);
@@ -660,7 +666,7 @@ pub(crate) fn indent_for_enter(
     doc.over = Some((range.start.line, contexts.before.clone()));
     let different =
         is_language_different_from_line_start(doc, range.start.line, range.start.column)?;
-    let current_line = doc.model_line(range.start.line)?.text;
+    let current_line = doc.model_text(range.start.line);
     let current_indent = leading_whitespace(&current_line);
     let after_action = inherit_indent_for_line(doc, cfg.auto_indent, range.start.line + 1, true);
     doc.over = None;
@@ -698,6 +704,8 @@ pub(crate) fn indent_for_enter(
 pub(crate) struct EnterResult {
     pub indent_action: IndentAction,
     pub append_text: Vec<u16>,
+    /// `removeText`, as the rule gives it.
+    pub remove_text: usize,
     pub indentation: Vec<u16>,
 }
 
@@ -706,8 +714,9 @@ pub(crate) fn enter_action(
     auto_indent_level: u8,
     range: Range,
 ) -> Result<Option<EnterResult>, String> {
+    doc.force(range.start.line)?;
     let language = doc.language_at(range.start.line, range.start.column)?;
-    let support = doc.supports.get(&language)?;
+    let support = doc.support(&language)?;
     let contexts = processed_contexts(doc, range)?;
     let Some(enter) = support.enter.as_ref() else {
         return Ok(None);
@@ -739,7 +748,7 @@ pub(crate) fn enter_action(
         },
     };
     let remove = remove_text.unwrap_or(0);
-    let line_text = doc.model_line(range.start.line)?.text;
+    let line_text = doc.model_text(range.start.line);
     let mut indentation: Vec<u16> = leading_whitespace(&line_text);
     indentation.truncate(range.start.column.saturating_sub(1));
     if remove > 0 {
@@ -749,6 +758,7 @@ pub(crate) fn enter_action(
     Ok(Some(EnterResult {
         indent_action,
         append_text: append,
+        remove_text: remove,
         indentation,
     }))
 }
@@ -796,14 +806,13 @@ pub(crate) fn enter_plan(
     if cfg.auto_indent == auto_indent::NONE {
         return Ok(type_command(range, &[newline]));
     }
-    let line_text = doc.model_line(range.start.line)?.text;
+    let line_text = doc.model_text(range.start.line);
     let indentation_before_caret = {
         let mut v = leading_whitespace(&line_text);
         v.truncate(range.start.column.saturating_sub(1));
         v
     };
-    // Monaco's `isCheapToTokenize`: see the module comment.
-    if cfg.auto_indent == auto_indent::KEEP {
+    if cfg.auto_indent == auto_indent::KEEP || !doc.is_cheap(range.start.line)? {
         let mut text = vec![newline];
         text.extend(normalize(cfg, &indentation_before_caret));
         return Ok(type_command(range, &text));
@@ -844,11 +853,11 @@ pub(crate) fn enter_plan(
             let mut range = range;
             let old_end_column = range.end.column;
             let old_end_view_column = visible_column_from_column(
-                &doc.model_line(range.end.line)?.text,
+                &doc.model_text(range.end.line),
                 range.end.column,
                 cfg.tab_size,
             );
-            let end_text = doc.model_line(range.end.line)?.text;
+            let end_text = doc.model_text(range.end.line);
             let first_non_whitespace = first_non_whitespace_index(&end_text);
             let new_end_column = if first_non_whitespace >= 0 {
                 range.end.column.max(first_non_whitespace as usize + 1)
@@ -879,12 +888,54 @@ pub(crate) fn enter_plan(
     Ok(type_command(range, &text))
 }
 
-/// The registry Enter uses when the editor has no other: the bundled Monarch languages, parsed once per thread.
-pub(crate) fn bundled_registry() -> Rc<Registry> {
-    thread_local! {
-        static BUNDLED: Rc<Registry> = Rc::new(
-            Registry::bundled().expect("the bundled language definitions parse"),
-        );
+/// `getIndentActionForType`: the indentation of the line after `ch` is typed over `range`, or `None` when typing it
+/// changes nothing about the indentation.
+pub(crate) fn indent_action_for_type(
+    doc: &mut Doc,
+    cfg: &CursorConfig,
+    range: Range,
+    ch: &[u16],
+) -> Result<Option<Vec<u16>>, String> {
+    if cfg.auto_indent < auto_indent::FULL
+        || is_language_different_from_line_start(doc, range.start.line, range.start.column)?
+    {
+        return Ok(None);
     }
-    BUNDLED.with(|r| r.clone())
+    let language = doc.language_at(range.start.line, range.start.column)?;
+    let support = doc.support(&language)?;
+    let Some(rules) = &support.indent else {
+        return Ok(None);
+    };
+    let contexts = processed_contexts(doc, range)?;
+    let around = [contexts.before.content(), contexts.after.content()].concat();
+    let around_with_ch = [contexts.before.content(), ch, contexts.after.content()].concat();
+    if !rules.should_decrease(&around) && rules.should_decrease(&around_with_ch) {
+        let inherited = inherit_indent_for_line(doc, cfg.auto_indent, range.start.line, false)?;
+        return Ok(inherited.map(|r| {
+            if r.indent {
+                r.indentation
+            } else {
+                unshift(cfg, &r.indentation)
+            }
+        }));
+    }
+    if !range.is_empty() || range.start.line == 1 {
+        return Ok(None);
+    }
+    let previous = doc.model_text(range.start.line - 1);
+    if !rules.should_indent_next_line(&previous) || !rules.should_increase(&around_with_ch) {
+        return Ok(None);
+    }
+    let Some(inherited) = inherit_indent_for_line(doc, cfg.auto_indent, range.start.line, false)?
+    else {
+        return Ok(None);
+    };
+    // An indentation that is not the inferred one was changed on purpose, and stays.
+    let actual = leading_whitespace(&doc.model_text(range.start.line));
+    let model_support = doc.support(&doc.model_language())?;
+    let opens = model_support.pairs.open_by_end(ch).next().is_some();
+    if shift(cfg, &inherited.indentation) == actual && opens && is_blank(&around) {
+        return Ok(Some(inherited.indentation));
+    }
+    Ok(None)
 }

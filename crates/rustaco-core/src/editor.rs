@@ -1,24 +1,43 @@
 //! Editor state: a text model plus its cursors, with the commands a code editor issues (typing,
 //! deleting, cursor movement, undo/redo).
 
-use crate::auto_indent;
+use crate::auto_indent::Doc;
 use crate::column_select::{self, ColumnMove, ColumnSelectData, ColumnSelection};
-use crate::cursor::{run_command, CursorConfig, CursorState, Cursors};
+use crate::cursor::{
+    run_command, AutoClose, AutoCloseEdit, AutoSurround, CursorConfig, CursorState, Cursors,
+};
 use crate::cursor_move::{self, CursorMoveArgs};
+use crate::decorations::{DecorationOptions, NewDecoration};
 use crate::edit_ops::{self, After, CommandPlan};
+use crate::grapheme::next_grapheme_length;
 use crate::indent;
 use crate::model::{
-    map_through, units, units_to_string, ContentChange, Edit, EditError, Eol, HistoryResult,
-    TextModel,
+    map_through, units, ContentChange, Edit, EditError, Eol, HistoryResult, TextModel,
 };
+use crate::monarch::bundled_registry;
 use crate::paste;
 use crate::position::{Position, Range, Selection};
-use crate::tracking::TrackedRange;
+use crate::tracking::{Stickiness, TrackedRange};
+use crate::typing::{self, TypeOperation};
 
 pub use crate::cursor::Command;
 
 /// Cursor movement commands. Same as `cursor::Command`, which covers every command ported so far.
 pub type Movement = Command;
+
+/// `AutoClosedAction`: the closing texts that one operation inserted, and the ranges from their opening texts to
+/// their ends, as decorations that follow the edits.
+#[derive(Debug, Clone)]
+struct AutoClosed {
+    characters: Vec<u64>,
+    enclosing: Vec<u64>,
+}
+
+/// What `CommandExecutor.executeCommands` gave: the changes, and each auto-closed text with its enclosing range.
+struct Executed {
+    changes: Vec<ContentChange>,
+    auto_closed: Vec<(Range, Range)>,
+}
 
 #[derive(Debug, Clone)]
 pub struct Editor {
@@ -38,6 +57,8 @@ pub struct Editor {
     /// Monaco's `_columnSelectData`: the rectangle the last column selection covers. Any change of the cursors
     /// clears it, but a whole-document replacement does not.
     column_select: Option<ColumnSelectData>,
+    /// Monaco's `_autoClosedActions`: the closing characters that typing may skip and deleting may take along.
+    auto_closed: Vec<AutoClosed>,
 }
 
 impl Editor {
@@ -54,6 +75,7 @@ impl Editor {
             read_only: false,
             prev_op: edit_ops::OpType::Other,
             column_select: None,
+            auto_closed: Vec::new(),
             attached: false,
             attached_uri: None,
             model_changes: Vec::new(),
@@ -72,6 +94,7 @@ impl Editor {
             self.cursors = Cursors::default();
             self.prev_op = edit_ops::OpType::Other;
             self.column_select = None;
+            self.dispose_auto_closed();
             self.model.on_before_attached();
         }
     }
@@ -80,6 +103,7 @@ impl Editor {
     pub fn detach_model(&mut self) {
         if self.attached {
             self.attached = false;
+            self.dispose_auto_closed();
             self.model_changes.push((self.attached_uri.take(), None));
             self.model.on_before_detached();
         }
@@ -171,6 +195,8 @@ impl Editor {
     pub fn set_value_units(&mut self, text: &[u16]) -> ContentChange {
         self.cursors = Cursors::default();
         self.prev_op = edit_ops::OpType::Other;
+        // The model drops every decoration, and with them the auto-closed characters.
+        self.auto_closed.clear();
         self.model.set_value_units(text)
     }
 
@@ -179,6 +205,7 @@ impl Editor {
     pub fn set_selections(&mut self, selections: &[Selection]) {
         if selections.is_empty() {
             self.cursors = Cursors::default();
+            self.validate_auto_closed();
             return;
         }
         let states: Vec<CursorState> = selections
@@ -196,58 +223,82 @@ impl Editor {
 
     /// `type_text` for UTF-16 code units, which keeps lone surrogates intact.
     pub fn type_units(&mut self, text: &[u16]) -> Result<Vec<ContentChange>, EditError> {
+        self.ensure_writable()?;
         // Monaco's `typeWithoutInterceptors`: one operation, typed as a whole.
-        let commands = edit_ops::replace_commands(&self.cursors.selections(), text);
-        let op = edit_ops::typing_operation(&units_to_string(text), self.prev_op);
-        let push_before = edit_ops::should_push_between(self.prev_op, op);
-        self.execute_with_undo_stop(commands, op, push_before)
+        let operation =
+            typing::type_without_interceptors(self.prev_op, &self.cursors.selections(), text);
+        let mut changes = Vec::new();
+        let result = self.execute_operation(operation, &mut changes);
+        self.validate_auto_closed();
+        result.map(|()| changes)
     }
 
-    /// Types `text` as a keyboard `type` does: one code point at a time, so each character is its own edit,
-    /// and a line break is Monaco's Enter. A plain character coalesces into the current undo step, and
-    /// whitespace starts a new one. Monaco's typing interceptors are not ported; their settings are fixed to
-    /// switch them off.
+    /// Types `text` as a keyboard `type` does: one grapheme cluster at a time. Each one goes through Monaco's
+    /// typing interceptors (`typing.rs`), so it may indent, close a bracket, surround a selection or skip a
+    /// closing character.
     pub fn type_keyboard(&mut self, text: &str) -> Result<Vec<ContentChange>, EditError> {
         self.type_keyboard_units(&units(text))
     }
 
     /// `type_keyboard` for UTF-16 code units.
     pub fn type_keyboard_units(&mut self, text: &[u16]) -> Result<Vec<ContentChange>, EditError> {
+        self.ensure_writable()?;
         let mut changes = Vec::new();
+        let result = self.type_clusters(text, &mut changes);
+        self.validate_auto_closed();
+        result.map(|()| changes)
+    }
+
+    fn type_clusters(
+        &mut self,
+        text: &[u16],
+        changes: &mut Vec<ContentChange>,
+    ) -> Result<(), EditError> {
+        let registry = bundled_registry();
+        let config = self.config.clone();
+        // Monaco has tokenized the whole document in the background by the time a key is typed. It does not catch
+        // up between the characters of one call, so with several characters the tokens are made now.
+        self.model.assume_background_complete();
+        let first = next_grapheme_length(text, 0);
+        if first < text.len() {
+            self.model
+                .force_tokenization(&registry, self.model.line_count())
+                .map_err(|e| EditError::Language(e.to_string()))?;
+        }
         let mut offset = 0;
         while offset < text.len() {
-            let len = if (0xD800..=0xDBFF).contains(&text[offset])
-                && offset + 1 < text.len()
-                && (0xDC00..=0xDFFF).contains(&text[offset + 1])
-            {
-                2
-            } else {
-                1
-            };
-            let ch = &text[offset..offset + len];
-            // A line break is Monaco's `EnterOperation`, which always starts an undo stop.
-            if ch == [0x000A] {
-                let plans = self.enter_plans()?;
-                self.ensure_writable()?;
-                self.model.push_stack_element();
-                changes.extend(self.execute_commands(plans, true)?);
-                self.prev_op = edit_ops::OpType::TypingOther;
-            } else {
-                let commands = edit_ops::replace_commands(&self.cursors.selections(), ch);
-                let op = edit_ops::typing_operation(&units_to_string(ch), self.prev_op);
-                let push_before = edit_ops::should_push_between(self.prev_op, op);
-                changes.extend(self.execute_with_undo_stop(commands, op, push_before)?);
-            }
+            let len = next_grapheme_length(text, offset);
+            let selections = self.cursors.selections();
+            let auto_closed = self.auto_closed_characters();
+            let operation = typing::type_with_interceptors(
+                &mut Doc::new(&mut self.model, &registry),
+                &config,
+                self.prev_op,
+                &selections,
+                &auto_closed,
+                &text[offset..offset + len],
+            )
+            .map_err(EditError::Language)?;
+            self.execute_operation(operation, changes)?;
             offset += len;
         }
-        Ok(changes)
+        Ok(())
     }
 
     /// Deletes the selected text, or the character before each caret, as Monaco's `deleteLeft` does.
     pub fn delete_left(&mut self) -> Result<Vec<ContentChange>, EditError> {
         self.ensure_writable()?;
-        let commands =
-            edit_ops::delete_left_commands(&self.model, &self.config, &self.cursors.selections());
+        let registry = bundled_registry();
+        let selections = self.cursors.selections();
+        let auto_closed = self.auto_closed_characters();
+        let doc = Doc::new(&mut self.model, &registry);
+        if typing::is_auto_closing_pair_delete(&doc, &self.config, &selections, &auto_closed)
+            .map_err(EditError::Language)?
+        {
+            let commands = typing::auto_closing_pair_delete(&selections);
+            return self.execute_with_undo_stop(commands, edit_ops::OpType::DeletingLeft, true);
+        }
+        let commands = edit_ops::delete_left_commands(&self.model, &self.config, &selections);
         let push_before = self.prev_op != edit_ops::OpType::DeletingLeft || spans_lines(&commands);
         self.execute_with_undo_stop(commands, edit_ops::OpType::DeletingLeft, push_before)
     }
@@ -261,8 +312,8 @@ impl Editor {
         self.execute_with_undo_stop(commands, edit_ops::OpType::DeletingRight, push_before)
     }
 
-    /// Runs one typing or deleting operation as Monaco's `_executeEditOperation` does: an undo stop goes first
-    /// when `push_before`, the edit merges into the open undo step, and `op` is recorded for the next keystroke.
+    /// Runs one deleting operation: an undo stop goes first when `push_before`, and `op` is recorded for the next
+    /// keystroke.
     fn execute_with_undo_stop(
         &mut self,
         commands: Vec<Option<Edit>>,
@@ -270,18 +321,146 @@ impl Editor {
         push_before: bool,
     ) -> Result<Vec<ContentChange>, EditError> {
         self.ensure_writable()?;
-        if push_before {
+        let operation = TypeOperation {
+            plans: commands
+                .into_iter()
+                .map(|c| c.map(CommandPlan::replace))
+                .collect(),
+            op,
+            push_before,
+            push_after: false,
+            follow_up: None,
+        };
+        let mut changes = Vec::new();
+        let result = self.execute_operation(operation, &mut changes);
+        self.validate_auto_closed();
+        result.map(|()| changes)
+    }
+
+    /// Monaco's `_executeEditOperation`. The kind of the operation is recorded only when its commands ran.
+    fn execute_operation(
+        &mut self,
+        operation: TypeOperation,
+        changes: &mut Vec<ContentChange>,
+    ) -> Result<(), EditError> {
+        if operation.push_before {
             self.model.push_stack_element();
         }
-        let changes = self.execute_replace_commands(commands, true)?;
-        self.prev_op = op;
-        Ok(changes)
+        let executed = self.run_commands(operation.plans, true)?;
+        let ran = executed.is_some();
+        if let Some(executed) = executed {
+            changes.extend(executed.changes);
+            self.push_auto_closed(&executed.auto_closed);
+            self.prev_op = operation.op;
+        }
+        if operation.push_after {
+            self.model.push_stack_element();
+        }
+        if let Some(follow_up) = operation.follow_up.filter(|_| ran) {
+            let next = follow_up.operation(&self.model, &self.cursors.selections());
+            if let Some(next) = next {
+                self.execute_operation(next, changes)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Monaco's `_pushAutoClosedAction`.
+    fn push_auto_closed(&mut self, ranges: &[(Range, Range)]) {
+        if ranges.is_empty() {
+            return;
+        }
+        let options = |description: &str, class: Option<&str>| DecorationOptions {
+            description: Some(description.to_string()),
+            inline_class_name: class.map(str::to_string),
+            stickiness: Stickiness::NeverGrowsWhenTypingAtEdges,
+            ..DecorationOptions::default()
+        };
+        let mut add = |ranges: Vec<Range>, options: DecorationOptions| {
+            let new: Vec<NewDecoration> = ranges
+                .into_iter()
+                .map(|range| NewDecoration {
+                    range,
+                    options: options.clone(),
+                })
+                .collect();
+            self.model.delta_decorations(0, &[], &new)
+        };
+        let characters = add(
+            ranges.iter().map(|r| r.0).collect(),
+            options("auto-closed-character", Some("auto-closed-character")),
+        );
+        let enclosing = add(
+            ranges.iter().map(|r| r.1).collect(),
+            options("auto-closed-enclosing", None),
+        );
+        self.auto_closed.push(AutoClosed {
+            characters,
+            enclosing,
+        });
+    }
+
+    /// Monaco's `getAutoClosedCharacters`.
+    fn auto_closed_characters(&self) -> Vec<Range> {
+        self.auto_closed
+            .iter()
+            .flat_map(|a| &a.characters)
+            .filter_map(|id| self.model.decoration_range(*id))
+            .collect()
+    }
+
+    /// Monaco's `_validateAutoClosedActions`: an action goes when a cursor leaves its enclosing range, or that range
+    /// spans lines.
+    fn validate_auto_closed(&mut self) {
+        if self.auto_closed.is_empty() {
+            return;
+        }
+        let mut selections: Vec<Range> = self
+            .cursors
+            .selections()
+            .iter()
+            .map(|s| s.range())
+            .collect();
+        selections.sort_by_key(|r| (r.start, r.end));
+        let model = &self.model;
+        let is_valid = |action: &AutoClosed| {
+            let mut enclosing: Vec<Range> = action
+                .enclosing
+                .iter()
+                .filter_map(|id| model.decoration_range(*id))
+                .collect();
+            enclosing.sort_by_key(|r| (r.start, r.end));
+            enclosing.iter().all(|r| r.start.line == r.end.line)
+                && selections.len() <= enclosing.len()
+                && selections
+                    .iter()
+                    .zip(&enclosing)
+                    .all(|(s, e)| e.start < s.start && s.end < e.end)
+        };
+        let (valid, invalid) = std::mem::take(&mut self.auto_closed)
+            .into_iter()
+            .partition(is_valid);
+        self.auto_closed = valid;
+        self.remove_auto_closed(invalid);
+    }
+
+    fn remove_auto_closed(&mut self, actions: Vec<AutoClosed>) {
+        for action in actions {
+            self.model.delta_decorations(0, &action.characters, &[]);
+            self.model.delta_decorations(0, &action.enclosing, &[]);
+        }
+    }
+
+    fn dispose_auto_closed(&mut self) {
+        let actions = std::mem::take(&mut self.auto_closed);
+        self.remove_auto_closed(actions);
     }
 
     /// Sets the cursors. Any change of the cursors ends the column selection, as Monaco's `setStates` does.
     fn set_cursor_states(&mut self, states: &[CursorState]) {
         self.column_select = None;
         self.cursors.set_states(&self.model, &self.config, states);
+        self.validate_auto_closed();
     }
 
     /// Monaco's `ColumnSelectCommand`: a keyboard column move, which pushes an undo stop first.
@@ -370,48 +549,61 @@ impl Editor {
         self.model_mut().set_language_id(language_id)
     }
 
-    /// Monaco's `EnterOperation.getEdits` for a line break: `_enter` for each cursor, with the bundled language
-    /// configurations and the editor's `autoIndent`.
-    fn enter_plans(&mut self) -> Result<Vec<Option<CommandPlan>>, EditError> {
-        let registry = auto_indent::bundled_registry();
-        let config = self.config.clone();
-        let selections = self.cursors.selections();
-        let mut doc = auto_indent::Doc::new(&mut self.model, &registry);
-        let mut plans = Vec::with_capacity(selections.len());
-        for selection in selections {
-            let plan = auto_indent::enter_plan(&mut doc, &config, selection.range())
-                .map_err(EditError::Language)?;
-            plans.push(Some(CommandPlan {
-                edits: vec![plan.edit],
-                after: plan.after,
-                tracked_ops: true,
-                force_move: false,
-            }));
-        }
-        Ok(plans)
+    /// Monaco's `autoClosingBrackets` option.
+    pub fn set_auto_closing_brackets(&mut self, value: AutoClose) {
+        self.config.auto_closing_brackets = value;
     }
 
-    /// Runs one `ReplaceCommand` per cursor (`None` for a cursor with nothing to do), as `execute_commands`.
-    fn execute_replace_commands(
-        &mut self,
-        commands: Vec<Option<Edit>>,
-        coalesce: bool,
-    ) -> Result<Vec<ContentChange>, EditError> {
-        let plans = commands
-            .into_iter()
-            .map(|c| c.map(CommandPlan::replace))
-            .collect();
-        self.execute_commands(plans, coalesce)
+    /// Monaco's `autoClosingComments` option.
+    pub fn set_auto_closing_comments(&mut self, value: AutoClose) {
+        self.config.auto_closing_comments = value;
     }
 
-    /// Monaco's `CommandExecutor`. The operations of every command form one batch, and each command's cursor is
-    /// its major identifier. Overlapping commands are resolved by the loser rule. A command then places its
-    /// cursor at the end of its first inserted text, or where its selection, tracked through the batch, ends up.
+    /// Monaco's `autoClosingQuotes` option.
+    pub fn set_auto_closing_quotes(&mut self, value: AutoClose) {
+        self.config.auto_closing_quotes = value;
+    }
+
+    /// Monaco's `autoClosingDelete` option.
+    pub fn set_auto_closing_delete(&mut self, value: AutoCloseEdit) {
+        self.config.auto_closing_delete = value;
+    }
+
+    /// Monaco's `autoClosingOvertype` option.
+    pub fn set_auto_closing_overtype(&mut self, value: AutoCloseEdit) {
+        self.config.auto_closing_overtype = value;
+    }
+
+    /// Monaco's `autoSurround` option.
+    pub fn set_auto_surround(&mut self, value: AutoSurround) {
+        self.config.auto_surround = value;
+    }
+
+    /// Monaco's `useTabStops` option.
+    pub fn set_use_tab_stops(&mut self, value: bool) {
+        self.config.use_tab_stops = value;
+    }
+
+    /// Runs commands outside of a typing operation, and answers their changes.
     fn execute_commands(
         &mut self,
         plans: Vec<Option<CommandPlan>>,
         coalesce: bool,
     ) -> Result<Vec<ContentChange>, EditError> {
+        let executed = self.run_commands(plans, coalesce)?;
+        self.validate_auto_closed();
+        Ok(executed.map_or(Vec::new(), |e| e.changes))
+    }
+
+    /// Monaco's `CommandExecutor`. The operations of every command form one batch, and each command's cursor is
+    /// its major identifier. Overlapping commands are resolved by the loser rule. A command then places its
+    /// cursor at the end of its first inserted text, or where its selection, tracked through the batch, ends up.
+    /// `None` when Monaco answers null: there is nothing to do, or the first cursor loses.
+    fn run_commands(
+        &mut self,
+        plans: Vec<Option<CommandPlan>>,
+        coalesce: bool,
+    ) -> Result<Option<Executed>, EditError> {
         self.ensure_writable()?;
         let before = self.cursors.selections();
         // A batch with a tracked operation is not reduced, as `PieceTreeTextBuffer.applyEdits` checks `_isTracked`.
@@ -425,20 +617,20 @@ impl Editor {
             .filter(|(_, e)| !(e.range.is_empty() && e.text.is_empty()))
             .collect();
         if raw.is_empty() {
-            return Ok(Vec::new());
+            return Ok(None);
         }
         let keyed: Vec<(usize, Range)> = raw.iter().map(|(i, e)| (*i, e.range)).collect();
         let losers = edit_ops::loser_cursors(&keyed);
         // Monaco ignores every command when the first cursor would lose.
         if losers.contains(&0) {
-            return Ok(Vec::new());
+            return Ok(None);
         }
         let kept: Vec<(usize, Edit)> = raw
             .into_iter()
             .filter(|(i, _)| !losers.contains(i))
             .collect();
         if kept.is_empty() {
-            return Ok(Vec::new());
+            return Ok(None);
         }
         // `trackSelection` runs before the batch is applied, on the document as it is now.
         let mut tracked: Vec<Option<TrackedRange>> = vec![None; plans.len()];
@@ -493,39 +685,48 @@ impl Editor {
             }
         }
 
-        let mut after = before.clone();
-        let mut placed = vec![false; before.len()];
+        // The end of each inserted text, per command and in the order of its operations (`inverseEditOperations`).
+        let mut inserted: Vec<Vec<Position>> = vec![Vec::new(); before.len()];
         for (k, (cursor, edit)) in kept.iter().enumerate() {
-            let plan = plans[*cursor]
-                .as_ref()
-                .expect("a kept operation belongs to a command");
-            // The first operation of a cursor decides its state, as `inverseEditOperations[0]` does. The last
-            // one decides it for `LastOpEnd`, so that case keeps overwriting.
-            let last_op = matches!(plan.after, After::LastOpEnd);
-            if placed[*cursor] && !last_op {
+            let end = ends[k].unwrap_or_else(|| map_through(edit.range.end, &changes));
+            inserted[*cursor].push(end);
+        }
+        let mut after = before.clone();
+        let mut auto_closed = Vec::new();
+        for (cursor, plan) in plans.iter().enumerate() {
+            let (Some(plan), Some(&first), Some(&last)) =
+                (plan, inserted[cursor].first(), inserted[cursor].last())
+            else {
                 continue;
+            };
+            if let Some((open, close)) = plan.auto_closes {
+                let from = |length: usize| Position::new(last.line, last.column - length);
+                auto_closed.push((
+                    Range::new(from(close), last),
+                    Range::new(from(open + close), last),
+                ));
             }
-            placed[*cursor] = true;
-            after[*cursor] = match plan.after {
-                After::LastEdit | After::LastOpEnd => {
-                    let end = ends[k].unwrap_or_else(|| map_through(edit.range.end, &changes));
-                    Selection::caret(end)
-                }
+            after[cursor] = match plan.after {
+                After::LastEdit => Selection::caret(first),
+                After::LastOpEnd => Selection::caret(last),
                 After::Offset {
                     line_delta,
                     column_delta,
                 } => {
-                    let end = ends[k].unwrap_or_else(|| map_through(edit.range.end, &changes));
-                    let line = (end.line as i64 + line_delta).max(1) as usize;
-                    let column = (end.column as i64 + column_delta).max(1) as usize;
+                    let line = (first.line as i64 + line_delta).max(1) as usize;
+                    let column = (first.column as i64 + column_delta).max(1) as usize;
                     Selection::caret(self.model.validate_position(Position { line, column }))
                 }
+                After::Surround { close_len } => Selection {
+                    anchor: first,
+                    active: Position::new(last.line, last.column - close_len),
+                },
                 After::Tracked {
                     selection,
                     stays_put,
                     ..
                 } => {
-                    let t = tracked[*cursor].expect("a tracked command has a tracked range");
+                    let t = tracked[cursor].expect("a tracked command has a tracked range");
                     let ltr = selection.anchor <= selection.active;
                     tracked_selection(&self.model, t, ltr, selection, stays_put)
                 }
@@ -541,24 +742,40 @@ impl Editor {
             .into_iter()
             .map(CursorState::from_selection)
             .collect();
-        self.set_cursor_states(&states);
+        // `_interpretCommandResult`: the auto-closed characters are not looked at before the whole edit is done.
+        self.column_select = None;
+        self.cursors.set_states(&self.model, &self.config, &states);
         self.model.set_cursor_after(&self.cursors.selections());
-        Ok(changes)
+        Ok(Some(Executed {
+            changes,
+            auto_closed,
+        }))
     }
 
     /// Monaco's Tab command (`CoreEditingCommands.Tab`): a caret gets its indentation, and a selection is
     /// replaced or indented. Undo stops are pushed before and after, so the command is its own undo step.
     pub fn tab(&mut self) -> Result<Vec<ContentChange>, EditError> {
         self.ensure_writable()?;
-        let plans = indent::tab_plans(&self.model, &self.config, &self.cursors.selections());
+        let plans = self.indent_plans(indent::tab_plans)?;
         self.execute_between_undo_stops(plans)
     }
 
     /// Monaco's Outdent command (`CoreEditingCommands.Outdent`), with the same undo stops as `tab`.
     pub fn outdent(&mut self) -> Result<Vec<ContentChange>, EditError> {
         self.ensure_writable()?;
-        let plans = indent::outdent_plans(&self.model, &self.config, &self.cursors.selections());
+        let plans = self.indent_plans(indent::outdent_plans)?;
         self.execute_between_undo_stops(plans)
+    }
+
+    fn indent_plans(
+        &mut self,
+        plans: fn(&mut Doc, &CursorConfig, &[Selection]) -> indent::Plans,
+    ) -> Result<Vec<Option<CommandPlan>>, EditError> {
+        let registry = bundled_registry();
+        self.model.assume_background_complete();
+        let selections = self.cursors.selections();
+        let mut doc = Doc::new(&mut self.model, &registry);
+        plans(&mut doc, &self.config, &selections).map_err(EditError::Language)
     }
 
     /// Monaco's `paste` (`Cursor.paste`): the text is pasted at each cursor, with undo stops before and after.

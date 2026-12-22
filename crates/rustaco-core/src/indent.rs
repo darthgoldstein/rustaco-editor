@@ -6,12 +6,10 @@
 //!   without tab stops.
 //! - `common/core/cursorColumns.js` (tab stops) and `common/core/misc/indentation.js` (`normalizeIndentation`).
 //!
-//! Not ported: Monaco's `getEnterAction`, which reads the language's enter rules. It matters for a line whose
-//! indentation is not aligned to the indent size, and for the indentation a Tab on a blank line inherits from
-//! the line above. With `autoIndent` none the good-indent lookup finds nothing, and the conformance language has
-//! no enter rules, so both lookups find nothing and are left out. A language with enter rules needs this module
-//! extended before it is faithful.
+//! Both read the language's enter rules: `ShiftCommand` for a line that is not on an indent stop, and Tab for the
+//! indentation of a blank line, which it takes from the lines above.
 
+use crate::auto_indent::{self, enter_action, inherit_indent_for_line, is_blank, Doc};
 use crate::cursor::{next_render_tab_stop, visible_column_from_column, CursorConfig};
 use crate::edit_ops::{After, CommandPlan};
 use crate::model::{first_non_whitespace, Edit, TextModel};
@@ -117,13 +115,44 @@ fn line_units(model: &TextModel, line: usize) -> Vec<u16> {
     model.line_content_units(line).unwrap_or_default()
 }
 
+/// The commands of an indentation operation, one per selection.
+pub(crate) type Plans = Result<Vec<Option<CommandPlan>>, String>;
+
+/// The spaces that an enter rule leaves in front of the text of `line`, as ` * ` does in a comment. They are not
+/// part of the indentation. `previous` is what the line before had.
+fn extra_spaces(
+    doc: &mut Doc,
+    config: &CursorConfig,
+    line: usize,
+    previous: usize,
+) -> Result<usize, String> {
+    if !doc.is_cheap(line - 1)? {
+        return Ok(0);
+    }
+    let end = Position::new(line - 1, doc.model_text(line - 1).len() + 1);
+    let Some(action) = enter_action(doc, config.auto_indent, Range::new(end, end))? else {
+        return Ok(0);
+    };
+    let appended = action
+        .append_text
+        .iter()
+        .take_while(|&&u| u == SPACE)
+        .count();
+    let extra = if previous < config.indent_size {
+        (previous + appended).min(config.indent_size)
+    } else {
+        previous
+    };
+    Ok(extra.saturating_sub(action.remove_text))
+}
+
 /// Monaco's `ShiftCommand`: the edits that indent (or, with `is_unshift`, outdent) the lines of `selection`.
 pub(crate) fn shift_command(
-    model: &TextModel,
+    doc: &mut Doc,
     config: &CursorConfig,
     selection: Selection,
     is_unshift: bool,
-) -> CommandPlan {
+) -> Result<CommandPlan, String> {
     let range = selection.range();
     let start_line = range.start.line;
     let mut end_line = range.end.line;
@@ -154,9 +183,11 @@ pub(crate) fn shift_command(
     let use_last_edit;
 
     if config.use_tab_stops {
-        use_last_edit = empty && first_non_whitespace(&line_units(model, start_line)).is_none();
+        use_last_edit = empty && is_blank(&doc.model_text(start_line));
+        let mut extra = 0;
         for line_number in start_line..=end_line {
-            let text = line_units(model, line_number);
+            let previous_extra = std::mem::take(&mut extra);
+            let text = doc.model_text(line_number);
             let indentation_end = first_non_whitespace(&text);
             if is_unshift && (text.is_empty() || indentation_end == Some(0)) {
                 continue;
@@ -165,9 +196,17 @@ pub(crate) fn shift_command(
                 continue;
             }
             // The entire line is whitespace: the indentation runs to the end of the line.
-            let end_index = indentation_end.unwrap_or(text.len());
-            // Monaco also re-aligns a line that is not on an indent stop when an enter rule expects it. The
-            // enter rules are not ported, so that branch never changes anything here.
+            let mut end_index = indentation_end.unwrap_or(text.len());
+            let visible = visible_column_from_column(&text, end_index + 1, tab);
+            if line_number > 1 && visible % indent as i64 != 0 {
+                extra = extra_spaces(doc, config, line_number, previous_extra)?;
+                for _ in 0..extra {
+                    if end_index == 0 || text[end_index - 1] != SPACE {
+                        break;
+                    }
+                    end_index -= 1;
+                }
+            }
             if is_unshift && end_index == 0 {
                 continue;
             }
@@ -189,14 +228,14 @@ pub(crate) fn shift_command(
             }
         }
     } else {
-        use_last_edit = !is_unshift && empty && line_units(model, start_line).is_empty();
+        use_last_edit = !is_unshift && empty && doc.model_text(start_line).is_empty();
         let one_indent: Vec<u16> = if spaces {
             vec![SPACE; indent]
         } else {
             vec![TAB]
         };
         for line_number in start_line..=end_line {
-            let text = line_units(model, line_number);
+            let text = doc.model_text(line_number);
             let indentation_end = first_non_whitespace(&text);
             if is_unshift && (text.is_empty() || indentation_end == Some(0)) {
                 continue;
@@ -240,52 +279,85 @@ pub(crate) fn shift_command(
     } else {
         After::Tracked {
             selection,
-            stickiness: tracked_stickiness(model, selection),
+            stickiness: tracked_stickiness(doc.model, selection),
             stays_put: starts_stay_put,
         }
     };
-    CommandPlan {
+    Ok(CommandPlan {
         edits,
         after,
         tracked_ops: use_last_edit,
         force_move: false,
-    }
+        auto_closes: None,
+    })
 }
 
-/// Monaco's `TypeOperations.tab` for one selection (`TabOperation.getCommands`). A Tab on a blank line sets the
-/// line to one indent level, when the good indent for the line finds nothing, which is always the case here (see
-/// the module notes). Otherwise it inserts spaces to the next indent stop, and a multi-line selection is indented.
-fn tab_command(model: &TextModel, config: &CursorConfig, selection: Selection) -> CommandPlan {
+/// `TabOperation._goodIndentForLine`: the indentation that the lines above give a blank line, or nothing.
+fn good_indent(doc: &mut Doc, config: &CursorConfig, line: usize) -> Result<Vec<u16>, String> {
+    if let Some(inherited) = inherit_indent_for_line(doc, config.auto_indent, line, false)? {
+        return Ok(if inherited.indent {
+            auto_indent::shift(config, &inherited.indentation)
+        } else {
+            inherited.indentation
+        });
+    }
+    let above = (1..line)
+        .rev()
+        .map(|l| Position::new(l, doc.model_text(l).len() + 1))
+        .find(|end| first_non_whitespace(&doc.model_text(end.line)).is_some());
+    let Some(end) = above else {
+        return Ok(Vec::new());
+    };
+    Ok(
+        match enter_action(doc, config.auto_indent, Range::new(end, end))? {
+            Some(action) => [action.indentation, action.append_text].concat(),
+            None => Vec::new(),
+        },
+    )
+}
+
+/// Monaco's `TypeOperations.tab` for one selection (`TabOperation.getCommands`). A Tab on a blank line gives it the
+/// indentation that the lines above ask for, or one level. When the line starts with that already, and on any other
+/// line, Tab inserts spaces to the next indent stop. A selection of whole lines is indented.
+fn tab_command(
+    doc: &mut Doc,
+    config: &CursorConfig,
+    selection: Selection,
+) -> Result<CommandPlan, String> {
     let range = selection.range();
     if selection.is_empty() {
-        let line = line_units(model, range.start.line);
-        if first_non_whitespace(&line).is_none() {
-            let possible = normalize_indentation(&[TAB], config.indent_size, config.insert_spaces);
+        let line = doc.model_text(range.start.line);
+        if is_blank(&line) && doc.is_cheap(range.start.line)? {
+            let mut good = good_indent(doc, config, range.start.line)?;
+            if good.is_empty() {
+                good.push(TAB);
+            }
+            let possible = auto_indent::normalize(config, &good);
             if !line.starts_with(&possible) {
                 let whole_line = Range::new(
                     Position::new(range.start.line, 1),
                     Position::new(range.start.line, line.len() + 1),
                 );
-                return CommandPlan::replace(Edit {
+                return Ok(CommandPlan::replace(Edit {
                     range: whole_line,
                     text: possible,
                     auto_whitespace: true,
                     force_move_markers: false,
-                });
+                }));
             }
         }
-        return CommandPlan::replace(replace_jump_to_next_indent(model, config, selection, true));
+        let edit = replace_jump_to_next_indent(doc.model, config, selection, true);
+        return Ok(CommandPlan::replace(edit));
     }
     if range.start.line == range.end.line {
-        let max_column = model.line_max_column(range.start.line).unwrap_or(1);
+        let max_column = doc.model_text(range.start.line).len() + 1;
         if range.start.column != 1 || range.end.column != max_column {
             // A single-line selection that is not the whole line is replaced by the indentation.
-            return CommandPlan::replace(replace_jump_to_next_indent(
-                model, config, selection, false,
-            ));
+            let edit = replace_jump_to_next_indent(doc.model, config, selection, false);
+            return Ok(CommandPlan::replace(edit));
         }
     }
-    shift_command(model, config, selection, false)
+    shift_command(doc, config, selection, false)
 }
 
 /// Monaco's `_replaceJumpToNextIndent`: the selection is replaced by spaces up to the next indent stop, or by a
@@ -317,25 +389,21 @@ fn replace_jump_to_next_indent(
 }
 
 /// The Tab command for each selection, as Monaco's `TypeOperations.tab` returns it.
-pub(crate) fn tab_plans(
-    model: &TextModel,
-    config: &CursorConfig,
-    selections: &[Selection],
-) -> Vec<Option<CommandPlan>> {
+pub(crate) fn tab_plans(doc: &mut Doc, config: &CursorConfig, selections: &[Selection]) -> Plans {
     selections
         .iter()
-        .map(|s| Some(tab_command(model, config, *s)))
+        .map(|s| tab_command(doc, config, *s).map(Some))
         .collect()
 }
 
 /// The outdent command for each selection, as Monaco's `TypeOperations.outdent` returns it.
 pub(crate) fn outdent_plans(
-    model: &TextModel,
+    doc: &mut Doc,
     config: &CursorConfig,
     selections: &[Selection],
-) -> Vec<Option<CommandPlan>> {
+) -> Plans {
     selections
         .iter()
-        .map(|s| Some(shift_command(model, config, *s, true)))
+        .map(|s| shift_command(doc, config, *s, true).map(Some))
         .collect()
 }

@@ -9,12 +9,15 @@
 //! Not yet ported: embedded languages (`nextEmbedded`, the nested tokenizers). A definition that uses them fails
 //! with `MonarchError::EmbeddedNotPorted` rather than producing tokens that differ from Monaco's.
 
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use serde_json::{Map, Value};
 
 use crate::js_regex::Regex;
+use crate::json_tokens::{self, JsonState};
+use crate::language_support::LanguageSupport;
 
 /// The `maxTokenizationLineLength` default of the standalone editor.
 pub const DEFAULT_MAX_TOKENIZATION_LINE_LENGTH: usize = 20_000;
@@ -1062,11 +1065,16 @@ pub struct Embedded {
 pub struct LineState {
     pub stack: Rc<StackElement>,
     pub embedded: Option<Embedded>,
+    /// The state of the JSON tokenizer, which has no Monarch stack.
+    pub json: Option<JsonState>,
 }
 
 impl LineState {
     /// Monaco's `MonarchLineState.equals`.
     pub fn equals(&self, other: &LineState) -> bool {
+        if let (Some(a), Some(b)) = (&self.json, &other.json) {
+            return a.equals(b);
+        }
         if !self.stack.equals(&other.stack) {
             return false;
         }
@@ -1131,6 +1139,14 @@ impl LineState {
         LineState {
             stack: StackElement::root(""),
             embedded: None,
+            json: None,
+        }
+    }
+
+    fn from_json(state: JsonState) -> LineState {
+        LineState {
+            json: Some(state),
+            ..LineState::null()
         }
     }
 }
@@ -1141,6 +1157,7 @@ impl Lexer {
         LineState {
             stack: StackElement::root(&self.start),
             embedded: None,
+            json: None,
         }
     }
 
@@ -1255,6 +1272,7 @@ impl Lexer {
                     language_id: emb.language_id.clone(),
                     state: end.map(Box::new),
                 }),
+                json: None,
             });
         }
         let pop = pop as usize;
@@ -1596,7 +1614,11 @@ impl Lexer {
                 );
             }
         }
-        Ok(LineState { stack, embedded })
+        Ok(LineState {
+            stack,
+            embedded,
+            json: None,
+        })
     }
 
     /// Monaco's `computeNewStateForEmbeddedLanguage`: enters the language named by `name`, and tokenizes the rest
@@ -1621,6 +1643,7 @@ impl Lexer {
         let entered = LineState {
             stack: stack.clone(),
             embedded: Some(data),
+            json: None,
         };
         // The content after `pos` is in the embedded language; with a line feed, `pos` may be past the end.
         if pos < line_without_lf.len() + usize::from(self.include_lf && has_eol) {
@@ -1674,24 +1697,13 @@ fn nested_language_tokenize(
     emb: &Embedded,
     offset_delta: usize,
 ) -> Result<Option<LineState>, MonarchError> {
-    let Some(nested) = reg.language(&emb.language_id)? else {
+    let Some(state) = reg.embedded_state(emb)? else {
         c.enter_language(&emb.language_id);
         c.emit(offset_delta, String::new());
         return Ok(emb.state.as_deref().cloned());
     };
-    let st = emb
-        .state
-        .as_deref()
-        .cloned()
-        .unwrap_or_else(|| nested.initial_state());
-    let r = nested.tokenize(
-        reg,
-        line,
-        has_eol,
-        &st,
-        DEFAULT_MAX_TOKENIZATION_LINE_LENGTH,
-    )?;
-    for t in r.tokens {
+    let (tokens, end_state) = reg.tokenize_line(&emb.language_id, line, has_eol, &state)?;
+    for t in tokens {
         c.tokens.push(Token {
             offset: t.offset + offset_delta,
             token_type: t.token_type,
@@ -1700,7 +1712,7 @@ fn nested_language_tokenize(
     }
     c.last = None;
     c.language = None;
-    Ok(Some(r.end_state))
+    Ok(Some(end_state))
 }
 
 struct GroupMatching {
@@ -1737,7 +1749,40 @@ pub struct Registry {
     names: HashMap<String, String>,
     /// MIME type to language id (`_mimeTypesMap`).
     mimes: HashMap<String, String>,
-    compiled: std::cell::RefCell<HashMap<String, Option<Rc<Lexer>>>>,
+    compiled: RefCell<HashMap<String, Option<Rc<Lexer>>>>,
+    /// What the editor reads from each language configuration, built on first use.
+    pub(crate) supports: RefCell<HashMap<String, Rc<LanguageSupport>>>,
+    /// The dense keys of bracket texts (`DenseKeyProvider`), each `language:::text`.
+    bracket_keys: RefCell<HashMap<String, u32>>,
+}
+
+/// The bundled languages, parsed once per thread.
+pub fn bundled_registry() -> Rc<Registry> {
+    thread_local! {
+        static BUNDLED: Rc<Registry> = Rc::new(
+            Registry::bundled().expect("the bundled language definitions parse"),
+        );
+    }
+    BUNDLED.with(|r| r.clone())
+}
+
+/// The one language with a tokenizer that is not a Monarch definition.
+const JSON: &str = "json";
+
+thread_local! {
+    static JSON_REQUESTED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// `requestRichLanguageFeatures`: a model is in this language. Monaco loads its JSON tokenizer at the first JSON
+/// model. Before that, JSON has no tokens, in `tokenize` and inside another language.
+pub(crate) fn request_language(id: &str) {
+    if id == JSON {
+        JSON_REQUESTED.set(true);
+    }
+}
+
+fn json_requested() -> bool {
+    JSON_REQUESTED.get()
 }
 
 impl Registry {
@@ -1745,14 +1790,7 @@ impl Registry {
     pub fn bundled() -> Result<Registry, String> {
         let text = include_str!("../data/monarch-definitions.json");
         let entries: Vec<Value> = serde_json::from_str(text).map_err(|e| e.to_string())?;
-        let mut reg = Registry {
-            definitions: HashMap::new(),
-            confs: HashMap::new(),
-            registered: Default::default(),
-            names: HashMap::new(),
-            mimes: HashMap::new(),
-            compiled: std::cell::RefCell::new(HashMap::new()),
-        };
+        let mut reg = Registry::empty();
         for e in entries {
             let id = e
                 .get("id")
@@ -1798,7 +1836,9 @@ impl Registry {
             registered: Default::default(),
             names: HashMap::new(),
             mimes: HashMap::new(),
-            compiled: std::cell::RefCell::new(HashMap::new()),
+            compiled: RefCell::new(HashMap::new()),
+            supports: RefCell::new(HashMap::new()),
+            bracket_keys: RefCell::new(HashMap::new()),
         }
     }
 
@@ -1828,6 +1868,13 @@ impl Registry {
         id == "plaintext" || self.registered.contains(id)
     }
 
+    /// Every registered language id, sorted.
+    pub fn language_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self.registered.iter().cloned().collect();
+        ids.sort();
+        ids
+    }
+
     /// Monaco's lookup of an embedded language named in a rule: by name, then by MIME type, else as given.
     pub fn resolve_language_name(&self, name: &str) -> String {
         if let Some(id) = self.names.get(&name.to_lowercase()) {
@@ -1839,13 +1886,54 @@ impl Registry {
         name.to_string()
     }
 
-    /// `getInitialState` of a language, or `None` (`NullState`) when it has no tokenizer.
-    fn initial_state_of(&self, id: &str) -> Result<Option<Box<LineState>>, MonarchError> {
-        Ok(self.language(id)?.map(|l| Box::new(l.initial_state())))
+    /// Whether a language has a tokenizer, when a model is in that language.
+    pub fn has_tokenizer(&self, id: &str) -> Result<bool, MonarchError> {
+        Ok((id == JSON && json_requested()) || self.language(id)?.is_some())
     }
 
-    /// `getInitialState` of a language by id: the Monarch state, or `NullState` when it has no tokenizer.
+    /// A number that changes when the tokens of an unchanged model may change: Monaco tokenizes a model again when
+    /// a tokenizer it embeds arrives.
+    pub(crate) fn generation(&self) -> u32 {
+        u32::from(json_requested())
+    }
+
+    /// The dense key of a bracket text of a language.
+    pub(crate) fn bracket_key(&self, language_id: &str, text: &str) -> u32 {
+        let mut keys = self.bracket_keys.borrow_mut();
+        let next = keys.len() as u32;
+        *keys
+            .entry(format!("{language_id}:::{text}"))
+            .or_insert(next)
+    }
+
+    /// Whether a line is too long for the tokenizer, which then answers one token with no brackets.
+    pub(crate) fn is_too_long(&self, language_id: &str, length: usize) -> bool {
+        language_id != JSON && length >= DEFAULT_MAX_TOKENIZATION_LINE_LENGTH
+    }
+
+    /// `getInitialState` of an embedded language, or `None` (`NullState`) when it has no tokenizer.
+    fn initial_state_of(&self, id: &str) -> Result<Option<Box<LineState>>, MonarchError> {
+        Ok(if self.has_tokenizer(id)? {
+            Some(Box::new(self.initial_state_for(id)?))
+        } else {
+            None
+        })
+    }
+
+    /// The state an embedded region goes on with, or `None` when its language has no tokenizer.
+    fn embedded_state(&self, emb: &Embedded) -> Result<Option<LineState>, MonarchError> {
+        let initial = self.initial_state_of(&emb.language_id)?;
+        Ok(initial.map(|initial| match &emb.state {
+            Some(state) => (**state).clone(),
+            None => *initial,
+        }))
+    }
+
+    /// `getInitialState` of a language by id: its tokenizer's state, or `NullState` when it has no tokenizer.
     pub fn initial_state_for(&self, language_id: &str) -> Result<LineState, MonarchError> {
+        if language_id == JSON && json_requested() {
+            return Ok(LineState::from_json(JsonState::default()));
+        }
         Ok(match self.language(language_id)? {
             Some(l) => l.initial_state(),
             None => LineState::null(),
@@ -1861,6 +1949,11 @@ impl Registry {
         has_eol: bool,
         state: &LineState,
     ) -> Result<(Vec<Token>, LineState), MonarchError> {
+        if language_id == JSON && json_requested() {
+            let json = state.json.clone().unwrap_or_default();
+            let (tokens, end) = json_tokens::tokenize(line, &json);
+            return Ok((tokens, LineState::from_json(end)));
+        }
         match self.language(language_id)? {
             Some(lexer) => {
                 let r = lexer.tokenize(
@@ -1889,33 +1982,14 @@ impl Registry {
         language_id: &str,
         text: &str,
     ) -> Result<Vec<Vec<Token>>, MonarchError> {
-        let lexer = self.language(language_id)?;
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
-        let Some(lexer) = lexer else {
-            return Ok(text
-                .split('\n')
-                .map(|_| {
-                    vec![Token {
-                        offset: 0,
-                        token_type: String::new(),
-                        language: language_id.to_string(),
-                    }]
-                })
-                .collect());
-        };
-        let mut state = lexer.initial_state();
+        let mut state = self.initial_state_for(language_id)?;
         let mut out = Vec::new();
         for line in text.split('\n') {
             let units: Vec<u16> = line.encode_utf16().collect();
-            let r = lexer.tokenize(
-                self,
-                &units,
-                true,
-                &state,
-                DEFAULT_MAX_TOKENIZATION_LINE_LENGTH,
-            )?;
-            out.push(r.tokens);
-            state = r.end_state;
+            let (tokens, end) = self.tokenize_line(language_id, &units, true, &state)?;
+            out.push(tokens);
+            state = end;
         }
         Ok(out)
     }

@@ -23,11 +23,46 @@ use crate::word::{
     WordNavigation, WordSeparators, USUAL_WORD_SEPARATORS,
 };
 
+/// The values of `autoClosingBrackets`, `autoClosingQuotes` and `autoClosingComments`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AutoClose {
+    Always,
+    #[default]
+    LanguageDefined,
+    BeforeWhitespace,
+    Never,
+}
+
+/// The values of `autoClosingDelete` and `autoClosingOvertype`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AutoCloseEdit {
+    Always,
+    #[default]
+    Auto,
+    Never,
+}
+
+/// The values of `autoSurround`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AutoSurround {
+    #[default]
+    LanguageDefined,
+    Quotes,
+    Brackets,
+    Never,
+}
+
 /// The configuration Monaco reads from editor and model options.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CursorConfig {
     /// Monaco's `autoIndent` (`EditorAutoIndentStrategy`): 0 none, 1 keep, 2 brackets, 3 advanced, 4 full.
     pub auto_indent: u8,
+    pub auto_closing_brackets: AutoClose,
+    pub auto_closing_comments: AutoClose,
+    pub auto_closing_quotes: AutoClose,
+    pub auto_closing_delete: AutoCloseEdit,
+    pub auto_closing_overtype: AutoCloseEdit,
+    pub auto_surround: AutoSurround,
     pub tab_size: usize,
     pub indent_size: usize,
     /// Monaco's `insertSpaces`: indentation is spaces rather than tabs.
@@ -53,6 +88,12 @@ impl Default for CursorConfig {
     fn default() -> Self {
         Self {
             auto_indent: crate::language_config::auto_indent::FULL,
+            auto_closing_brackets: AutoClose::default(),
+            auto_closing_comments: AutoClose::default(),
+            auto_closing_quotes: AutoClose::default(),
+            auto_closing_delete: AutoCloseEdit::default(),
+            auto_closing_overtype: AutoCloseEdit::default(),
+            auto_surround: AutoSurround::default(),
             tab_size: 4,
             indent_size: 4,
             insert_spaces: true,

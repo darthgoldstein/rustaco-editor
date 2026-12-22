@@ -1,5 +1,6 @@
 // Tokens conformance runner: monaco.editor.tokenize (headless Chromium, real Monaco) against the Rustaco Monarch
-// port (WASM, Node). Every Monarch language is tokenized over each corpus file, line by line.
+// port (WASM, Node). Every Monarch language is tokenized over each corpus file, line by line: once before there is a
+// JSON model, when Monaco has no JSON tokenizer yet, and once with one.
 //
 //   node tests/conformance/tokens-run.cjs              # exit 1 on any mismatch
 //   node tests/conformance/tokens-run.cjs --filter=html
@@ -9,7 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { chromium } = require('playwright');
-const { monarchTokenize } = require(path.join(__dirname, '../../target/pkg-node/rustaco_wasm.js'));
+const { monarchTokenize, RustacoModelRegistry } = require(path.join(__dirname, '../../target/pkg-node/rustaco_wasm.js'));
 
 const ROOT = path.resolve(__dirname, '../..');
 const PORT = 8774;
@@ -57,33 +58,39 @@ async function main() {
     page.on('pageerror', (e) => console.error('page error:', e.message));
     await page.goto(`http://localhost:${PORT}/tests/conformance/tokens-page.html`);
     await page.evaluate(([ids]) => window.warmUp(ids, 3), [LANGUAGES]);
-    for (const languageId of selectedLanguages) {
-      for (const sample of samples) {
-        const monaco = await page.evaluate(([id, text]) => window.tokenizeCase(id, text), [languageId, sample.text]);
-        compared++;
-        let rustaco;
-        try {
-          rustaco = { lines: normalizeTokens(monarchTokenize(languageId, sample.text)) };
-        } catch (e) {
-          rustaco = { threw: true, message: String(e && e.message !== undefined ? e.message : e) };
-        }
-        if (monaco.threw || rustaco.threw) {
-          if (monaco.threw !== rustaco.threw) {
-            failed++;
-            console.error(`${languageId} ${sample.file}: threw monaco=${monaco.threw ? monaco.message : 'no'} rustaco=${rustaco.threw ? rustaco.message : 'no'}`);
+    for (const jsonModel of [false, true]) {
+      if (jsonModel) {
+        await page.evaluate(() => window.createJsonModel());
+        new RustacoModelRegistry().createModel('inmemory://json', '1', 'json');
+      }
+      for (const languageId of selectedLanguages) {
+        for (const sample of samples) {
+          const monaco = await page.evaluate(([id, text]) => window.tokenizeCase(id, text), [languageId, sample.text]);
+          compared++;
+          let rustaco;
+          try {
+            rustaco = { lines: normalizeTokens(monarchTokenize(languageId, sample.text)) };
+          } catch (e) {
+            rustaco = { threw: true, message: String(e && e.message !== undefined ? e.message : e) };
           }
-          continue;
-        }
-        const a = JSON.stringify(monaco.lines);
-        const b = JSON.stringify(rustaco.lines);
-        if (a !== b) {
-          failed++;
-          if (failed <= 10) {
-            const mLines = monaco.lines;
-            const rLines = rustaco.lines;
-            let line = 0;
-            while (line < Math.max(mLines.length, rLines.length) && JSON.stringify(mLines[line]) === JSON.stringify(rLines[line])) line++;
-            console.error(`${languageId} ${sample.file} line ${line + 1}:\n  monaco  ${JSON.stringify(mLines[line])}\n  rustaco ${JSON.stringify(rLines[line])}`);
+          if (monaco.threw || rustaco.threw) {
+            if (monaco.threw !== rustaco.threw) {
+              failed++;
+              console.error(`${languageId} ${sample.file}: threw monaco=${monaco.threw ? monaco.message : 'no'} rustaco=${rustaco.threw ? rustaco.message : 'no'}`);
+            }
+            continue;
+          }
+          const a = JSON.stringify(monaco.lines);
+          const b = JSON.stringify(rustaco.lines);
+          if (a !== b) {
+            failed++;
+            if (failed <= 10) {
+              const mLines = monaco.lines;
+              const rLines = rustaco.lines;
+              let line = 0;
+              while (line < Math.max(mLines.length, rLines.length) && JSON.stringify(mLines[line]) === JSON.stringify(rLines[line])) line++;
+              console.error(`${languageId} ${sample.file} line ${line + 1}:\n  monaco  ${JSON.stringify(mLines[line])}\n  rustaco ${JSON.stringify(rLines[line])}`);
+            }
           }
         }
       }

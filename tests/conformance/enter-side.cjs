@@ -8,6 +8,10 @@ function runEnterCase(c) {
   e.setLayout(600, 19);
   e.setLanguage(c.language);
   e.setAutoIndent(c.autoIndent);
+  e.setAutoClosingBrackets('never');
+  e.setAutoClosingQuotes('never');
+  e.setAutoClosingOvertype('never');
+  e.setAutoSurround('never');
   e.setSelections(c.selections.map(([al, ac, pl, pc]) => ({
     selectionStartLineNumber: al, selectionStartColumn: ac, positionLineNumber: pl, positionColumn: pc,
   })));

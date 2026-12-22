@@ -1,17 +1,13 @@
 //! Typing and deleting, ported from Monaco 0.58.0:
 //!
 //! - `common/cursor/cursorTypeOperations.js` and `cursorTypeEditOperations.js`: the path a typed character
-//!   takes when no interceptor applies (`SimpleCharacterTypeOperation`, `TypeWithoutInterceptorsOperation`,
-//!   and `EnterOperation` with `autoIndent: none`).
+//!   takes when no interceptor applies (`SimpleCharacterTypeOperation`, `TypeWithoutInterceptorsOperation`).
 //! - `common/cursor/cursorDeleteOperations.js` (`getDeleteLeftRange`, `getDeleteRightRange`,
 //!   `getPositionAfterDeleteLeft`), with `base/common/strings.js` for emoji components.
 //! - `common/cursor/cursor.js` (`CommandExecutor`): loser cursors when edits overlap, and the cursor
 //!   states computed from each command's inverse edit.
 //!
-//! The interceptors that Monaco checks first (auto-closing, auto-surround, overtype, electric characters,
-//! auto-indent) are not ported. Their settings are fixed to the values that switch them off: auto-close and
-//! surround `never`, `autoIndent` none, and `overtype` input mode off. Each of them returns "no edits" under
-//! those settings, so the result is the same as Monaco's.
+//! `typing.rs` holds the interceptors that Monaco asks before a character is typed this way.
 
 use crate::cursor::{
     column_from_visible_column, first_non_whitespace_column, is_emoji_imprecise, right_position,
@@ -92,6 +88,9 @@ pub(crate) enum After {
     /// `ReplaceCommandWithOffsetCursorState`: the caret goes to the end of the inserted text, moved by a line and a
     /// column delta.
     Offset { line_delta: i64, column_delta: i64 },
+    /// `SurroundSelectionCommand`: the selection goes from the end of the first inserted text to the start of the
+    /// closing text, which is the last `close_len` characters of the second one.
+    Surround { close_len: usize },
     /// The selection is tracked from `selection` through the whole batch. When `stays_put`, its start column is
     /// kept if an edit at the start of the selection inserted text after it (`_selectionStartColumnStaysPut`).
     Tracked {
@@ -112,6 +111,9 @@ pub(crate) struct CommandPlan {
     /// Monaco's `forceMoveMarkers` for this command's edits: a tracked range at an insertion point moves past
     /// the inserted text (`ReplaceCommandThatPreservesSelection`).
     pub force_move: bool,
+    /// The lengths of the opening and closing texts that this command auto-closes
+    /// (`BaseTypeWithAutoClosingCommand`). They end where the command's last inserted text ends.
+    pub auto_closes: Option<(usize, usize)>,
 }
 
 impl CommandPlan {
@@ -123,21 +125,20 @@ impl CommandPlan {
             after: After::LastEdit,
             tracked_ops: true,
             force_move: false,
+            auto_closes: None,
         }
     }
 }
 
 /// Monaco's `ReplaceCommand(selection, text)` for each selection. Entry `i` is the command for cursor `i`.
-/// A line break is Monaco's `EnterOperation`, whose command inserts auto whitespace even with auto indent off.
 pub fn replace_commands(selections: &[Selection], text: &[u16]) -> Vec<Option<Edit>> {
-    let enter = text == [u16::from(b'\n')];
     selections
         .iter()
         .map(|s| {
             let edit = Edit {
                 range: s.range(),
                 text: text.to_vec(),
-                auto_whitespace: enter,
+                auto_whitespace: false,
                 force_move_markers: false,
             };
             Some(edit)

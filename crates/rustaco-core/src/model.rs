@@ -201,6 +201,9 @@ impl TextModel {
         };
         model.options = model.resolve_creation_options(options);
         model
+            .tokens
+            .set_initial_size(model.length(), model.line_count());
+        model
     }
 
     /// Monaco's `onBeforeAttached`: the first editor to attach fires `AttachedChanged(true)`.
@@ -296,6 +299,11 @@ impl TextModel {
 
     pub fn line_count(&self) -> usize {
         self.tree.line_count() as usize
+    }
+
+    /// Monaco's `getValueLength()`.
+    pub(crate) fn length(&self) -> usize {
+        self.tree.length() as usize
     }
 
     /// Length of a 1-based line in UTF-16 code units, without its break.
@@ -766,10 +774,6 @@ impl TextModel {
     /// Monaco's `_doApplyEdits`: operations are applied from the bottom up, and each one that does
     /// anything yields a content change. Empty operations are skipped.
     fn do_apply(&mut self, ops: &[Op]) -> (Vec<ContentChange>, Vec<usize>) {
-        // Tokens from the first changed line on are stale.
-        if let Some(first) = ops.iter().map(|o| o.range.start.line).min() {
-            self.tokens.invalidate_from(first.saturating_sub(1));
-        }
         let mut order: Vec<&Op> = ops.iter().collect();
         order.sort_by(|a, b| {
             b.range
@@ -808,6 +812,7 @@ impl TextModel {
             sources.push(op.sort_index);
         }
         self.decorations.end_deferred();
+        self.tokens.accept_changes(&changes);
         (changes, sources)
     }
 
@@ -824,7 +829,6 @@ impl TextModel {
         let end = self.end_position();
         let range_length = self.offset_at(end);
         self.tree.normalize_eol(eol.as_str());
-        self.tokens.invalidate_from(0);
         self.version_id += 1;
         Some(ContentChange {
             range: Range::new(Position::new(1, 1), end),
@@ -845,7 +849,7 @@ impl TextModel {
         let inserted = normalize_breaks(&text, new_tree.eol());
         let inserted_end = end_after(Position::new(1, 1), &inserted);
         self.tree = new_tree;
-        self.tokens.invalidate_from(0);
+        self.tokens.flush();
         self.undo_stack.clear();
         self.redo_stack.clear();
         self.break_coalescing = true;
@@ -955,7 +959,6 @@ impl TextModel {
             let end = self.end_position();
             let old_length = self.offset_at(end);
             self.tree.normalize_eol(eol.as_str());
-            self.tokens.invalidate_from(0);
             changes.push(ContentChange {
                 range: Range::new(Position::new(1, 1), end),
                 range_offset: 0,

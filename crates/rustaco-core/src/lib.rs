@@ -5,6 +5,7 @@
 //! to Monaco-shaped APIs without translation.
 
 mod auto_indent;
+mod brackets;
 mod column_select;
 mod cursor;
 mod cursor_move;
@@ -17,7 +18,9 @@ mod indent;
 pub mod indentation;
 pub mod interval_tree;
 pub mod js_regex;
+mod json_tokens;
 pub mod language_config;
+mod language_support;
 pub mod markers;
 mod model;
 pub mod model_options;
@@ -29,12 +32,17 @@ mod piece_tree;
 mod position;
 mod text_change;
 pub mod text_search;
+mod token_theme;
 mod tracking;
+mod typing;
 mod unicode_props;
 mod word;
 
 pub use column_select::ColumnMove;
-pub use cursor::{Command, CursorConfig, CursorState, Cursors, SelectionStartKind};
+pub use cursor::{
+    AutoClose, AutoCloseEdit, AutoSurround, Command, CursorConfig, CursorState, Cursors,
+    SelectionStartKind,
+};
 pub use cursor_move::{CursorMoveArgs, CursorMoveDirection, CursorMoveUnit};
 pub use decorations::{
     DecorationOptions, FontChange, GlyphMarginOptions, InjectedTextOptions, LineHeightChange,

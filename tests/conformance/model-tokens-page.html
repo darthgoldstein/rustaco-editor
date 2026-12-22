@@ -17,6 +17,9 @@
       for (const id of languageIds) monaco.editor.tokenize('warm up\n', id);
       await sleep(400);
     }
+    // Monaco loads its JSON tokenizer at the first JSON model.
+    monaco.editor.createModel('1', 'json');
+    while (!monaco.editor.tokenize('1', 'json')[0][0].type) await sleep(50);
   };
   window.runModelCase = async function (c) {
     await window.ready;

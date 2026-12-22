@@ -59,6 +59,7 @@ async function main() {
     page.on('pageerror', (e) => console.error('page error:', e.message));
     await page.goto(`http://localhost:${PORT}/tests/conformance/model-tokens-page.html`);
     await page.evaluate(([ids]) => window.warmUp(ids, 3), [LANGUAGES]);
+    new RustacoModelRegistry().createModel('inmemory://json', '1', 'json');
     for (let index = 0; index < modelTokenCases.length; index++) {
       const c = { ...modelTokenCases[index], resource: `inmemory://tokens/${index}` };
       const monaco = await page.evaluate((cc) => window.runModelCase(cc), c);

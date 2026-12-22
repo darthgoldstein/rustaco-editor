@@ -1229,6 +1229,62 @@ impl RustacoEditor {
         Ok(())
     }
 
+    /// Monaco's `autoClosingBrackets` option: `always`, `languageDefined`, `beforeWhitespace` or `never`.
+    #[wasm_bindgen(js_name = setAutoClosingBrackets)]
+    pub fn set_auto_closing_brackets(&mut self, value: &str) -> Result<(), JsValue> {
+        self.inner.set_auto_closing_brackets(auto_close(value)?);
+        Ok(())
+    }
+
+    /// Monaco's `autoClosingComments` option: `always`, `languageDefined`, `beforeWhitespace` or `never`.
+    #[wasm_bindgen(js_name = setAutoClosingComments)]
+    pub fn set_auto_closing_comments(&mut self, value: &str) -> Result<(), JsValue> {
+        self.inner.set_auto_closing_comments(auto_close(value)?);
+        Ok(())
+    }
+
+    /// Monaco's `autoClosingQuotes` option: `always`, `languageDefined`, `beforeWhitespace` or `never`.
+    #[wasm_bindgen(js_name = setAutoClosingQuotes)]
+    pub fn set_auto_closing_quotes(&mut self, value: &str) -> Result<(), JsValue> {
+        self.inner.set_auto_closing_quotes(auto_close(value)?);
+        Ok(())
+    }
+
+    /// Monaco's `autoClosingDelete` option: `always`, `auto` or `never`.
+    #[wasm_bindgen(js_name = setAutoClosingDelete)]
+    pub fn set_auto_closing_delete(&mut self, value: &str) -> Result<(), JsValue> {
+        self.inner.set_auto_closing_delete(auto_close_edit(value)?);
+        Ok(())
+    }
+
+    /// Monaco's `autoClosingOvertype` option: `always`, `auto` or `never`.
+    #[wasm_bindgen(js_name = setAutoClosingOvertype)]
+    pub fn set_auto_closing_overtype(&mut self, value: &str) -> Result<(), JsValue> {
+        self.inner
+            .set_auto_closing_overtype(auto_close_edit(value)?);
+        Ok(())
+    }
+
+    /// Monaco's `autoSurround` option: `languageDefined`, `quotes`, `brackets` or `never`.
+    #[wasm_bindgen(js_name = setAutoSurround)]
+    pub fn set_auto_surround(&mut self, value: &str) -> Result<(), JsValue> {
+        use rustaco_core::AutoSurround;
+        self.inner.set_auto_surround(match value {
+            "languageDefined" => AutoSurround::LanguageDefined,
+            "quotes" => AutoSurround::Quotes,
+            "brackets" => AutoSurround::Brackets,
+            "never" => AutoSurround::Never,
+            other => return Err(JsValue::from_str(&format!("unknown autoSurround {other}"))),
+        });
+        Ok(())
+    }
+
+    /// Monaco's `useTabStops` option.
+    #[wasm_bindgen(js_name = setUseTabStops)]
+    pub fn set_use_tab_stops(&mut self, value: bool) {
+        self.inner.set_use_tab_stops(value);
+    }
+
     /// Monaco's `setModelLanguage` on this editor's model: an unregistered id becomes `plaintext`.
     #[wasm_bindgen(js_name = setLanguage)]
     pub fn set_language(&mut self, language_id: &str) {
@@ -1708,6 +1764,35 @@ impl From<rustaco_core::monarch::Token> for TokenDto {
     }
 }
 
+fn auto_close(value: &str) -> Result<rustaco_core::AutoClose, JsValue> {
+    use rustaco_core::AutoClose;
+    Ok(match value {
+        "always" => AutoClose::Always,
+        "languageDefined" => AutoClose::LanguageDefined,
+        "beforeWhitespace" => AutoClose::BeforeWhitespace,
+        "never" => AutoClose::Never,
+        other => {
+            return Err(JsValue::from_str(&format!(
+                "unknown auto closing value {other}"
+            )))
+        }
+    })
+}
+
+fn auto_close_edit(value: &str) -> Result<rustaco_core::AutoCloseEdit, JsValue> {
+    use rustaco_core::AutoCloseEdit;
+    Ok(match value {
+        "always" => AutoCloseEdit::Always,
+        "auto" => AutoCloseEdit::Auto,
+        "never" => AutoCloseEdit::Never,
+        other => {
+            return Err(JsValue::from_str(&format!(
+                "unknown auto closing value {other}"
+            )))
+        }
+    })
+}
+
 /// A language id as Monaco's `createById` resolves it: the id when registered, else `plaintext`.
 fn registered_or_plaintext(id: &str) -> String {
     MONARCH.with(|r| {
@@ -1721,8 +1806,8 @@ fn registered_or_plaintext(id: &str) -> String {
 
 thread_local! {
     /// The Monarch languages of monaco-editor 0.58.0, compiled on first use.
-    static MONARCH: rustaco_core::monarch::Registry =
-        rustaco_core::monarch::Registry::bundled().expect("the bundled Monarch definitions load");
+    static MONARCH: std::rc::Rc<rustaco_core::monarch::Registry> =
+        rustaco_core::monarch::bundled_registry();
 }
 
 /// `monaco.editor.tokenize(text, languageId)`: one array of `{offset, type, language}` per line. Throws the

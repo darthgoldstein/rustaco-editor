@@ -17,6 +17,11 @@
       await sleep(400);
     }
   };
+  // Monaco loads its JSON tokenizer at the first JSON model.
+  window.createJsonModel = async function () {
+    monaco.editor.createModel('1', 'json');
+    while (!monaco.editor.tokenize('1', 'json')[0][0].type) await sleep(50);
+  };
   window.tokenizeCase = async function (languageId, text) {
     await window.ready;
     try {

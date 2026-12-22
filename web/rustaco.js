@@ -129,6 +129,12 @@ const CURSOR_COMMANDS = new Set([
   'removeSecondaryCursors', 'editor.action.insertCursorAbove', 'editor.action.insertCursorBelow',
 ]);
 
+// Monaco's typing options, which the core applies by the same names.
+const TYPING_OPTIONS = [
+  'autoIndent', 'autoClosingBrackets', 'autoClosingComments', 'autoClosingQuotes', 'autoClosingDelete',
+  'autoClosingOvertype', 'autoSurround', 'useTabStops',
+];
+
 const WORD_CHAR = /[\p{L}\p{N}_]/u;
 
 // ---------------------------------------------------------------------------
@@ -557,6 +563,9 @@ export class StandaloneEditor {
 
   #applyOptions() {
     const o = this.#options;
+    for (const name of TYPING_OPTIONS) {
+      if (o[name] !== undefined) this.#core[`set${name[0].toUpperCase()}${name.slice(1)}`](o[name]);
+    }
     this.#root.style.fontFamily = o.fontFamily;
     this.#root.style.fontSize = `${o.fontSize}px`;
     this.#root.style.lineHeight = `${o.lineHeight}px`;
@@ -1002,7 +1011,7 @@ export class StandaloneEditor {
   #onPaste(e) {
     e.preventDefault();
     const text = e.clipboardData?.getData('text/plain');
-    if (text) this.#run(() => this.#core.typeKeyboard(text), 'keyboard');
+    if (text) this.#run(() => this.#core.paste(text, false, null, false), 'keyboard');
   }
 }
 
