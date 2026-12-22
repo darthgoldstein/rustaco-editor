@@ -4,8 +4,8 @@ A code editor core written in Rust and compiled to WebAssembly, with a JavaScrip
 API shaped after [Monaco](https://microsoft.github.io/monaco-editor/).
 
 **Status: in progress, not yet a drop-in replacement for Monaco.** The goal is a one-to-one port of Monaco 0.58.0. The
-text model, cursors, typing and the line editing actions are ported and compared with Monaco itself. Most of the view,
-find and replace, folding and the language services are not started. The tables below give the state of each part, and
+text models with their API, cursors, typing and the line editing actions are ported and compared with Monaco itself. Most
+of the view, find and replace, folding and the language services are not started. The tables below give the state of each part, and
 [docs/PORT_PLAN.md](docs/PORT_PLAN.md) has the plan.
 
 ## Layout
@@ -14,7 +14,8 @@ find and replace, folding and the language services are not started. The tables 
 | --- | --- |
 | `crates/rustaco-core` | Pure Rust text model, tokenizer, cursors, typing and editor actions. |
 | `crates/rustaco-wasm` | `wasm-bindgen` layer exposing `RustacoEditor` to JavaScript. |
-| `web/rustaco.js` | Browser layer: DOM rendering, keyboard/mouse/clipboard, event dispatch. |
+| `web/rustaco.js` | Browser layer: DOM rendering, keyboard/mouse/clipboard, event dispatch, and the `monaco` namespace. |
+| `web/model.js` | `ITextModel` and the model service. The other files of `web/` have the value classes, enums, events, markers and settings. |
 | `web/index.html` | Demo page. |
 | `scripts/build-wasm.sh` | Builds the wasm module and generates JS bindings. |
 | `tests/js`, `tests/e2e` | Node tests for the bindings and a Chromium check for the demo. |
@@ -64,7 +65,8 @@ Legend: ✅ implemented and tested · 🟡 partial · ❌ not started
 | Piece tree storage | ✅ | A port of Monaco's piece tree, over UTF-16 code units. |
 | Markers and decorations that track edits | ✅ | Monaco's interval trees. They are not drawn yet. |
 | Search in a model (`findMatches` and the like) | ✅ | |
-| Several models, model registry | 🟡 | In the wasm API. An editor of `rustaco.js` has one model. |
+| Several models, model registry | ✅ | Several editors can share a model, each with its own cursors. |
+| Bracket pair colours | ✅ | As decorations of the model, from Monaco's incremental tree. They are not drawn yet. |
 | Auto-indent, auto-close, surround, overtype, Tab, outdent | ✅ | With the rules of every bundled language. |
 | Line, indentation, case, transpose and word deletion actions | ✅ | The commands of ten contribution folders. Comment toggling is not ported. |
 | Tokenizers (Monarch) | 🟡 | Every bundled definition gives Monaco's tokens. They are not drawn yet. |
@@ -73,27 +75,31 @@ Legend: ✅ implemented and tested · 🟡 partial · ❌ not started
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| `create`, `getValue`, `setValue`, `getModel` | ✅ | |
+| `create`, `getValue`, `setValue`, `getModel`, `setModel` | ✅ | |
+| `ITextModel` | ✅ | Every member, with Monaco's events in Monaco's order. |
 | `getPosition`, `setPosition`, `getSelection(s)`, `setSelection(s)` | ✅ | |
 | `executeEdits`, `trigger`, `undo`, `redo` | 🟡 | `trigger` covers typing, compositions, the clipboard, the cursor commands and the editor actions listed above. |
 | `onDidChangeModelContent`, `onDidChangeCursorPosition`, `onDidChangeCursorSelection`, `onDidCompositionStart`, `onDidCompositionEnd` | ✅ | |
 | `updateOptions` | 🟡 | The options for typing, the cursor, words and the clipboard, `readOnly`, and the font. Most display options are not implemented. |
-| `revealPosition`, `revealLine`, `revealLineInCenter` | ✅ | |
-| `monaco.Position`, `monaco.Range`, `monaco.Selection` | ✅ | Plain value classes. `Range` lacks many helper methods. |
+| `revealPosition`, `revealLine`, and their `InCenter`, `InCenterIfOutsideViewport` and `NearTop` forms | ✅ | Without smooth scrolling. |
+| `monaco.Position`, `monaco.Range`, `monaco.Selection`, `monaco.Uri`, `monaco.Token` | ✅ | |
+| `monaco.Emitter`, `monaco.CancellationTokenSource`, `monaco.KeyMod`, `monaco.KeyCode` | ✅ | |
 | Keyboard: typing, Enter, Tab, Backspace, Delete, arrows, Home, End, Ctrl+Z, Ctrl+Y, Ctrl+A | ✅ | |
 | Clipboard: copy, cut, paste | 🟡 | Whole lines, column selections and several cursors work as in Monaco. A copy has no HTML text. |
 | Mouse: click, drag selection, double-click word | ✅ | Triple-click line selection is not implemented. |
 | IME / composition | 🟡 | The text goes into the document while it is composed. The input field does not follow the caret yet, so an input method may show its window in the wrong place. |
 | Rendering | 🟡 | Only the lines near the viewport are in the DOM. |
-| `addCommand`, keybinding registry, `KeyMod` / `KeyCode` | ❌ | |
-| Scroll beyond last line, word wrap, minimap, gutter, line numbers, glyph margin | ❌ | |
+| `addCommand`, keybinding registry | ❌ | |
+| Scroll beyond last line | ✅ | |
+| Word wrap, minimap, gutter, line numbers, glyph margin | ❌ | |
 | Whitespace and control-character rendering | ❌ | |
 | Find / replace widget | ❌ | |
 | Folding, bracket matching and colorization, indent guides | ❌ | |
 | Themes (`defineTheme`, `setTheme`) | ❌ | Styling is via CSS on `.rustaco-editor`. |
 | Syntax highlighting | ❌ | The tokens exist in the core, and are not drawn. |
 | Language services: hover, completion, signature help, diagnostics, formatting, definitions, references, rename, code actions | ❌ | The largest gap. Monaco's features come from language workers, which Rustaco has not started. |
-| `monaco.languages`, `monaco.editor.setModelMarkers`, `monaco.Uri`, models registry | 🟡 | The core has markers and the registry; `rustaco.js` does not have these functions yet. |
+| `monaco.editor.createModel`, `getModel(s)`, `setModelLanguage`, `setModelMarkers`, `getModelMarkers`, `removeAllMarkers`, and their events | ✅ | |
+| `monaco.languages` | ❌ | The bundled languages are built in. |
 | Diff editor | ❌ | |
 | Accessibility (screen reader announcements, ARIA tree, high-contrast) | 🟡 | A `textarea` with `role=textbox` is focusable. Nothing beyond that. |
 | Touch input, mobile | ❌ | |
@@ -110,5 +116,5 @@ Legend: ✅ implemented and tested · 🟡 partial · ❌ not started
 ## Roadmap
 
 [docs/PORT_PLAN.md](docs/PORT_PLAN.md) lists the milestones and what each one has to match. After the text model and the
-cursors come the model API, themes, the view and its input, the contributions (find, folding, suggestions and the rest),
+models come themes, the view and its input, the contributions (find, folding, suggestions and the rest),
 and the language workers.

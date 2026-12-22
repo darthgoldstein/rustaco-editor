@@ -346,3 +346,17 @@ fn redo_of_a_lone_surrogate_gives_replacement_char_as_monaco_does() {
     m.redo().unwrap();
     assert_eq!(m.value_units(), vec![b'a' as u16, 0xFFFD, b'b' as u16]);
 }
+
+#[test]
+fn history_that_does_not_fit_the_text_is_dropped() {
+    let mut model = TextModel::new("abcd");
+    let at = |start, end| Range::new(p(1, start), p(1, end));
+    let edits = [Edit::new(at(1, 2), "x"), Edit::new(at(2, 3), "y")];
+    model.apply_edits(&edits, true, &[]).unwrap();
+    // Each of the two letters is now half of a character, so both undone ranges would grow over it.
+    let all = [Edit::new(at(1, 5), "\u{1F600}")];
+    model.apply_edits_without_history(&all).unwrap();
+    assert!(model.undo().is_none());
+    assert_eq!(model.value(), "\u{1F600}");
+    assert!(!model.can_undo() && !model.can_redo());
+}

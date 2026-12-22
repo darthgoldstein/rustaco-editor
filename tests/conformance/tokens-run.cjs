@@ -12,6 +12,7 @@ const { spawn } = require('node:child_process');
 const { chromium } = require('playwright');
 const { shard } = require('./shard.cjs');
 const { monarchTokenize, RustacoModelRegistry } = require(path.join(__dirname, '../../target/pkg-node/rustaco_wasm.js'));
+const { serverReady } = require('./server.cjs');
 
 const ROOT = path.resolve(__dirname, '../..');
 const PORT = Number(process.env.PORT || 8774);
@@ -50,7 +51,7 @@ const normalizeTokens = (lines) => lines.map((line) => line.map((t) => ({ offset
 async function main() {
   const selectedLanguages = shard(LANGUAGES.filter((id) => !filter || id.includes(filter)));
   const server = spawn('python3', ['-m', 'http.server', String(PORT), '--directory', ROOT], { stdio: 'ignore' });
-  await new Promise((r) => setTimeout(r, 500));
+  await serverReady(PORT);
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   let failed = 0;
   let compared = 0;

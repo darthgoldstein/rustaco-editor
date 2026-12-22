@@ -322,6 +322,8 @@ pub enum ModelEvent {
     WillDispose,
     /// `onDidChangeContent`, when the model logs it.
     ContentChanged(crate::model::ContentEvent),
+    /// `onUnexpectedError`: something failed, and the caller is not told.
+    Failed(String),
 }
 
 const NORMAL_TREE: usize = 0;
@@ -477,6 +479,9 @@ pub(crate) struct Decorations {
     trees: [IntervalTree; 3],
     entries: HashMap<u64, Entry>,
     last_id: u64,
+    /// The version that a change of the line ending made, and the ranges that the decorations had before it. They keep
+    /// them in that version, also when an end was between the two characters of a line ending.
+    kept: (u64, HashMap<u64, Range>),
     /// Whether a batch of edits holds back the events until `flush_batch`.
     in_batch: bool,
     pub(crate) emitter: DecorationsEmitter,
@@ -771,8 +776,7 @@ impl TextModel {
         let mut kept = KeptRanges::default();
         for (tree, kept) in kept.iter_mut().enumerate() {
             for node in self.decorations.trees[tree].collect_nodes_post_order() {
-                let (start, end) = self.decorations.trees[tree].resolved_offsets(node);
-                kept.push((node, self.range_at(start, end)));
+                kept.push((node, self.node_range(tree, node)));
             }
         }
         kept
@@ -780,13 +784,16 @@ impl TextModel {
 
     pub(crate) fn restore_decoration_positions(&mut self, kept: KeptRanges) {
         let version = self.version_id();
+        self.decorations.kept = (version, HashMap::new());
         for (tree, kept) in kept.into_iter().enumerate() {
+            for &(node, range) in &kept {
+                let id = self.decorations.trees[tree].node(node).id;
+                self.decorations.kept.1.insert(id, range);
+            }
+            let offset = |p: Position| self.offset_of_kept(p) as i64;
             let nodes: Vec<(usize, i64, i64)> = kept
                 .into_iter()
-                .map(|(node, range)| {
-                    let start = self.offset_at(range.start) as i64;
-                    (node, start, self.offset_at(range.end) as i64)
-                })
+                .map(|(node, range)| (node, offset(range.start), offset(range.end)))
                 .collect();
             self.decorations.trees[tree].move_nodes(&nodes, version);
         }
@@ -927,8 +934,7 @@ impl TextModel {
             .into_iter()
             .filter_map(|(tree, node)| {
                 let id = self.decorations.trees[tree].node(node).id;
-                let (start, end) = self.decorations.trees[tree].resolved_offsets(node);
-                let range = self.range_at(start, end);
+                let range = self.node_range(tree, node);
                 let options = &self.decorations.entries[&id].options;
                 let wanted = match kind {
                     DecorationKind::InjectedText => options.show_if_collapsed || !range.is_empty(),
@@ -967,12 +973,25 @@ impl TextModel {
     }
 
     fn resolved_range(&self, entry: &Entry) -> Range {
-        let (start, end) = self.decorations.trees[entry.tree].resolved_offsets(entry.node);
+        self.node_range(entry.tree, entry.node)
+    }
+
+    /// `getNodeRange`.
+    fn node_range(&self, tree: usize, node: usize) -> Range {
+        let tree = &self.decorations.trees[tree];
+        let (version, ranges) = &self.decorations.kept;
+        if *version == self.version_id() {
+            if let Some(range) = ranges.get(&tree.node(node).id) {
+                return *range;
+            }
+        }
+        let (start, end) = tree.resolved_offsets(node);
         self.range_at(start, end)
     }
 
     /// Takes a decoration out of its tree and forgets it. Nothing else changes.
     fn remove_entry(&mut self, id: u64) {
+        self.decorations.kept.1.remove(&id);
         if let Some(entry) = self.decorations.entries.remove(&id) {
             self.decorations.trees[entry.tree].delete(entry.node);
         }

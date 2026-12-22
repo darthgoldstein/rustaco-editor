@@ -31,7 +31,7 @@ impl Associations {
             self.add(id, Mark::Extension(extension.to_lowercase()));
         }
         for name in list("filenames") {
-            self.add(id, Mark::FileName(name));
+            self.add(id, Mark::FileName(name.to_lowercase()));
         }
         if let Some(pattern) = entry.get("firstLine").and_then(Value::as_str) {
             let anchored = if pattern.starts_with('^') {
@@ -110,7 +110,7 @@ mod tests {
         // Two languages claim `.pp`, and Ruby is registered last.
         assert_eq!(detect("/x.pp", ""), id("ruby"));
         assert_eq!(detect("/config", ""), id("ini"));
-        assert_eq!(detect("/Dockerfile", ""), None);
+        assert_eq!(detect("/Dockerfile", ""), id("dockerfile"));
         assert_eq!(detect("/run", "#!/usr/bin/env node"), id("javascript"));
         assert_eq!(detect("/run", "\u{feff}<?xml version=\"1.0\"?>"), id("xml"));
         assert_eq!(detect("", "#!/usr/bin/env node"), None);

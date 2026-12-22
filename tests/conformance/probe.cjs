@@ -1,8 +1,9 @@
 const { spawn } = require('node:child_process'); const { chromium } = require('playwright'); const path = require('path');
 const { runActionCase } = require('./action-side.cjs');
+const { serverReady } = require('./server.cjs');
 (async () => {
   const server = spawn('python3', ['-m', 'http.server', '8779', '--directory', path.resolve(__dirname, '../..')], { stdio: 'ignore' });
-  await new Promise((r) => setTimeout(r, 500));
+  await serverReady(8779);
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   try {
     const page = await browser.newPage();

@@ -9,6 +9,7 @@ const { spawn } = require('node:child_process');
 const { chromium } = require('playwright');
 const { RustacoModelRegistry } = require(path.join(__dirname, '../../target/pkg-node/rustaco_wasm.js'));
 const { modelTokenCases } = require('./model-tokens-cases.cjs');
+const { serverReady } = require('./server.cjs');
 
 const ROOT = path.resolve(__dirname, '../..');
 const PORT = Number(process.env.PORT || 8775);
@@ -50,7 +51,7 @@ function runRustCase(c, resource) {
 
 async function main() {
   const server = spawn('python3', ['-m', 'http.server', String(PORT), '--directory', ROOT], { stdio: 'ignore' });
-  await new Promise((r) => setTimeout(r, 500));
+  await serverReady(PORT);
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   let failed = 0;
   let compared = 0;

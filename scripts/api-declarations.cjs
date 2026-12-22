@@ -1,5 +1,7 @@
 // Lists every declaration in Monaco's editor.api.d.ts with its path, kind and owning milestone, as JSON.
-// Usage: NODE_PATH=$(npm root -g) node scripts/api-declarations.cjs > docs/api-declarations.json
+// Usage: NODE_PATH=$(npm root -g) node scripts/api-declarations.cjs
+//
+// Writes docs/api-declarations.json, and keeps the `status` that a declaration has there.
 const fs = require('node:fs');
 const path = require('node:path');
 const ts = require('typescript');
@@ -32,6 +34,9 @@ function kindOf(n) {
   if (ts.isVariableStatement(n)) return 'const';
   return 'other';
 }
+const has = (n, kind) => (ts.canHaveModifiers(n) ? ts.getModifiers(n) ?? [] : []).some((m) => m.kind === kind);
+const isStatic = (n) => has(n, ts.SyntaxKind.StaticKeyword);
+const isPrivate = (n) => has(n, ts.SyntaxKind.PrivateKeyword);
 function walk(nodes, prefix) {
   for (const n of nodes) {
     if (ts.isModuleDeclaration(n) && n.body && ts.isModuleBlock(n.body)) {
@@ -49,7 +54,10 @@ function walk(nodes, prefix) {
       const name = nameOf(n);
       if (!name || name === '<anonymous>') continue;
       const p = (prefix ? prefix + '.' : '') + name;
-      out.push({ path: p, kind: kindOf(n), owner: ownerOf(p) });
+      const members = [...new Set((n.members ?? []).filter((m) => m.name && !isPrivate(m)).map((m) => (isStatic(m) ? 'static:' : '') + m.name.getText(src)))];
+      const record = { path: p, kind: kindOf(n), owner: ownerOf(p) };
+      if (members.length && [1, 4].includes(record.owner)) record.members = members;
+      out.push(record);
     }
   }
 }
@@ -58,4 +66,9 @@ const seen = new Set();
 const list = out.filter((d) => (seen.has(d.path) ? false : seen.add(d.path)));
 const counts = {};
 for (const d of list) counts[d.owner] = (counts[d.owner] || 0) + 1;
-process.stdout.write(JSON.stringify({ source: 'monaco-editor 0.58.0 vs/editor/editor.api.d.ts', total: list.length, byMilestone: counts, declarations: list.map((d) => ({ ...d, status: 'not ported' })) }, null, 1) + '\n');
+const target = path.join(__dirname, '../docs/api-declarations.json');
+const before = new Map(JSON.parse(fs.readFileSync(target, 'utf8')).declarations.map((d) => [d.path, d.status]));
+fs.writeFileSync(target, JSON.stringify({
+  source: 'monaco-editor 0.58.0 vs/editor/editor.api.d.ts', total: list.length, byMilestone: counts,
+  declarations: list.map((d) => ({ ...d, status: before.get(d.path) ?? 'not ported' })),
+}, (key, value) => (key === 'members' ? value.join(' ') : value), 1) + '\n');

@@ -1,9 +1,5 @@
-//! Bracket pairs (`model/bracketPairsTextModelPart`): the bracket tokenizer, the parser of the bracket pair tree,
-//! and the two questions typing asks it, `hasUnmatchedClosingBracketAfter` and `findMatchingBracketUp`.
-//!
-//! Monaco keeps the tree and repairs it after each edit. The port keeps the brackets of each line, and pairs them
-//! again for each question. The pairs are the same, because Monaco reuses a part of the tree only where a parse of
-//! the whole document gives the same part.
+//! Bracket pairs (`model/bracketPairsTextModelPart`): the brackets of a language, and the two questions typing asks the
+//! tree of `bracket_tree.rs`, `hasUnmatchedClosingBracketAfter` and `findMatchingBracketUp`.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -11,6 +7,7 @@ use std::rc::Rc;
 use serde_json::Value;
 
 use crate::auto_indent::Line;
+use crate::bracket_tree::{add, length_at, range_between, Ids, Length, Node, NodeKind};
 use crate::js_regex::Regex;
 use crate::language_config::{escape_regexp, is_word_char};
 use crate::language_support::{conf_brackets, lower, LanguageSupport, RichBracket};
@@ -22,8 +19,8 @@ use crate::token_theme::STD_OTHER;
 /// `canBuildAST`: a longer document has no tree.
 pub(crate) const MAX_TREE_LENGTH: usize = 50_000 * 100;
 
-/// `parseChild`: an opening bracket below this many pairs is text (`level > 300`, two levels for each pair).
-pub(crate) const MAX_DEPTH: usize = 150;
+/// The queries of the tree do not go deeper than this many pairs.
+pub(crate) const MAX_LEVEL: i64 = 200;
 
 /// A bracket text of a language, as a token of the parser.
 #[derive(Debug)]
@@ -34,7 +31,7 @@ pub(crate) struct Kind {
     /// The dense key of an opening bracket, or of the first opening bracket that a closing one closes.
     pub(crate) id: u32,
     /// The keys of the opening brackets: its own, or those that a closing bracket closes.
-    pub(crate) ids: Vec<u32>,
+    pub(crate) ids: Ids,
     /// The opening texts that a closing bracket closes as a coloured pair.
     colorized: Vec<String>,
 }
@@ -50,31 +47,14 @@ impl Kind {
     }
 }
 
-/// A bracket on a line, as 0-based columns.
-#[derive(Clone, Debug)]
-pub(crate) struct Hit {
-    start: usize,
-    end: usize,
-    pub(crate) kind: Rc<Kind>,
-}
-
-impl Hit {
-    /// The ends of the bracket on a 1-based line, as `offset` gives them.
-    pub(crate) fn offsets(&self, line: usize) -> (i64, i64) {
-        (
-            offset(line - 1, self.start as i64),
-            offset(line - 1, self.end as i64),
-        )
-    }
-}
-
 /// `LanguageBracketsConfiguration`, and the `BracketTokens` made from it.
 pub(crate) struct TreeBrackets {
     opening: Vec<String>,
     /// Each closing text with the opening texts it closes.
     closing: Vec<(String, Vec<String>)>,
-    regex: Option<Regex>,
-    tokens: HashMap<String, Rc<Kind>>,
+    pub(crate) regex: Option<Regex>,
+    /// The brackets by their text, each with its node in the tree.
+    pub(crate) tokens: HashMap<String, (Rc<Kind>, Rc<Node>)>,
 }
 
 impl TreeBrackets {
@@ -114,37 +94,35 @@ impl TreeBrackets {
 
         // A closing bracket replaces an opening one with the same text.
         let mut tokens = HashMap::new();
+        let mut insert = |kind: Kind| {
+            let kind = Rc::new(kind);
+            tokens.insert(kind.text.clone(), (kind.clone(), Node::bracket(&kind)));
+        };
         for text in &opening {
             let id = reg.bracket_key(language, text);
-            tokens.insert(
-                text.clone(),
-                Rc::new(Kind {
-                    language: language.to_string(),
-                    text: text.clone(),
-                    closing: false,
-                    id,
-                    ids: vec![id],
-                    colorized: Vec::new(),
-                }),
-            );
+            insert(Kind {
+                language: language.to_string(),
+                text: text.clone(),
+                closing: false,
+                id,
+                ids: Ids::new(&[id]),
+                colorized: Vec::new(),
+            });
         }
         for (text, opens) in &closing {
             let ids: Vec<u32> = opens.iter().map(|o| reg.bracket_key(language, o)).collect();
-            tokens.insert(
-                text.clone(),
-                Rc::new(Kind {
-                    language: language.to_string(),
-                    text: text.clone(),
-                    closing: true,
-                    id: ids[0],
-                    ids,
-                    colorized: colorized
-                        .iter()
-                        .filter(|(_, close)| close == text)
-                        .map(|(open, _)| open.clone())
-                        .collect(),
-                }),
-            );
+            insert(Kind {
+                language: language.to_string(),
+                text: text.clone(),
+                closing: true,
+                id: ids[0],
+                ids: Ids::new(&ids),
+                colorized: colorized
+                    .iter()
+                    .filter(|(_, close)| close == text)
+                    .map(|(open, _)| open.clone())
+                    .collect(),
+            });
         }
         let mut texts: Vec<&String> = tokens.keys().collect();
         texts.sort_by(|a, b| b.encode_utf16().cmp(a.encode_utf16()));
@@ -181,140 +159,6 @@ fn tree_piece(text: &str) -> String {
     piece
 }
 
-/// `NonPeekableTextBufferTokenizer` on one line: the brackets in the tokens that are not strings, comments or
-/// regular expressions. The pattern runs on the rest of the token after each bracket, so a word boundary sees the
-/// end of that bracket as the start of the text.
-fn scan_line(reg: &Registry, line: &Line) -> Result<Vec<Hit>, String> {
-    let mut hits = Vec::new();
-    if !line.balanced {
-        return Ok(hits);
-    }
-    for tok in line.toks.iter().filter(|t| t.std() == STD_OTHER) {
-        let support = LanguageSupport::get(reg, &tok.language)?;
-        let Some(regex) = &support.tree.regex else {
-            continue;
-        };
-        let end = tok.end.min(line.text.len());
-        let mut at = tok.start.min(end);
-        while at < end {
-            let Some(m) = regex.exec(&line.text[at..end], 0) else {
-                break;
-            };
-            let text = String::from_utf16_lossy(&line.text[at + m.start..at + m.end]);
-            // A bracket whose configuration has capital letters is not found, and ends the token.
-            let Some(kind) = support.tree.tokens.get(&text.to_lowercase()) else {
-                break;
-            };
-            hits.push(Hit {
-                start: at + m.start,
-                end: at + m.start + kind.text.encode_utf16().count(),
-                kind: kind.clone(),
-            });
-            at += m.start + kind.text.encode_utf16().count();
-        }
-    }
-    Ok(hits)
-}
-
-/// A position as Monaco's `Length` compares it: the line, then the column. The column may be -1.
-pub(crate) fn offset(line: usize, column: i64) -> i64 {
-    ((line as i64) << 26) + column
-}
-
-struct ParsedPair {
-    opening: Hit,
-    line: usize,
-    start: i64,
-    end: i64,
-}
-
-#[derive(Default)]
-struct Parsed {
-    /// In the order of their opening brackets.
-    pairs: Vec<ParsedPair>,
-    /// Closing brackets that close nothing.
-    orphans: Vec<(i64, Rc<Kind>)>,
-}
-
-pub(crate) fn intersects(a: &[u32], b: &[u32]) -> bool {
-    a.iter().any(|id| b.contains(id))
-}
-
-/// `parseDocument`, without the recursion: a closing bracket ends every open pair up to the one it closes. When it
-/// closes none of the open pairs, it ends nothing.
-fn parse(model: &mut TextModel, reg: &Registry) -> Result<Parsed, String> {
-    struct Frame {
-        pair: usize,
-        opened: Vec<u32>,
-    }
-    let mut parsed = Parsed::default();
-    let mut stack: Vec<Frame> = Vec::new();
-    let line_count = model.line_count();
-    for line in 1..=line_count {
-        for hit in line_hits(model, reg, line)?.iter() {
-            let (start, end) = hit.offsets(line);
-            if !hit.kind.closing {
-                if stack.len() >= MAX_DEPTH {
-                    continue;
-                }
-                let mut opened = stack.last().map_or(Vec::new(), |f| f.opened.clone());
-                if !opened.contains(&hit.kind.id) {
-                    opened.push(hit.kind.id);
-                }
-                stack.push(Frame {
-                    pair: parsed.pairs.len(),
-                    opened,
-                });
-                parsed.pairs.push(ParsedPair {
-                    opening: hit.clone(),
-                    line,
-                    start,
-                    end: i64::MAX,
-                });
-                continue;
-            }
-            loop {
-                let frame = stack.pop_if(|f| intersects(&hit.kind.ids, &f.opened));
-                let Some(frame) = frame else {
-                    parsed.orphans.push((start, hit.kind.clone()));
-                    break;
-                };
-                let pair = &mut parsed.pairs[frame.pair];
-                let kind = &pair.opening.kind;
-                if hit.kind.id == kind.id || intersects(&hit.kind.ids, &kind.ids) {
-                    pair.end = end;
-                    break;
-                }
-                pair.end = start;
-            }
-        }
-    }
-    Ok(parsed)
-}
-
-pub(crate) fn line_hits(
-    model: &mut TextModel,
-    reg: &Registry,
-    line: usize,
-) -> Result<Rc<Vec<Hit>>, String> {
-    if let Some(hits) = model.line_hits(line) {
-        return Ok(hits);
-    }
-    let hits = scan_model_line(model, reg, line)?;
-    model.store_line_hits(line, hits.clone());
-    Ok(hits)
-}
-
-/// The brackets of a line with the tokens it has now.
-pub(crate) fn scan_model_line(
-    model: &mut TextModel,
-    reg: &Registry,
-    line: usize,
-) -> Result<Rc<Vec<Hit>>, String> {
-    let tokens = Line::of_model(model, reg, line)?;
-    Ok(Rc::new(scan_line(reg, &tokens)?))
-}
-
 /// `getLanguageIdAtPosition` of a valid position.
 fn language_at(model: &mut TextModel, reg: &Registry, at: Position) -> Result<String, String> {
     Ok(Line::of_model(model, reg, at.line)?.language_at(at.column as i64 - 1))
@@ -334,6 +178,7 @@ pub(crate) fn has_unmatched_closing_bracket_after(
     if !support.tree.opening.contains(&opening) || model.length() > MAX_TREE_LENGTH {
         return Ok(false);
     }
+    model.request_brackets();
     let last = model.line_count();
     if !model
         .has_accurate_tokens(reg, last)
@@ -341,17 +186,35 @@ pub(crate) fn has_unmatched_closing_bracket_after(
     {
         return Ok(false);
     }
-    let Some(token) = support.tree.tokens.get(&opening.to_lowercase()) else {
+    let token = support.tree.tokens.get(&opening.to_lowercase());
+    let Some((token, _)) = token.filter(|(kind, _)| !kind.closing) else {
         return Ok(false);
     };
-    if token.closing {
+    let from = length_at(position.line, position.column);
+    let Some(tree) = model.bracket_pairs(reg)? else {
         return Ok(false);
+    };
+    let mut nodes = vec![(tree.with_tokens().clone(), 0)];
+    while let Some((node, start)) = nodes.pop() {
+        if !node.missing.intersects(&token.ids) {
+            continue;
+        }
+        if matches!(node.kind, NodeKind::Unexpected) {
+            if start >= from {
+                return Ok(true);
+            }
+            continue;
+        }
+        let mut start = start;
+        for child in node.children() {
+            let end = add(start, child.length);
+            if end >= from {
+                nodes.push((child.clone(), start));
+            }
+            start = end;
+        }
     }
-    let from = offset(position.line - 1, position.column as i64 - 1);
-    Ok(parse(model, reg)?
-        .orphans
-        .iter()
-        .any(|(at, kind)| *at >= from && kind.ids.contains(&token.id)))
+    Ok(false)
 }
 
 /// `findMatchingBracketUp(bracket, position)`: the range of the opening bracket. `column` may be 0, the column of a
@@ -377,18 +240,51 @@ pub(crate) fn find_matching_bracket_up(
     let Some((_, opens)) = support.tree.closing.iter().find(|(c, _)| *c == bracket) else {
         return Ok(None);
     };
-    let at = offset(line - 1, column as i64 - 1);
-    let parsed = parse(model, reg)?;
-    let found = parsed.pairs.iter().rev().find(|p| {
-        let kind = &p.opening.kind;
-        p.start <= at && at <= p.end && kind.language == language && opens.contains(&kind.text)
-    });
-    Ok(found.map(|p| {
-        Range::new(
-            Position::new(p.line, p.opening.start + 1),
-            Position::new(p.line, p.opening.end + 1),
-        )
-    }))
+    model.request_brackets();
+    let Some(tree) = model.bracket_pairs(reg)? else {
+        return Ok(None);
+    };
+    let mut pairs = Vec::new();
+    let root = tree.shown();
+    let at = length_at(line, column);
+    collect_pairs(root, 0, root.length, (at, at), 0, &mut pairs);
+    let found = pairs
+        .iter()
+        .rev()
+        .find(|(kind, _)| kind.language == language && opens.contains(&kind.text));
+    Ok(found.map(|(_, range)| *range))
+}
+
+/// `collectBracketPairs`: the pairs that touch a range, with their opening brackets.
+fn collect_pairs(
+    node: &Node,
+    start: Length,
+    end: Length,
+    range: (Length, Length),
+    level: i64,
+    found: &mut Vec<(Rc<Kind>, Range)>,
+) {
+    if level > MAX_LEVEL {
+        return;
+    }
+    let is_pair = matches!(node.kind, NodeKind::Pair { .. });
+    if let NodeKind::Pair { opening, .. } = &node.kind {
+        let bracket = node.children().next().map_or(0, |b| b.length);
+        found.push((opening.clone(), range_between(start, add(start, bracket))));
+    } else if end < range.0 || start > range.1 {
+        return;
+    }
+    let mut start = start;
+    for child in node.children() {
+        let end = add(start, child.length);
+        if start <= range.1 && end >= range.0 {
+            let is_inside = !matches!(child.kind, NodeKind::Bracket);
+            if is_inside {
+                collect_pairs(child, start, end, range, level + i64::from(is_pair), found);
+            }
+        }
+        start = end;
+    }
 }
 
 /// `_findMatchingBracketUp`, the search of a document too long for a tree: it counts the brackets of one group

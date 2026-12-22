@@ -104,8 +104,9 @@ pub enum EditError {
 impl fmt::Display for EditError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            EditError::Overlapping { first, second } => {
-                write!(f, "edits overlap: {:?} and {:?}", first, second)
+            EditError::Overlapping { .. } => {
+                // Monaco's message.
+                write!(f, "Overlapping ranges are not allowed!")
             }
             EditError::ReadOnly => write!(f, "editor is read-only"),
             EditError::Language(message) => write!(f, "language configuration: {message}"),
@@ -553,6 +554,11 @@ impl TextModel {
         self.tree.get_offset_at(p.line as i64, p.column as i64) as usize
     }
 
+    /// `offset_at` for a position that may be past the end of its line.
+    pub(crate) fn offset_of_kept(&self, p: Position) -> usize {
+        self.tree.get_offset_at(p.line as i64, p.column as i64) as usize
+    }
+
     /// Inverse of `offset_at`, matching Monaco's `getPositionAt`, which clamps the offset to the document.
     pub fn position_at(&self, offset: usize) -> Position {
         let offset = offset.min(self.tree.length() as usize) as i64;
@@ -767,6 +773,8 @@ impl TextModel {
             // The edits come first. A change of the line ending after them says nothing about the cursors.
             if let Some(edits) = event.parts.first_mut() {
                 edits.resulting_selection.clone_from(&resulting_selection);
+            } else if event.is_eol_change {
+                event.parts = vec![event.clone()];
             }
             event.resulting_selection = resulting_selection;
             self.log_content_event(event);
@@ -1024,6 +1032,7 @@ impl TextModel {
             forces.push(op.force_move_markers);
         }
         self.tokens.accept_changes(&changes);
+        self.bracket_text_changed(&changes);
         (changes, forces)
     }
 
@@ -1056,6 +1065,7 @@ impl TextModel {
             text: self.value_units(),
             inserted_end: end,
         };
+        self.bracket_text_changed(std::slice::from_ref(&change));
         // Monaco's `setEOL` says neither undo nor redo, and in a merged event the edits say it.
         let event = self.whole_document_event(change.clone(), false);
         self.pending_event = Some(match self.pending_event.take() {
@@ -1105,10 +1115,10 @@ impl TextModel {
         self.tree = PieceTree::from_text(&text);
         self.apply_default_eol(self.options.default_eol);
         self.decorations.clear();
-        self.tokens.flush();
         self.undo_stack.clear();
         self.redo_stack.clear();
         self.increase_version_id();
+        self.reset_tokens();
         let change = ContentChange {
             range: full,
             range_offset: 0,
@@ -1116,6 +1126,7 @@ impl TextModel {
             text: self.value_units(),
             inserted_end: self.end_position(),
         };
+        self.bracket_text_changed(std::slice::from_ref(&change));
         self.log_content_event(self.whole_document_event(change.clone(), true));
         change
     }
@@ -1191,7 +1202,7 @@ impl TextModel {
             .map(|c| self.history_edit(c.new_position, c.new_end(), &c.old_text))
             .collect();
         let selections = entry.cursor_before.clone();
-        let changes = self.apply_undo_redo(&edits, entry.before_eol, true, selections.clone());
+        let changes = self.apply_undo_redo(&edits, entry.before_eol, true, selections.clone())?;
         self.alternative_version_id = entry.before_version;
         self.redo_stack.push(entry);
         Some(HistoryResult {
@@ -1210,7 +1221,7 @@ impl TextModel {
             .map(|c| self.history_edit(c.old_position, c.old_end(), &c.new_text))
             .collect();
         let selections = entry.cursor_after.clone();
-        let changes = self.apply_undo_redo(&edits, entry.after_eol, false, selections.clone());
+        let changes = self.apply_undo_redo(&edits, entry.after_eol, false, selections.clone())?;
         self.alternative_version_id = entry.after_version;
         self.undo_stack.push(entry);
         Some(HistoryResult {
@@ -1230,25 +1241,32 @@ impl TextModel {
 
     /// Monaco's `_applyUndoRedoEdits`: the edits are applied as an ordinary batch, then the EOL is set
     /// to the one the entry records. A change of EOL normalises the whole document and is reported as
-    /// one change covering it, in the same event.
+    /// one change covering it, in the same event. `None` when the edits do not fit the text.
     fn apply_undo_redo(
         &mut self,
         edits: &[Edit],
         eol: Eol,
         undo: bool,
         selections: Option<Vec<Selection>>,
-    ) -> Vec<ContentChange> {
-        // Edits built from a valid history cannot overlap, so the preparation cannot fail here.
-        let mut changes = self
-            .apply_batch(edits, true, undo, !undo)
-            .expect("history edits do not overlap")
-            .changes;
+    ) -> Option<Vec<ContentChange>> {
+        let mut changes = match self.apply_batch(edits, true, undo, !undo) {
+            Ok(applied) => applied.changes,
+            Err(error) => {
+                // The text was edited without the history, whose offsets are now wrong. `UndoRedoService._onError` drops
+                // it all.
+                self.undo_stack.clear();
+                self.redo_stack.clear();
+                let event = crate::decorations::ModelEvent::Failed(error.to_string());
+                self.decorations.emitter.events.push(event);
+                return None;
+            }
+        };
         if let Some(change) = self.change_eol(eol) {
             self.applied_forces.push(false);
             changes.push(change);
         }
         self.flush_batch_event(selections);
-        changes
+        Some(changes)
     }
 
     /// Monaco's `EditStack._getOrCreateEditStackElement`, which comes before the edit is looked at: a new entry

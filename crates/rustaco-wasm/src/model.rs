@@ -19,9 +19,9 @@ use rustaco_core::{
 use wasm_bindgen::prelude::*;
 
 use crate::{
-    changes_to_js, edit_error, from_js, js_text_units, js_units, model_settings, options_from_dto,
-    set_prop, summary_of, to_js, to_js_string, DecorationDto, IndentSizeInput, ModelEventDto,
-    ModelOptionsDto, UpdateOptionsInput, MONARCH,
+    changes_to_js, from_js, js_text_units, js_units, model_settings, options_from_dto, set_prop,
+    stickiness_from, summary_of, to_js, to_js_string, DecorationDto, IndentSizeInput,
+    ModelEventDto, ModelOptionsDto, UpdateOptionsInput, MONARCH,
 };
 
 /// The model that a `RustacoModel` and the editors on it share.
@@ -190,6 +190,19 @@ impl RustacoContentEvent {
     pub fn to_event(&self) -> Result<JsValue, JsValue> {
         content_to_js(&self.event)
     }
+
+    /// Whether an undo or a redo gives its selections to the editor with the focus.
+    #[wasm_bindgen(getter, js_name = hasSelections)]
+    pub fn has_selections(&self) -> bool {
+        let given = self.event.resulting_selection.as_ref();
+        given.is_some_and(|s| !s.is_empty())
+    }
+
+    /// The events that were merged into this one, for the editors. Empty when there was only one.
+    pub fn parts(&self) -> Vec<RustacoContentEvent> {
+        let parts = self.event.parts.iter().cloned();
+        parts.map(|event| RustacoContentEvent { event }).collect()
+    }
 }
 
 /// Decorations as `[id, ownerId, startLine, startColumn, endLine, endColumn]` for one of the model's own, and as
@@ -216,7 +229,7 @@ fn found_to_js(model: &TextModel, found: Vec<FoundDecoration>) -> Result<Array, 
     Ok(out)
 }
 
-fn monarch_error(e: impl ToString) -> JsValue {
+fn js_error(e: impl ToString) -> JsValue {
     js_sys::Error::new(&e.to_string()).into()
 }
 
@@ -354,7 +367,7 @@ impl RustacoModel {
                 let mut model = self.model.borrow_mut();
                 model.word_at_position(reg, position(line, column))
             })
-            .map_err(monarch_error)?;
+            .map_err(js_error)?;
         let Some(word) = word else {
             return Ok(JsValue::NULL);
         };
@@ -478,7 +491,42 @@ impl RustacoModel {
     pub fn tokenize_in_background(&self) -> Result<bool, JsValue> {
         MONARCH
             .with(|reg| self.model.borrow_mut().tokenize_in_background(reg))
-            .map_err(monarch_error)
+            .map_err(js_error)
+    }
+
+    /// The same for up to `count` lines of a model of `RustacoModelDefaults`. Returns whether there are more.
+    #[wasm_bindgen(js_name = tokenizeSome)]
+    pub fn tokenize_some(&self, count: usize) -> Result<bool, JsValue> {
+        MONARCH
+            .with(|reg| self.model.borrow_mut().tokenize_some(reg, count))
+            .map_err(js_error)
+    }
+
+    /// Whether the language of the model has a tokenizer, and the model is not too large for it.
+    #[wasm_bindgen(js_name = hasTokenizer)]
+    pub fn has_tokenizer(&self) -> bool {
+        MONARCH.with(|reg| self.model.borrow().has_tokenizer(reg))
+    }
+
+    /// Whether there is something to tokenize in the background.
+    #[wasm_bindgen(js_name = needsTokens)]
+    pub fn needs_tokens(&self) -> bool {
+        MONARCH.with(|reg| self.model.borrow_mut().needs_tokens(reg))
+    }
+
+    /// The lines that the editor `view` shows, or nothing for an editor that has left.
+    #[wasm_bindgen(js_name = setVisibleLines)]
+    pub fn set_visible_lines(&self, view: u32, first: Option<usize>, last: Option<usize>) {
+        let lines = first.zip(last);
+        self.model.borrow_mut().set_visible_lines(view, lines);
+    }
+
+    /// Tokenizes lines that have come into view.
+    #[wasm_bindgen(js_name = refreshLines)]
+    pub fn refresh_lines(&self, first: usize, last: usize) -> Result<(), JsValue> {
+        MONARCH
+            .with(|reg| self.model.borrow_mut().refresh_lines(reg, first, last))
+            .map_err(js_error)
     }
 
     // Editing
@@ -521,7 +569,7 @@ impl RustacoModel {
             .model
             .borrow_mut()
             .apply_edits_without_history(&edits)
-            .map_err(edit_error)?;
+            .map_err(js_error)?;
         reverse_to_js(applied.reverse)
     }
 
@@ -542,7 +590,7 @@ impl RustacoModel {
             .model
             .borrow_mut()
             .push_edit_operations(&edits, before.as_deref(), !tracked)
-            .map_err(edit_error)?;
+            .map_err(js_error)?;
         reverse_to_js(applied.reverse)
     }
 
@@ -630,6 +678,21 @@ impl RustacoModel {
         model.remove_all_decorations_with_owner(owner);
     }
 
+    /// `_setTrackedRange`: a decoration that raises no events. Returns its id, or nothing when it is removed.
+    #[wasm_bindgen(js_name = setTrackedRange)]
+    pub fn set_tracked_range(
+        &self,
+        id: Option<f64>,
+        range: Option<Vec<u32>>,
+        stickiness: u32,
+    ) -> Option<f64> {
+        let id = id.map(|id| id as u64);
+        let range = range.map(|q| range_of([q[0], q[1], q[2], q[3]]));
+        let mut model = self.model.borrow_mut();
+        let id = model.set_tracked_range(id, range, stickiness_from(Some(stickiness)))?;
+        Some(id as f64)
+    }
+
     /// The options of a decoration as the core knows them, or `null`.
     #[wasm_bindgen(js_name = getDecorationOptions)]
     pub fn decoration_options(&self, id: f64) -> Result<JsValue, JsValue> {
@@ -668,7 +731,7 @@ impl RustacoModel {
         let mut model = self.model.borrow_mut();
         let found = MONARCH
             .with(|reg| model.find_decorations(reg, range_of([a, b, c, d]), filter, only_minimap))
-            .map_err(monarch_error)?;
+            .map_err(js_error)?;
         found_to_js(&model, found)
     }
 
@@ -688,7 +751,7 @@ impl RustacoModel {
         let mut model = self.model.borrow_mut();
         let found = MONARCH
             .with(|reg| model.find_all_decorations(reg, filter))
-            .map_err(monarch_error)?;
+            .map_err(js_error)?;
         found_to_js(&model, found)
     }
 
@@ -730,19 +793,15 @@ impl RustacoModel {
     // Events and lifecycle
 
     /// The events since the last call, in the order Monaco fires them. An event of the text is a
-    /// `RustacoContentEvent`, one for each time the text changed, and the others are objects with a `kind`.
+    /// `RustacoContentEvent`, and the others are objects with a `kind`.
     #[wasm_bindgen(js_name = takeEvents)]
     pub fn take_events(&self) -> Result<Array, JsValue> {
         let events = self.model.borrow_mut().take_model_events();
         let out = Array::new();
         for event in events {
             match event {
-                ModelEvent::ContentChanged(mut event) => {
-                    let parts = std::mem::take(&mut event.parts);
-                    let parts = if parts.is_empty() { vec![event] } else { parts };
-                    for event in parts {
-                        out.push(&RustacoContentEvent { event }.into());
-                    }
+                ModelEvent::ContentChanged(event) => {
+                    out.push(&RustacoContentEvent { event }.into());
                 }
                 other => {
                     out.push(&to_js(&ModelEventDto::from(other))?);
@@ -816,6 +875,7 @@ impl RustacoModelDefaults {
         let mut model = TextModel::with_creation_options(&js_units(&text), options);
         model.set_language_id(language);
         model.log_content_events();
+        model.tokenize_live();
         RustacoModel {
             model: Rc::new(RefCell::new(model)),
         }

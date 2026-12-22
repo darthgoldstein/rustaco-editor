@@ -15,6 +15,7 @@ const RANDOM_SEED = 20240601;
 const RANDOM_COUNT = 300;
 const cases = [...fixedCases, ...randomCases(RANDOM_SEED, RANDOM_COUNT)];
 const { runCase: runRustaco } = require('./rustaco-side.cjs');
+const { serverReady } = require('./server.cjs');
 
 const ROOT = path.resolve(__dirname, '../..');
 const PORT = Number(process.env.PORT || 8772);
@@ -50,7 +51,7 @@ function describeStateDiff(a, b) {
 async function main() {
   const selected = cases.filter((c) => !filter || c.name.includes(filter));
   const server = spawn('python3', ['-m', 'http.server', String(PORT), '--directory', ROOT], { stdio: 'ignore' });
-  await new Promise((r) => setTimeout(r, 500));
+  await serverReady(PORT);
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   let unexpected = 0;
   try {

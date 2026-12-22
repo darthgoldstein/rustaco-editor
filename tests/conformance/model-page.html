@@ -1,0 +1,235 @@
+<!doctype html>
+<meta charset="utf-8" />
+<style>
+  .host { width: 600px; height: 300px; }
+</style>
+<body></body>
+<script>
+  // Lines that come into view get their tokens after 50 ms. Whether an idle time comes before that, or before the next
+  // frame, is a matter of chance. Here the idle time is the last of them.
+  const { setTimeout: startTimer, clearTimeout: stopTimer } = window;
+  const timers = new Set();
+  window.setTimeout = (callback, delay, ...args) => {
+    if (delay !== 50 || typeof callback !== 'function') return startTimer(callback, delay, ...args);
+    const id = startTimer(() => {
+      timers.delete(id);
+      callback(...args);
+    }, delay);
+    timers.add(id);
+    return id;
+  };
+  window.clearTimeout = (id) => {
+    timers.delete(id);
+    stopTimer(id);
+  };
+
+  // The clock stands still in the idle work, because the tokenizer stops after a millisecond, and a busy machine would
+  // make two events of one.
+  function withStoppedClock(run) {
+    const { now } = Date;
+    const [date, time] = [now(), performance.now()];
+    Date.now = () => date;
+    performance.now = () => time;
+    try {
+      run();
+    } finally {
+      Date.now = now;
+      delete performance.now;
+    }
+  }
+
+  const idle = window.requestIdleCallback.bind(window);
+  const waiting = new Set();
+  let lastIdle = 0;
+  window.requestIdleCallback = (callback, options) => {
+    const id = ++lastIdle;
+    waiting.add(id);
+    const frame = () => requestAnimationFrame(() => {
+      if (!waiting.has(id)) return;
+      if (timers.size) frame();
+      else idle((deadline) => { if (waiting.delete(id)) withStoppedClock(() => callback(deadline)); }, options);
+    });
+    frame();
+    return id;
+  };
+  window.cancelIdleCallback = (id) => waiting.delete(id);
+</script>
+<script src="/node_modules/monaco-editor/min/vs/loader.js"></script>
+<script type="module">
+  // Runs the cases of model-cases.js on one of the two editors: `?side=monaco` or `?side=rustaco`.
+  import { cases } from './model-cases.js';
+
+  // The cases compare the numbers of the models, so both sides start with as many.
+  const LANGUAGES = ['javascript', 'html', 'css', 'python', 'json', 'yaml', 'go'];
+
+  async function load() {
+    if (new URLSearchParams(location.search).get('side') === 'rustaco') {
+      const rustaco = await import('/web/rustaco.js');
+      await rustaco.ready();
+      for (const id of LANGUAGES) rustaco.monaco.editor.createModel('x', id).dispose();
+      return rustaco.monaco;
+    }
+    require.config({ paths: { vs: '/node_modules/monaco-editor/min/vs' } });
+    await new Promise((resolve) => require(['vs/editor/editor.main'], resolve));
+    // The language services set markers of their own, which are no part of this. Only JSON gets its tokens from one.
+    const { css, html, json, typescript } = window.monaco.languages;
+    for (const defaults of [css?.cssDefaults, css?.lessDefaults, css?.scssDefaults, html?.htmlDefaults, html?.handlebarDefaults,
+      html?.razorDefaults, typescript?.typescriptDefaults, typescript?.javascriptDefaults,
+      window.monaco.css?.cssDefaults, window.monaco.html?.htmlDefaults, window.monaco.typescript?.javascriptDefaults,
+      window.monaco.typescript?.typescriptDefaults]) defaults?.setModeConfiguration({});
+    (window.monaco.json ?? json)?.jsonDefaults?.setModeConfiguration({ tokens: true });
+    // The languages that the cases use come first, because Monaco loads them when a model needs them.
+    const { editor } = window.monaco;
+    for (const id of LANGUAGES) {
+      editor.createModel('x', id).dispose();
+      await window.monaco.editor.colorize('x', id, {});
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    return window.monaco;
+  }
+
+  const api = await load();
+  window.api = api;
+  const key = (r) => `[${r.startLineNumber},${r.startColumn} -> ${r.endLineNumber},${r.endColumn}]`;
+
+  // Plain data for the log. A class that is part of the API shows its name.
+  function plain(value, depth = 0) {
+    if (value === undefined) return '<undefined>';
+    if (typeof value === 'number' && !Number.isFinite(value)) return `<${value}>`;
+    if (value === null || typeof value !== 'object') return typeof value === 'function' ? '<function>' : value;
+    if (depth > 8) return '<deep>';
+    if (value instanceof api.Uri) return `Uri(${value})`;
+    if (value instanceof api.Selection) {
+      return `Selection[${value.selectionStartLineNumber},${value.selectionStartColumn} -> ${value.positionLineNumber},${value.positionColumn}]`;
+    }
+    if (value instanceof api.Range) return `Range${key(value)}`;
+    if (value instanceof api.Position) return `Position(${value.lineNumber},${value.column})`;
+    if (typeof value.getVersionId === 'function') return `Model(${value.uri})`;
+    if (typeof value.getEditorType === 'function') return `Editor(${value.getId()})`;
+    if ('ownerId' in value && 'options' in value && 'range' in value) {
+      // Monaco returns the nodes of its interval tree.
+      const { id, ownerId, range, options } = value;
+      return { id, ownerId, range: plain(range, depth + 1), options: plain(options, depth + 1) };
+    }
+    if (Array.isArray(value)) return value.map((v) => plain(v, depth + 1));
+    const out = {};
+    for (const name of Object.keys(value).sort()) {
+      if (name.startsWith('_') || name === 'detailedReasons') continue;
+      out[name] = plain(value[name], depth + 1);
+    }
+    if ('originalIndentSize' in value) out.originalIndentSize = value.originalIndentSize;
+    return out;
+  }
+
+  // After some edits Monaco's bracket parser reads the same empty text for ever, until its array is full. This gets there
+  // sooner. The runner does not compare such a case.
+  if (new URLSearchParams(location.search).get('side') === 'monaco') {
+    const push = Array.prototype.push;
+    Array.prototype.push = function (...items) {
+      if (this.length > 5e6) throw new RangeError('Invalid array length');
+      return push.apply(this, items);
+    };
+  }
+
+  let log = [];
+  window.addEventListener('error', (e) => {
+    e.preventDefault();
+    const message = (e.error?.message ?? e.message).split('\n')[0];
+    // Monaco's own check of its tokens, which fails after some edits of several ranges. It has no effect.
+    if (message.includes('Token length and text length do not match!')) return;
+    log.push(`error: ${message}`);
+  });
+
+  function tools() {
+    const cleanups = [];
+    const host = () => {
+      const el = document.createElement('div');
+      el.className = 'host';
+      document.body.append(el);
+      cleanups.push(() => el.remove());
+      return el;
+    };
+    const t = {
+      api,
+      log: (name, ...values) => { log.push(values.length ? `${name}: ${values.map((v) => JSON.stringify(plain(v))).join(' ')}` : name); },
+      /** Logs what a call returns, or the error that it throws. */
+      call(name, run) {
+        let result;
+        try {
+          result = run();
+        } catch (e) {
+          log.push(`${name} throws ${e?.message ?? e}`);
+          return undefined;
+        }
+        t.log(name, result);
+        return result;
+      },
+      model(value, language, uri) {
+        const model = api.editor.createModel(value, language, typeof uri === 'string' ? api.Uri.parse(uri) : uri);
+        cleanups.push(() => { if (!model.isDisposed()) model.dispose(); });
+        return model;
+      },
+      editor(options) {
+        // Monaco's highlights of the word at the cursor are not ported, and one editor's go on in the others.
+        const editor = api.editor.create(host(), { occurrencesHighlight: 'off', ...options });
+        cleanups.unshift(() => {
+          document.activeElement.blur();
+          editor.dispose();
+        });
+        return editor;
+      },
+      add: (disposable) => { cleanups.push(() => disposable.dispose()); return disposable; },
+      /** Waits until the timers, the frames and the idle work have run. */
+      async settle(ms = 60) {
+        await new Promise((resolve) => setTimeout(resolve, ms));
+        for (let i = 0; i < 2; i++) {
+          await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve)));
+          await new Promise((resolve) => requestIdleCallback(resolve));
+        }
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      },
+      watchModel(model, name) {
+        for (const event of [
+          'onDidChangeContent', 'onDidChangeDecorations', 'onDidChangeOptions', 'onDidChangeLanguage',
+          'onDidChangeLanguageConfiguration', 'onDidChangeAttached', 'onWillDispose',
+        ]) model[event]((e) => t.log(`${name}.${event}`, e));
+      },
+      watchEditor(editor, name) {
+        for (const event of [
+          'onDidChangeModelContent', 'onDidChangeModelLanguage', 'onDidChangeModelLanguageConfiguration',
+          'onDidChangeModelOptions', 'onDidChangeModelDecorations', 'onWillChangeModel', 'onDidChangeModel',
+          'onDidChangeCursorPosition', 'onDidChangeCursorSelection', 'onDidDispose',
+        ]) editor[event]((e) => t.log(`${name}.${event}`, e));
+      },
+      watchService() {
+        const { editor } = api;
+        t.add(editor.onDidCreateModel((m) => t.log('create', m)));
+        t.add(editor.onWillDisposeModel((m) => t.log('will dispose', m, m.isDisposed())));
+        t.add(editor.onDidChangeModelLanguage((e) => t.log('language', e)));
+        t.add(editor.onDidChangeMarkers((e) => t.log('markers', e)));
+      },
+    };
+    return { t, cleanUp: () => { for (const cleanup of cleanups) cleanup(); } };
+  }
+
+  /** Runs one case and returns its log. The cases run in order, because ids and settings carry over. */
+  window.runCase = async (i) => {
+    log = [];
+    const { t, cleanUp } = tools();
+    try {
+      await cases[i].run(t);
+    } catch (e) {
+      log.push(`case throws ${e?.stack ?? e}`);
+    }
+    await t.settle(5);
+    const out = log;
+    log = [];
+    try {
+      cleanUp();
+    } catch (e) {
+      out.push(`clean up throws ${e?.message ?? e}`);
+    }
+    return out;
+  };
+  window.caseNames = cases.map((c) => c.name);
+</script>

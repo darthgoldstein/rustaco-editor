@@ -9,6 +9,7 @@ const { spawn } = require('node:child_process');
 const { chromium } = require('playwright');
 const { cursorCases, randomCursorCases, randomSegmenterCases } = require('./cursor-cases.cjs');
 const { runCursorCase: runRustaco } = require('./cursor-side.cjs');
+const { serverReady } = require('./server.cjs');
 
 const ROOT = path.resolve(__dirname, '../..');
 const PORT = Number(process.env.PORT || 8773);
@@ -23,7 +24,7 @@ const cases = [...cursorCases, ...randomCursorCases(CURSOR_SEED, CURSOR_COUNT),
 async function main() {
   const selected = cases.filter((c) => !filter || c.name.includes(filter));
   const server = spawn('python3', ['-m', 'http.server', String(PORT), '--directory', ROOT], { stdio: 'ignore' });
-  await new Promise((r) => setTimeout(r, 500));
+  await serverReady(PORT);
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   let failed = 0;
   try {

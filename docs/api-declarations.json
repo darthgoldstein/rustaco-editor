@@ -57,25 +57,29 @@
    "path": "Emitter",
    "kind": "class",
    "owner": 1,
-   "status": "not ported"
+   "members": "event fire dispose",
+   "status": "ported"
   },
   {
    "path": "MarkerTag",
    "kind": "enum",
    "owner": 1,
-   "status": "not ported"
+   "members": "Unnecessary Deprecated",
+   "status": "ported"
   },
   {
    "path": "MarkerSeverity",
    "kind": "enum",
    "owner": 1,
-   "status": "not ported"
+   "members": "Hint Info Warning Error",
+   "status": "ported"
   },
   {
    "path": "CancellationTokenSource",
    "kind": "class",
    "owner": 1,
-   "status": "not ported"
+   "members": "token cancel dispose",
+   "status": "ported"
   },
   {
    "path": "CancellationToken",
@@ -87,7 +91,8 @@
    "path": "Uri",
    "kind": "class",
    "owner": 1,
-   "status": "not ported"
+   "members": "static:isUri scheme authority path query fragment fsPath with static:parse static:file static:from static:joinPath toString toJSON static:revive",
+   "status": "ported"
   },
   {
    "path": "UriComponents",
@@ -99,13 +104,15 @@
    "path": "KeyCode",
    "kind": "enum",
    "owner": 1,
-   "status": "not ported"
+   "members": "DependsOnKbLayout Unknown Backspace Tab Enter Shift Ctrl Alt PauseBreak CapsLock Escape Space PageUp PageDown End Home LeftArrow UpArrow RightArrow DownArrow Insert Delete Digit0 Digit1 Digit2 Digit3 Digit4 Digit5 Digit6 Digit7 Digit8 Digit9 KeyA KeyB KeyC KeyD KeyE KeyF KeyG KeyH KeyI KeyJ KeyK KeyL KeyM KeyN KeyO KeyP KeyQ KeyR KeyS KeyT KeyU KeyV KeyW KeyX KeyY KeyZ Meta ContextMenu F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 F13 F14 F15 F16 F17 F18 F19 F20 F21 F22 F23 F24 NumLock ScrollLock Semicolon Equal Comma Minus Period Slash Backquote BracketLeft Backslash BracketRight Quote OEM_8 IntlBackslash Numpad0 Numpad1 Numpad2 Numpad3 Numpad4 Numpad5 Numpad6 Numpad7 Numpad8 Numpad9 NumpadMultiply NumpadAdd NUMPAD_SEPARATOR NumpadSubtract NumpadDecimal NumpadDivide KEY_IN_COMPOSITION ABNT_C1 ABNT_C2 AudioVolumeMute AudioVolumeUp AudioVolumeDown BrowserSearch BrowserHome BrowserBack BrowserForward MediaTrackNext MediaTrackPrevious MediaStop MediaPlayPause LaunchMediaPlayer LaunchMail LaunchApp2 Clear MAX_VALUE",
+   "status": "ported"
   },
   {
    "path": "KeyMod",
    "kind": "class",
    "owner": 1,
-   "status": "not ported"
+   "members": "static:CtrlCmd static:Shift static:Alt static:WinCtrl static:chord",
+   "status": "ported"
   },
   {
    "path": "IMarkdownString",
@@ -147,7 +154,8 @@
    "path": "Position",
    "kind": "class",
    "owner": 1,
-   "status": "not ported"
+   "members": "lineNumber column with delta equals static:equals isBefore static:isBefore isBeforeOrEqual static:isBeforeOrEqual static:compare clone toString static:lift static:isIPosition toJSON",
+   "status": "ported"
   },
   {
    "path": "IRange",
@@ -159,7 +167,8 @@
    "path": "Range",
    "kind": "class",
    "owner": 1,
-   "status": "not ported"
+   "members": "startLineNumber startColumn endLineNumber endColumn isEmpty static:isEmpty containsPosition static:containsPosition containsRange static:containsRange strictContainsRange static:strictContainsRange plusRange static:plusRange intersectRanges static:intersectRanges equalsRange static:equalsRange getEndPosition static:getEndPosition getStartPosition static:getStartPosition toString setEndPosition setStartPosition collapseToStart static:collapseToStart collapseToEnd static:collapseToEnd delta isSingleLine static:fromPositions static:lift static:isIRange static:areIntersectingOrTouching static:areIntersecting static:areOnlyIntersecting static:compareRangesUsingStarts static:compareRangesUsingEnds static:spansMultipleLines toJSON",
+   "status": "ported"
   },
   {
    "path": "ISelection",
@@ -171,19 +180,22 @@
    "path": "Selection",
    "kind": "class",
    "owner": 1,
-   "status": "not ported"
+   "members": "selectionStartLineNumber selectionStartColumn positionLineNumber positionColumn toString equalsSelection static:selectionsEqual getDirection setEndPosition getPosition getSelectionStart setStartPosition static:fromPositions static:fromRange static:liftSelection static:selectionsArrEqual static:isISelection static:createWithDirection",
+   "status": "ported"
   },
   {
    "path": "SelectionDirection",
    "kind": "enum",
    "owner": 1,
-   "status": "not ported"
+   "members": "LTR RTL",
+   "status": "ported"
   },
   {
    "path": "Token",
    "kind": "class",
    "owner": 1,
-   "status": "not ported"
+   "members": "offset type language _tokenBrand toString",
+   "status": "ported"
   },
   {
    "path": "editor",
@@ -273,13 +285,13 @@
    "path": "editor.createModel",
    "kind": "function",
    "owner": 4,
-   "status": "partly ported"
+   "status": "ported"
   },
   {
    "path": "editor.setModelLanguage",
    "kind": "function",
    "owner": 4,
-   "status": "partly ported"
+   "status": "ported"
   },
   {
    "path": "editor.setModelMarkers",
@@ -309,31 +321,31 @@
    "path": "editor.getModel",
    "kind": "function",
    "owner": 4,
-   "status": "partly ported"
+   "status": "ported"
   },
   {
    "path": "editor.getModels",
    "kind": "function",
    "owner": 4,
-   "status": "partly ported"
+   "status": "ported"
   },
   {
    "path": "editor.onDidCreateModel",
    "kind": "function",
    "owner": 4,
-   "status": "partly ported"
+   "status": "ported"
   },
   {
    "path": "editor.onWillDisposeModel",
    "kind": "function",
    "owner": 4,
-   "status": "partly ported"
+   "status": "ported"
   },
   {
    "path": "editor.onDidChangeModelLanguage",
    "kind": "function",
    "owner": 4,
-   "status": "partly ported"
+   "status": "ported"
   },
   {
    "path": "editor.createWebWorker",
@@ -525,12 +537,14 @@
    "path": "editor.IMarker",
    "kind": "interface",
    "owner": 4,
+   "members": "owner resource severity code message source startLineNumber startColumn endLineNumber endColumn modelVersionId relatedInformation tags origin",
    "status": "ported"
   },
   {
    "path": "editor.IMarkerData",
    "kind": "interface",
    "owner": 4,
+   "members": "code severity message source startLineNumber startColumn endLineNumber endColumn modelVersionId relatedInformation tags origin",
    "status": "ported"
   },
   {
@@ -573,6 +587,7 @@
    "path": "editor.ISingleEditOperation",
    "kind": "interface",
    "owner": 4,
+   "members": "range text forceMoveMarkers",
    "status": "ported"
   },
   {
@@ -621,24 +636,28 @@
    "path": "editor.IModelDecorationGlyphMarginOptions",
    "kind": "interface",
    "owner": 4,
+   "members": "position persistLane",
    "status": "ported"
   },
   {
    "path": "editor.IModelDecorationOverviewRulerOptions",
    "kind": "interface",
    "owner": 4,
+   "members": "position",
    "status": "ported"
   },
   {
    "path": "editor.IModelDecorationMinimapOptions",
    "kind": "interface",
    "owner": 4,
+   "members": "position sectionHeaderStyle sectionHeaderText",
    "status": "ported"
   },
   {
    "path": "editor.IModelDecorationOptions",
    "kind": "interface",
    "owner": 4,
+   "members": "stickiness className shouldFillLineOnLineBreak blockClassName blockIsAfterEnd blockDoesNotCollapse blockPadding glyphMarginHoverMessage hoverMessage lineNumberHoverMessage isWholeLine showIfCollapsed zIndex overviewRuler minimap glyphMarginClassName glyphMargin lineHeight fontFamily fontSize fontWeight fontStyle linesDecorationsClassName linesDecorationsTooltip lineNumberClassName firstLineDecorationClassName marginClassName inlineClassName inlineClassNameAffectsLetterSpacing beforeContentClassName afterContentClassName after before textDirection",
    "status": "ported"
   },
   {
@@ -663,30 +682,35 @@
    "path": "editor.IModelDeltaDecoration",
    "kind": "interface",
    "owner": 4,
+   "members": "range options",
    "status": "ported"
   },
   {
    "path": "editor.IModelDecoration",
    "kind": "interface",
    "owner": 4,
+   "members": "id ownerId range options",
    "status": "ported"
   },
   {
    "path": "editor.EndOfLinePreference",
    "kind": "enum",
    "owner": 4,
+   "members": "TextDefined LF CRLF",
    "status": "ported"
   },
   {
    "path": "editor.DefaultEndOfLine",
    "kind": "enum",
    "owner": 4,
+   "members": "LF CRLF",
    "status": "ported"
   },
   {
    "path": "editor.EndOfLineSequence",
    "kind": "enum",
    "owner": 4,
+   "members": "LF CRLF",
    "status": "ported"
   },
   {
@@ -699,6 +723,7 @@
    "path": "editor.IValidEditOperation",
    "kind": "interface",
    "owner": 4,
+   "members": "range text",
    "status": "ported"
   },
   {
@@ -723,6 +748,7 @@
    "path": "editor.ITextModelUpdateOptions",
    "kind": "interface",
    "owner": 4,
+   "members": "tabSize indentSize insertSpaces trimAutoWhitespace bracketColorizationOptions",
    "status": "ported"
   },
   {
@@ -735,6 +761,7 @@
    "path": "editor.TrackedRangeStickiness",
    "kind": "enum",
    "owner": 4,
+   "members": "AlwaysGrowsWhenTypingAtEdges NeverGrowsWhenTypingAtEdges GrowsOnlyWhenTypingBefore GrowsOnlyWhenTypingAfter",
    "status": "ported"
   },
   {
@@ -747,7 +774,8 @@
    "path": "editor.ITextModel",
    "kind": "interface",
    "owner": 4,
-   "status": "partly ported"
+   "members": "uri id getOptions getVersionId getAlternativeVersionId setValue getValue createSnapshot getValueLength getValueInRange getValueLengthInRange getCharacterCountInRange getLineCount getLineContent getLineLength getLinesContent getEOL getEndOfLineSequence getLineMinColumn getLineMaxColumn getLineFirstNonWhitespaceColumn getLineLastNonWhitespaceColumn validatePosition modifyPosition validateRange isValidRange getOffsetAt getPositionAt getFullModelRange isDisposed findMatches findNextMatch findPreviousMatch getLanguageId getWordAtPosition getWordUntilPosition deltaDecorations getDecorationOptions getDecorationRange getLineDecorations getLinesDecorations getDecorationsInRange getAllDecorations getAllMarginDecorations getOverviewRulerDecorations getInjectedTextDecorations getCustomLineHeightsDecorations getCustomLineHeightsDecorationsInRange normalizeIndentation updateOptions detectIndentation pushStackElement popStackElement pushEditOperations pushEOL applyEdits setEOL undo canUndo redo canRedo onDidChangeContent onDidChangeDecorations onDidChangeOptions onDidChangeLanguage onDidChangeLanguageConfiguration onDidChangeAttached onWillDispose dispose isAttachedToEditor",
+   "status": "ported"
   },
   {
    "path": "editor.PositionAffinity",
@@ -813,6 +841,7 @@
    "path": "editor.IModelChangedEvent",
    "kind": "interface",
    "owner": 4,
+   "members": "oldModelUrl newModelUrl",
    "status": "ported"
   },
   {
@@ -903,6 +932,7 @@
    "path": "editor.IModelLanguageChangedEvent",
    "kind": "interface",
    "owner": 4,
+   "members": "oldLanguage newLanguage source",
    "status": "ported"
   },
   {
@@ -915,6 +945,7 @@
    "path": "editor.IModelContentChangedEvent",
    "kind": "interface",
    "owner": 4,
+   "members": "changes eol versionId isUndoing isRedoing isFlush isEolChange detailedReasonsChangeLengths",
    "status": "ported"
   },
   {
@@ -927,18 +958,21 @@
    "path": "editor.IModelDecorationsChangedEvent",
    "kind": "interface",
    "owner": 4,
+   "members": "affectsMinimap affectsOverviewRuler affectsGlyphMargin affectsLineNumber",
    "status": "ported"
   },
   {
    "path": "editor.IModelOptionsChangedEvent",
    "kind": "interface",
    "owner": 4,
+   "members": "tabSize indentSize insertSpaces trimAutoWhitespace",
    "status": "ported"
   },
   {
    "path": "editor.IModelContentChange",
    "kind": "interface",
    "owner": 4,
+   "members": "range rangeOffset rangeLength text",
    "status": "ported"
   },
   {
@@ -1569,7 +1603,7 @@
    "path": "editor.IReadOnlyModel",
    "kind": "type",
    "owner": 4,
-   "status": "partly ported"
+   "status": "ported"
   },
   {
    "path": "editor.IModel",

@@ -20,6 +20,11 @@ pub(crate) struct TrackedCursor {
 }
 
 impl Editor {
+    /// Sets the id that owns the decorations of the editor. Each of the editors on a model needs its own.
+    pub fn set_owner_id(&mut self, id: u32) {
+        self.owner_id = id;
+    }
+
     /// Exchanges the model of the editor with another one. The cursors stay.
     pub fn swap_model(&mut self, model: &mut TextModel) {
         std::mem::swap(&mut self.model, model);

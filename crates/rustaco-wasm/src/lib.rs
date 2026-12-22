@@ -15,7 +15,7 @@ use std::ops::{Deref, DerefMut};
 use js_sys::{Array, JsString, Object, Reflect};
 use rustaco_core::markers::{MarkerInput, MarkerService};
 use rustaco_core::model_options::{ModelOptions, ModelSettings};
-use rustaco_core::{ActionArgs, ContributionOptions, Locale, MatchMode, WordSegmenter};
+use rustaco_core::{ActionArgs, ContributionOptions, Locale, MatchMode, Reason, WordSegmenter};
 use rustaco_core::{
     ColumnMove, Command, ContentChange, CursorMoveArgs, DecorationOptions, Edit, EditError, Editor,
     NewDecoration, Position, Range, Selection, Stickiness, TextModel, WordNavigation,
@@ -428,6 +428,9 @@ enum ModelEventDto {
         attached: bool,
     },
     WillDispose,
+    Failed {
+        message: String,
+    },
     /// Only for a model that logs its content events, which the methods of an editor return themselves.
     Content,
 }
@@ -555,6 +558,7 @@ impl From<ModelEvent> for ModelEventDto {
             ModelEvent::InjectedTextChanged(lines) => ModelEventDto::InjectedText { lines },
             ModelEvent::AttachedChanged(attached) => ModelEventDto::Attached { attached },
             ModelEvent::WillDispose => ModelEventDto::WillDispose,
+            ModelEvent::Failed(message) => ModelEventDto::Failed { message },
             ModelEvent::ContentChanged(_) => ModelEventDto::Content,
             ModelEvent::OptionsChanged(c) => ModelEventDto::Options {
                 tab_size: c.tab_size,
@@ -568,7 +572,7 @@ impl From<ModelEvent> for ModelEventDto {
 
 /// Monaco's `TrackedRangeStickiness` values: 0 always grows, 1 never grows, 2 grows only before, 3 grows only
 /// after. A missing value is `0`, as Monaco's `_normalizeOptions` gives it.
-fn stickiness_from(value: Option<u32>) -> Stickiness {
+pub(crate) fn stickiness_from(value: Option<u32>) -> Stickiness {
     match value.unwrap_or(0) {
         1 => Stickiness::NeverGrowsWhenTypingAtEdges,
         2 => Stickiness::GrowsOnlyWhenTypingBefore,
@@ -993,6 +997,12 @@ impl RustacoEditor {
         })
     }
 
+    /// Sets the id that owns the decorations of the editor in a model that it shares.
+    #[wasm_bindgen(js_name = setOwnerId)]
+    pub fn set_owner_id(&self, id: u32) {
+        self.ed().set_owner_id(id);
+    }
+
     /// Shows a shared model in place of the one before, with new cursors.
     #[wasm_bindgen(js_name = setSharedModel)]
     pub fn set_shared_model(&mut self, model: &RustacoModel, uri: &str) {
@@ -1040,7 +1050,9 @@ impl RustacoEditor {
     /// kind and its leftover columns, and the position and its leftover columns.
     #[wasm_bindgen(js_name = cursorStates)]
     pub fn cursor_states(&self) -> Vec<f64> {
-        let editor = self.ed();
+        // Not with the model: that would take the ranges of the cursors anew, also before the editor has heard of a
+        // change that they have to follow.
+        let editor = self.inner.borrow();
         let states = editor.cursor_states().iter();
         states
             .flat_map(|s| {
@@ -1154,8 +1166,10 @@ impl RustacoEditor {
 
     #[wasm_bindgen(js_name = getSelections)]
     pub fn get_selections(&self) -> Result<JsValue, JsValue> {
+        // Without the model, for the same reason as `cursor_states`.
         let out: Vec<SelectionOut> = self
-            .ed()
+            .inner
+            .borrow()
             .selections()
             .iter()
             .copied()
@@ -1805,6 +1819,22 @@ impl RustacoEditor {
         self.ed().take_highlight_timer()
     }
 
+    /// From now on the host calls `highlightSelection` when it sends `onDidChangeCursorSelection`.
+    #[wasm_bindgen(js_name = highlightLater)]
+    pub fn highlight_later(&mut self) {
+        self.ed().highlight_later();
+    }
+
+    /// Updates the highlights for new selections. `explicit` is whether the reason of the event is `Explicit`.
+    #[wasm_bindgen(js_name = highlightSelection)]
+    pub fn highlight_selection(&mut self, explicit: bool) {
+        self.ed().highlight_selection(if explicit {
+            Reason::Explicit
+        } else {
+            Reason::Other
+        });
+    }
+
     #[wasm_bindgen(js_name = updateSelectionHighlights)]
     pub fn update_selection_highlights(&mut self) {
         self.ed().update_selection_highlights();
@@ -1858,6 +1888,13 @@ impl RustacoEditor {
     #[wasm_bindgen(js_name = setSelectionHighlight)]
     pub fn set_selection_highlight(&mut self, value: bool) {
         self.update_contribution_options(|o| o.selection_highlight = value);
+    }
+
+    /// Monaco's `occurrencesHighlight`: `off`, `singleFile` or `multiFile`. `false` used to be `off`.
+    #[wasm_bindgen(js_name = setOccurrencesHighlight)]
+    pub fn set_occurrences_highlight(&mut self, value: JsValue) {
+        let off = value == false || value.as_string().as_deref() == Some("off");
+        self.update_contribution_options(|o| o.occurrences_highlight = !off);
     }
 
     #[wasm_bindgen(js_name = setSelectionHighlightMultiline)]

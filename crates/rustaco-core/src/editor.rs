@@ -64,6 +64,8 @@ pub struct Editor {
     pub(crate) auto_closed: Vec<AutoClosed>,
     /// The decorations over the selections of the cursors, in an editor that shares its model.
     pub(crate) tracked_cursors: Vec<TrackedCursor>,
+    /// Monaco's editor id, which owns the decorations of the editor.
+    pub(crate) owner_id: u32,
     /// Set while an input method composes text.
     composition: Option<Composition>,
     /// The state of Monaco's editor contributions.
@@ -102,6 +104,7 @@ impl Editor {
             column_select: None,
             auto_closed: Vec::new(),
             tracked_cursors: Vec::new(),
+            owner_id: 1,
             composition: None,
             contrib: Contributions::default(),
             attached: false,
@@ -133,12 +136,12 @@ impl Editor {
     pub fn detach_model(&mut self) {
         if self.attached {
             self.attached = false;
+            self.model.on_before_detached();
             self.untrack_cursor_selections();
             self.dispose_auto_closed();
             self.contrib.model_changed();
             self.paste_listener_changed();
             self.model_changes.push((self.attached_uri.take(), None));
-            self.model.on_before_detached();
         }
     }
 
@@ -598,8 +601,10 @@ impl Editor {
 
     fn remove_auto_closed(&mut self, actions: Vec<AutoClosed>) {
         for action in actions {
+            self.model.begin_decoration_changes();
             self.model.delta_decorations(0, &action.characters, &[]);
             self.model.delta_decorations(0, &action.enclosing, &[]);
+            self.model.end_decoration_changes();
         }
     }
 

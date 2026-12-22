@@ -1,20 +1,16 @@
 //! Bracket pair colours (`colorizedBracketPairsDecorationProvider.js` and the queries of `bracketPairsTree.js`): the
 //! brackets in a range with their nesting levels, as the decorations that Monaco makes of them.
 //!
-//! Monaco keeps two trees while a model is not tokenized to its end: one of the text as it was when the brackets were
-//! first asked for, which it shows, and one that follows the tokens. The first goes once the background tokenization
-//! completes. The port keeps the brackets of each line for both cases, and builds the tree again after a change.
+//! The trees are in `bracket_tree.rs`.
 
 use std::collections::HashMap;
-use std::rc::Rc;
 
-use crate::brackets::{self, offset, Hit, Kind, MAX_DEPTH, MAX_TREE_LENGTH};
-use crate::model::TextModel;
-use crate::monarch::Registry;
-use crate::position::{Position, Range};
-
-/// The level that `collectBrackets` does not go below.
-const MAX_LEVEL: i64 = 200;
+use crate::bracket_tree::{add, length_at, range_between, BracketPairsTree};
+use crate::bracket_tree::{Length, Node, NodeKind, TextEdit};
+use crate::brackets::{MAX_LEVEL, MAX_TREE_LENGTH};
+use crate::model::{ContentChange, TextModel};
+use crate::monarch::{bundled_registry, Registry};
+use crate::position::Range;
 
 /// `ColorProvider`: the number of class names.
 const LEVEL_CLASSES: i64 = 30;
@@ -45,163 +41,37 @@ pub(crate) struct BracketTree {
     requested: bool,
     /// Whether Monaco has a `BracketPairsTree` now.
     exists: bool,
-    /// The tree of a version of the text, a state of its tokens, and whether they are complete.
-    tree: Option<((u64, u64, bool), Rc<Node>)>,
-}
-
-#[derive(Debug)]
-struct Node {
-    start: i64,
-    end: i64,
-    content: Content,
-}
-
-#[derive(Debug)]
-enum Content {
-    Text,
-    Unexpected,
-    Bracket,
-    List(Vec<Node>),
-    Pair {
-        opening: Rc<Kind>,
-        closing: Option<Rc<Kind>>,
-        /// The opening bracket, the list inside, and the closing bracket.
-        children: Vec<Node>,
-    },
-}
-
-enum TokenKind {
-    Text,
-    Bracket(Rc<Kind>),
-}
-
-struct Token {
-    start: i64,
-    end: i64,
-    kind: TokenKind,
-}
-
-/// `Parser`, which reads every bracket of the document.
-struct Parser {
-    tokens: Vec<Token>,
-    next: usize,
-}
-
-impl Parser {
-    fn parse_list(&mut self, opened: &[u32], depth: usize) -> Vec<Node> {
-        let mut items = Vec::new();
-        while let Some(token) = self.tokens.get(self.next) {
-            let (start, end) = (token.start, token.end);
-            let leaf = |content| Node {
-                start,
-                end,
-                content,
-            };
-            let kind = match &token.kind {
-                TokenKind::Text => {
-                    self.next += 1;
-                    items.push(leaf(Content::Text));
-                    continue;
-                }
-                TokenKind::Bracket(kind) => kind.clone(),
-            };
-            if kind.closing {
-                if brackets::intersects(&kind.ids, opened) {
-                    break;
-                }
-                self.next += 1;
-                items.push(leaf(Content::Unexpected));
-                continue;
-            }
-            self.next += 1;
-            if depth >= MAX_DEPTH {
-                items.push(leaf(Content::Text));
-                continue;
-            }
-            items.push(self.parse_pair(kind, start, end, opened, depth));
-        }
-        items
-    }
-
-    fn parse_pair(
-        &mut self,
-        kind: Rc<Kind>,
-        start: i64,
-        end: i64,
-        opened: &[u32],
-        depth: usize,
-    ) -> Node {
-        let mut inside = opened.to_vec();
-        if !inside.contains(&kind.id) {
-            inside.push(kind.id);
-        }
-        let mut children = vec![Node {
-            start,
-            end,
-            content: Content::Bracket,
-        }];
-        let list = self.parse_list(&inside, depth + 1);
-        let mut last = end;
-        if let (Some(first), Some(end)) = (list.first(), list.last()) {
-            last = end.end;
-            children.push(Node {
-                start: first.start,
-                end: last,
-                content: Content::List(list),
-            });
-        }
-        let mut closing = None;
-        if let Some(token) = self.tokens.get(self.next) {
-            if let TokenKind::Bracket(k) = &token.kind {
-                if k.closing && (k.id == kind.id || brackets::intersects(&k.ids, &kind.ids)) {
-                    closing = Some(k.clone());
-                    last = token.end;
-                    children.push(Node {
-                        start: token.start,
-                        end: token.end,
-                        content: Content::Bracket,
-                    });
-                    self.next += 1;
-                }
-            }
-        }
-        Node {
-            start,
-            end: last,
-            content: Content::Pair {
-                opening: kind,
-                closing,
-                children,
-            },
-        }
-    }
+    /// The tree, or `None` when it is still to be made. A live model makes it at once, as Monaco does. For another one
+    /// its tokens are taken as complete, and they may not be there yet.
+    tree: Option<BracketPairsTree>,
 }
 
 struct Collector<'a> {
-    start: i64,
-    end: i64,
+    start: Length,
+    end: Length,
     /// `levelPerBracketType`.
     levels: HashMap<&'a str, i64>,
     independent: bool,
     found: Vec<ColoredBracket>,
 }
 
+/// How deep a node is: in all pairs, and in the pairs of its own type.
+#[derive(Clone, Copy)]
+struct Level {
+    all: i64,
+    same_type: i64,
+}
+
 impl<'a> Collector<'a> {
-    fn push(&mut self, node: &Node, level: i64, same_type_level: i64, invalid: bool) {
-        let position =
-            |at: i64| Position::new((at >> 26) as usize + 1, (at & ((1 << 26) - 1)) as usize + 1);
+    fn push(&mut self, start: Length, end: Length, level: i64, same_type: i64, invalid: bool) {
         let class_name = if invalid {
             "unexpected-closing-bracket".to_string()
         } else {
-            let level = if self.independent {
-                same_type_level
-            } else {
-                level
-            };
+            let level = if self.independent { same_type } else { level };
             format!("bracket-highlighting-{}", level % LEVEL_CLASSES)
         };
         self.found.push(ColoredBracket {
-            range: Range::new(position(node.start), position(node.end)),
+            range: range_between(start, end),
             nesting_level: level,
             class_name,
         });
@@ -212,60 +82,63 @@ impl<'a> Collector<'a> {
     fn collect(
         &mut self,
         mut node: &'a Node,
-        mut level: i64,
-        mut same_type_level: i64,
+        mut start: Length,
+        mut level: Level,
         parent_is_incomplete: bool,
     ) {
-        if level > MAX_LEVEL {
+        if level.all > MAX_LEVEL {
             return;
         }
         'node: loop {
-            match &node.content {
-                Content::Text => return,
-                Content::Unexpected => return self.push(node, level - 1, 0, true),
-                Content::Bracket => {
-                    return self.push(node, level - 1, same_type_level - 1, parent_is_incomplete)
+            let end = add(start, node.length);
+            let mut inside = Level {
+                same_type: 0,
+                ..level
+            };
+            let mut pair = None;
+            match &node.kind {
+                NodeKind::Text => return,
+                NodeKind::Unexpected => return self.push(start, end, level.all - 1, 0, true),
+                NodeKind::Bracket => {
+                    let (all, same_type) = (level.all - 1, level.same_type - 1);
+                    return self.push(start, end, all, same_type, parent_is_incomplete);
                 }
-                Content::List(children) => {
-                    for child in children {
-                        if child.start <= self.end && child.end >= self.start {
-                            if child.end >= self.end {
-                                node = child;
-                                continue 'node;
-                            }
-                            self.collect(child, level, 0, false);
-                        }
-                    }
-                    return;
-                }
-                Content::Pair {
-                    opening,
-                    closing,
-                    children,
-                } => {
+                NodeKind::List { .. } => {}
+                NodeKind::Pair { opening, closing } => {
                     let colorize = closing.as_ref().is_none_or(|c| c.closes_colorized(opening));
                     let step = i64::from(colorize);
                     let same = *self.levels.entry(opening.text()).or_insert(0);
                     self.levels.insert(opening.text(), same + step);
-                    for child in children {
-                        if child.start > self.end || child.end < self.start {
-                            continue;
-                        }
-                        let is_bracket = matches!(child.content, Content::Bracket);
-                        if child.end >= self.end && !is_bracket {
-                            node = child;
-                            level += step;
-                            same_type_level = same + step;
-                            continue 'node;
-                        }
-                        if colorize || !is_bracket || closing.is_none() {
-                            self.collect(child, level + step, same + step, closing.is_none());
-                        }
-                    }
-                    self.levels.insert(opening.text(), same);
-                    return;
+                    inside = Level {
+                        all: level.all + step,
+                        same_type: same + step,
+                    };
+                    pair = Some((opening.text(), same, colorize, closing.is_none()));
                 }
             }
+            let is_open = pair.is_some_and(|p| p.3);
+            for child in node.children() {
+                let end = add(start, child.length);
+                if start <= self.end && end >= self.start {
+                    let is_bracket = matches!(child.kind, NodeKind::Bracket);
+                    if end >= self.end && !(is_bracket && pair.is_some()) {
+                        node = child;
+                        // In a list the level of the type stays, for the pairs count it themselves.
+                        if pair.is_some() {
+                            level = inside;
+                        }
+                        continue 'node;
+                    }
+                    if pair.is_none_or(|p| p.2 || p.3) || !is_bracket {
+                        self.collect(child, start, inside, is_open);
+                    }
+                }
+                start = end;
+            }
+            if let Some((text, same, ..)) = pair {
+                self.levels.insert(text, same);
+            }
+            return;
         }
     }
 }
@@ -281,21 +154,25 @@ impl TextModel {
         if !options.enabled {
             return Ok(Vec::new());
         }
-        self.brackets.requested = true;
-        self.update_bracket_tree();
+        self.request_brackets();
         if !self.brackets.exists {
             return Ok(Vec::new());
         }
-        let tree = self.bracket_tree(reg)?;
-        let at = |p: Position| offset(p.line - 1, p.column as i64 - 1);
+        let Some(tree) = self.bracket_pairs(reg)? else {
+            return Ok(Vec::new());
+        };
         let mut collector = Collector {
-            start: at(range.start),
-            end: at(range.end),
+            start: length_at(range.start.line, range.start.column),
+            end: length_at(range.end.line, range.end.column),
             levels: HashMap::new(),
             independent: options.independent_color_pool_per_bracket_type,
             found: Vec::new(),
         };
-        collector.collect(&tree, 0, 0, false);
+        let top = Level {
+            all: 0,
+            same_type: 0,
+        };
+        collector.collect(tree.shown(), 0, top, false);
         Ok(collector.found)
     }
 
@@ -306,7 +183,11 @@ impl TextModel {
         if wanted != self.brackets.exists {
             self.brackets.exists = wanted;
             self.brackets.tree = None;
-            self.tokens.forget_initial_hits();
+            if wanted && self.tokens.live {
+                // Without the brackets of a broken language definition, the tree is made when it is read, which reports
+                // the error.
+                self.brackets.tree = BracketPairsTree::new(self, &bundled_registry()).ok();
+            }
             self.decorations.fire();
         }
     }
@@ -317,69 +198,76 @@ impl TextModel {
         self.update_bracket_tree();
     }
 
-    /// Lines have new tokens, or the background tokenization has completed (`completed`).
-    pub(crate) fn bracket_tokens_changed(&mut self, completed: bool) {
-        if self.brackets.exists && (completed || self.tokens.completed) {
+    /// `handleContentChanged`.
+    pub(crate) fn bracket_text_changed(&mut self, changes: &[ContentChange]) {
+        if let Some(tree) = &mut self.brackets.tree {
+            tree.queue(&TextEdit::of_changes(changes), false);
+        }
+    }
+
+    /// `handleDidChangeTokens`: the lines of each range (1-based, with the last one) have new tokens.
+    pub(crate) fn bracket_tokens_changed(&mut self, ranges: &[(usize, usize)]) {
+        if let Some(tree) = &mut self.brackets.tree {
+            let edits: Vec<_> = ranges
+                .iter()
+                .map(|&(first, last)| TextEdit::of_lines(first, last))
+                .collect();
+            tree.queue(&edits, true);
+        }
+        if self.brackets.exists && !self.shows_initial_brackets() {
             self.decorations.fire();
         }
     }
 
-    fn bracket_tree_key(&self) -> (u64, u64, bool) {
-        (self.version_id(), self.tokens.epoch, self.tokens.completed)
-    }
-
-    fn bracket_tree(&mut self, reg: &Registry) -> Result<Rc<Node>, String> {
-        let key = self.bracket_tree_key();
-        if let Some((_, tree)) = self.brackets.tree.as_ref().filter(|(k, _)| *k == key) {
-            return Ok(tree.clone());
-        }
-        let mut tokens = Vec::new();
-        let mut last = 0;
-        let text = |start: i64, end: i64| Token {
-            start,
-            end,
-            kind: TokenKind::Text,
+    /// The background tokenization has completed.
+    pub(crate) fn bracket_tokens_completed(&mut self) {
+        let showed_initial = match &mut self.brackets.tree {
+            Some(tree) => tree.initial.take().is_some(),
+            None => self.brackets.exists,
         };
-        for line in 1..=self.line_count() {
-            for hit in self.shown_hits(reg, line)?.iter() {
-                let (start, end) = hit.offsets(line);
-                if start > last {
-                    tokens.push(text(last, start));
-                }
-                tokens.push(Token {
-                    start,
-                    end,
-                    kind: TokenKind::Bracket(hit.kind.clone()),
-                });
-                last = end;
-            }
+        if showed_initial {
+            self.decorations.fire();
         }
-        let end = self.end_position();
-        let end = offset(end.line - 1, end.column as i64 - 1);
-        if end > last {
-            tokens.push(text(last, end));
-        }
-        let mut parser = Parser { tokens, next: 0 };
-        let tree = Rc::new(Node {
-            start: 0,
-            end,
-            content: Content::List(parser.parse_list(&[], 0)),
-        });
-        // Reading the lines may have tokenized them.
-        self.brackets.tree = Some((self.bracket_tree_key(), tree.clone()));
-        Ok(tree)
     }
 
-    /// The brackets of a line in the tree that Monaco shows.
-    fn shown_hits(&mut self, reg: &Registry, line: usize) -> Result<Rc<Vec<Hit>>, String> {
-        if self.tokens.completed {
-            return brackets::line_hits(self, reg, line);
+    /// The tokens are taken as complete from now on, which is no event.
+    pub(crate) fn assume_bracket_tokens_completed(&mut self) {
+        if let Some(tree) = &mut self.brackets.tree {
+            tree.initial = None;
         }
-        if let Some(hits) = self.initial_line_hits(line) {
-            return Ok(hits);
+    }
+
+    fn shows_initial_brackets(&self) -> bool {
+        match &self.brackets.tree {
+            Some(tree) => tree.initial.is_some(),
+            None => !self.tokens.completed,
         }
-        let hits = brackets::scan_model_line(self, reg, line)?;
-        self.store_initial_line_hits(line, hits.clone());
-        Ok(hits)
+    }
+
+    /// Something asks for the brackets, and so for their tree.
+    pub(crate) fn request_brackets(&mut self) {
+        self.brackets.requested = true;
+        self.update_bracket_tree();
+    }
+
+    /// The tree with the last changes, or `None` when there is none.
+    pub(crate) fn bracket_pairs(
+        &mut self,
+        reg: &Registry,
+    ) -> Result<Option<&BracketPairsTree>, String> {
+        if !self.brackets.exists {
+            return Ok(None);
+        }
+        self.finish_assumed_tokens(reg).map_err(|e| e.to_string())?;
+        let tree = match self.brackets.tree.take() {
+            Some(mut tree) => {
+                let result = tree.flush(self, reg);
+                self.brackets.tree = Some(tree);
+                result?;
+                return Ok(self.brackets.tree.as_ref());
+            }
+            None => BracketPairsTree::new(self, reg)?,
+        };
+        Ok(Some(self.brackets.tree.insert(tree)))
     }
 }

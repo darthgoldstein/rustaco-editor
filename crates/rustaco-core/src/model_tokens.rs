@@ -5,17 +5,19 @@
 //! A line is tokenized when something forces it, from the first invalid line on. Tokenizing stops as soon as a
 //! line ends in the state it ended in before the edit, so a keystroke in a long document costs one line.
 //!
-//! Monaco also tokenizes in the background, between user actions. The port has no background: a caller that asks
-//! what Monaco's typing code asks (`has_accurate_tokens`, `is_cheap_to_tokenize`) first calls
-//! `assume_background_complete`, which stands for the state Monaco reaches when it is left alone.
+//! Monaco also tokenizes in the background, between user actions. A host can do the same: it calls `tokenize_live`
+//! once, and `tokenize_in_background` in its idle time. For a host without a background, a caller that asks what
+//! Monaco's typing code asks (`has_accurate_tokens`, `is_cheap_to_tokenize`) first calls `assume_background_complete`,
+//! which stands for the state Monaco reaches when it is left alone.
 
+use std::collections::BTreeMap;
 use std::ops::Range as IndexRange;
 use std::rc::Rc;
 
-use crate::brackets::Hit;
-use crate::model::{ContentChange, TextModel};
+use crate::model::{first_non_whitespace, ContentChange, TextModel};
 use crate::monarch::{request_language, LineState, MonarchError, Registry, Token};
 use crate::position::{Position, Range};
+use crate::token_theme::{self, Metadata};
 
 /// `CHEAP_TOKENIZATION_LENGTH_LIMIT`.
 const CHEAP_LENGTH: usize = 2048;
@@ -36,6 +38,35 @@ pub(crate) struct LineTokenList {
     /// Monaco's `EMPTY_LINE_TOKENS`, which it stores for a line with no text that starts in the model's language.
     /// Text inserted in such a line has no token until the line is tokenized again.
     pub blank: bool,
+    /// The tokens that look like the one before them, and are still apart from it in Monaco: an edit has joined two
+    /// lines there, or has deleted what was between them.
+    pub seams: Vec<usize>,
+}
+
+impl LineTokenList {
+    /// `ContiguousTokensStore._equals`, for new tokens. Monaco joins neighbouring tokens that look the same when it makes
+    /// them, but not after an edit.
+    fn same(&self, new: &LineTokenList) -> bool {
+        if self.blank || new.blank {
+            return self.blank && new.blank;
+        }
+        self.len == new.len
+            && self.balanced == new.balanced
+            && self.seams.is_empty()
+            && self.runs().eq(new.runs())
+    }
+
+    fn runs(&self) -> impl Iterator<Item = (usize, Metadata, &str)> {
+        let mut last = None;
+        self.tokens.iter().filter_map(move |t| {
+            let look = (token_theme::metadata(&t.token_type), t.language.as_str());
+            if last == Some(look) {
+                return None;
+            }
+            last = Some(look);
+            Some((t.offset, look.0, look.1))
+        })
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -43,11 +74,25 @@ struct Entry {
     /// `None` until the line is tokenized, and for a line an edit inserted.
     tokens: Option<Rc<LineTokenList>>,
     end_state: Option<LineState>,
-    /// The brackets the bracket tokenizer finds on the line, kept until its tokens or text change.
-    hits: Option<Rc<Vec<Hit>>>,
-    /// The brackets of the line in the tree that Monaco shows until the background tokenization completes. New tokens
-    /// do not change them.
-    initial_hits: Option<Rc<Vec<Hit>>>,
+}
+
+/// The lines (1-based, with the last one) that `setMultilineTokens` reports: of each run of lines, those from the first
+/// one with other tokens than before.
+#[derive(Default)]
+struct Changes {
+    runs: Vec<(usize, usize)>,
+    last: Option<usize>,
+}
+
+impl Changes {
+    fn add(&mut self, index: usize, is_same: impl FnOnce() -> bool) {
+        let goes_on = self.last.replace(index).is_some_and(|i| i + 1 == index);
+        match self.runs.last_mut() {
+            Some(run) if goes_on && run.1 == index => run.1 = index + 1,
+            _ if !is_same() => self.runs.push((index + 1, index + 1)),
+            _ => {}
+        }
+    }
 }
 
 /// The language of a model, and its line tokens.
@@ -62,12 +107,18 @@ pub(crate) struct ModelTokens {
     background_complete: bool,
     /// Monaco's `BackgroundTokenizationState.Completed`, which an edit does not take back.
     pub(crate) completed: bool,
+    /// Whether a line has got tokens since the last flush.
+    has_tokens: bool,
     /// Goes up each time a line gets new tokens.
     pub(crate) epoch: u64,
     /// Monaco's `isTooLargeForTokenization()`, decided when the model is created.
     too_large: bool,
     /// The registry's `generation` the tokens were made with.
     generation: u32,
+    /// Whether the host tokenizes in the background, so that nothing is assumed about it.
+    pub(crate) live: bool,
+    /// The lines that each view shows (`AttachedViewHandler.lineRanges`), 1-based and with the last one.
+    visible: BTreeMap<u32, (usize, usize)>,
 }
 
 impl Default for ModelTokens {
@@ -78,9 +129,12 @@ impl Default for ModelTokens {
             invalid: Vec::new(),
             background_complete: false,
             completed: false,
+            has_tokens: false,
             epoch: 0,
             too_large: false,
             generation: 0,
+            live: false,
+            visible: BTreeMap::new(),
         }
     }
 }
@@ -95,13 +149,13 @@ impl ModelTokens {
     pub(crate) fn flush(&mut self) {
         self.entries.clear();
         self.invalid.clear();
+        self.has_tokens = false;
         self.epoch += 1;
     }
 
-    pub(crate) fn forget_initial_hits(&mut self) {
-        for entry in &mut self.entries {
-            entry.initial_hits = None;
-        }
+    /// `ContiguousTokensStore.hasTokens`, which stays when an edit takes the tokens.
+    pub(crate) fn has_tokens(&self) -> bool {
+        self.has_tokens
     }
 
     fn ensure(&mut self, line_count: usize) {
@@ -232,7 +286,7 @@ impl ModelTokens {
     }
 
     /// The tokens of a 0-based line as they are now, without tokenizing.
-    fn current(&self, line: usize) -> Option<Rc<LineTokenList>> {
+    pub(crate) fn current(&self, line: usize) -> Option<Rc<LineTokenList>> {
         self.entries.get(line).and_then(|e| e.tokens.clone())
     }
 
@@ -240,6 +294,12 @@ impl ModelTokens {
     fn has_tokenizer(&self, reg: &Registry) -> Result<bool, MonarchError> {
         Ok(!self.too_large && reg.has_tokenizer(&self.language_id)?)
     }
+}
+
+fn looks_like(a: &Token, b: &Token) -> bool {
+    a.language == b.language
+        && (a.token_type == b.token_type
+            || token_theme::metadata(&a.token_type) == token_theme::metadata(&b.token_type))
 }
 
 /// `ContiguousTokensEditing.delete`. `None` stays `None`, and a line whose text is all deleted has no tokens, which
@@ -251,8 +311,12 @@ fn delete(line: Option<Rc<LineTokenList>>, from: usize, to: usize) -> Option<Rc<
     }
     let delta = to - from;
     let mut out: Vec<Token> = Vec::with_capacity(line.tokens.len());
+    let mut seams = Vec::new();
     let mut last_end = 0;
+    // Whether Monaco has the token apart from the last one that is left.
+    let mut is_apart = false;
     for (i, t) in line.tokens.iter().enumerate() {
+        is_apart |= i > 0 && (!looks_like(&line.tokens[i - 1], t) || line.seams.contains(&i));
         let end = line.tokens.get(i + 1).map_or(line.len, |n| n.offset);
         let new_end = if end <= from {
             end
@@ -262,6 +326,10 @@ fn delete(line: Option<Rc<LineTokenList>>, from: usize, to: usize) -> Option<Rc<
             end - delta
         };
         if new_end > last_end {
+            if is_apart && out.last().is_some_and(|last| looks_like(last, t)) {
+                seams.push(out.len());
+            }
+            is_apart = false;
             out.push(Token {
                 offset: last_end,
                 token_type: t.token_type.clone(),
@@ -275,6 +343,7 @@ fn delete(line: Option<Rc<LineTokenList>>, from: usize, to: usize) -> Option<Rc<
         tokens: out,
         len: line.len.saturating_sub(delta),
         balanced: line.balanced,
+        seams,
     }))
 }
 
@@ -291,6 +360,14 @@ fn append(
         return other;
     }
     let (line, other) = (line?, other?);
+    let count = line.tokens.len();
+    let mut seams = line.seams.clone();
+    if let (Some(a), Some(b)) = (line.tokens.last(), other.tokens.first()) {
+        if looks_like(a, b) {
+            seams.push(count);
+        }
+    }
+    seams.extend(other.seams.iter().map(|i| i + count));
     let mut tokens = line.tokens.clone();
     tokens.extend(other.tokens.iter().map(|t| Token {
         offset: t.offset + line.len,
@@ -302,6 +379,7 @@ fn append(
         len: line.len + other.len,
         balanced: line.balanced && other.balanced,
         blank: false,
+        seams,
     }))
 }
 
@@ -337,8 +415,40 @@ impl TextModel {
         self.tokens.flush();
         self.tokens.background_complete = false;
         let old = std::mem::replace(&mut self.tokens.language_id, language_id.to_string());
+        if self.tokens.live {
+            // `todo_resetTokenization`.
+            let last = self.line_count();
+            self.bracket_tokens_changed(&[(1, last)]);
+            self.refresh_visible_lines();
+        }
         self.reset_bracket_tree();
         Some(old)
+    }
+
+    /// `todo_resetTokenization(false)` for a new text.
+    pub(crate) fn reset_tokens(&mut self) {
+        self.tokens.flush();
+        if self.tokens.live {
+            self.refresh_visible_lines();
+        }
+    }
+
+    /// `refreshAllVisibleLineTokens`.
+    fn refresh_visible_lines(&mut self) {
+        let mut views: Vec<(usize, usize)> = self.tokens.visible.values().copied().collect();
+        views.sort_unstable();
+        let mut joined: Vec<(usize, usize)> = Vec::new();
+        for (first, last) in views {
+            match joined.last_mut() {
+                Some(before) if first <= before.1 + 1 => before.1 = before.1.max(last),
+                _ => joined.push((first, last)),
+            }
+        }
+        let reg = crate::monarch::bundled_registry();
+        for (first, last) in joined {
+            // A broken language definition has no tokens.
+            let _ = self.refresh_lines(&reg, first, last);
+        }
     }
 
     /// The classic tokens of a line (1-based), tokenizing the lines before it as needed.
@@ -373,17 +483,149 @@ impl TextModel {
         if !self.tokens.has_tokenizer(reg)? {
             return Ok(());
         }
+        let mut changes = Changes::default();
         while let Some(index) = self.tokens.first_invalid().filter(|&i| i < line) {
             let state = self.start_state(reg, index)?;
             let text = self.line_content_units(index + 1).unwrap_or_default();
-            let (list, end) = self.safe_tokenize(reg, &text, &state);
-            let entry = &mut self.tokens.entries[index];
-            entry.tokens = Some(Rc::new(list));
-            entry.hits = None;
-            self.tokens.epoch += 1;
+            let (list, end) = self.safe_tokenize(reg, &text, true, &state);
+            self.set_line_tokens(index, list, &mut changes);
             self.tokens.set_end_state(index, end);
         }
+        self.fire_changes(&changes);
+        if self.tokens.live {
+            self.check_finished();
+        }
         Ok(())
+    }
+
+    /// `ContiguousTokensStore.setTokens`, for a 0-based line.
+    fn set_line_tokens(&mut self, index: usize, list: LineTokenList, changes: &mut Changes) {
+        let old = self.tokens.entries[index]
+            .tokens
+            .replace(Rc::new(list.clone()));
+        changes.add(index, || old.is_some_and(|old| old.same(&list)));
+        self.tokens.has_tokens = true;
+        self.tokens.epoch += 1;
+    }
+
+    fn fire_changes(&mut self, changes: &Changes) {
+        if !changes.runs.is_empty() {
+            self.bracket_tokens_changed(&changes.runs);
+        }
+    }
+
+    /// `DefaultBackgroundTokenizer.checkFinished`.
+    fn check_finished(&mut self) {
+        if self.tokens.first_invalid().is_none() && !self.tokens.completed {
+            self.tokens.completed = true;
+            self.bracket_tokens_completed();
+        }
+    }
+
+    /// The host tokenizes the model in its idle time from now on.
+    pub fn tokenize_live(&mut self) {
+        self.tokens.live = true;
+    }
+
+    /// Tokenizes up to `count` lines of a live model, in the background. Returns whether there are more.
+    pub fn tokenize_some(&mut self, reg: &Registry, count: usize) -> Result<bool, MonarchError> {
+        self.tokens.ensure(self.line_count());
+        if !self.tokens.has_tokenizer(reg)? {
+            return Ok(false);
+        }
+        let first = self.tokens.first_invalid().unwrap_or(0);
+        self.force_tokenization(reg, first + count)?;
+        Ok(self.tokens.first_invalid().is_some())
+    }
+
+    /// Whether the background tokenizer has a language to work with.
+    pub fn has_tokenizer(&self, reg: &Registry) -> bool {
+        self.tokens.has_tokenizer(reg).unwrap_or(false)
+    }
+
+    /// `_hasLinesToTokenize`.
+    pub fn needs_tokens(&mut self, reg: &Registry) -> bool {
+        self.tokens.ensure(self.line_count());
+        self.tokens.first_invalid().is_some() && self.tokens.has_tokenizer(reg).unwrap_or(false)
+    }
+
+    /// The lines that a view shows, or `None` for a view that is gone.
+    pub fn set_visible_lines(&mut self, view: u32, lines: Option<(usize, usize)>) {
+        match lines {
+            Some(lines) => self.tokens.visible.insert(view, lines),
+            None => self.tokens.visible.remove(&view),
+        };
+    }
+
+    /// `refreshRange` with `tokenizeHeuristically`: tokenizes the lines from `first` to `last`. When the lines before
+    /// them have no tokens yet, it guesses the state that the first one starts in, and the lines stay invalid.
+    pub fn refresh_lines(
+        &mut self,
+        reg: &Registry,
+        first: usize,
+        last: usize,
+    ) -> Result<(), MonarchError> {
+        let line_count = self.line_count();
+        self.tokens.ensure(line_count);
+        if !self.tokens.has_tokenizer(reg)? {
+            return Ok(());
+        }
+        let first = first.clamp(1, line_count);
+        let last = last.min(line_count);
+        let first_invalid = self.tokens.first_invalid().map_or(usize::MAX, |i| i + 1);
+        if last > first_invalid {
+            if first <= first_invalid {
+                self.force_tokenization(reg, last)?;
+            } else {
+                let mut state = self.guess_start_state(reg, first)?;
+                let mut changes = Changes::default();
+                for line in first..=last {
+                    let text = self.line_content_units(line).unwrap_or_default();
+                    let (list, end) = self.safe_tokenize(reg, &text, true, &state);
+                    self.set_line_tokens(line - 1, list, &mut changes);
+                    state = end;
+                }
+                self.fire_changes(&changes);
+            }
+        }
+        self.check_finished();
+        Ok(())
+    }
+
+    /// `guessStartState` with `findLikelyRelevantLines`: the state after the lines before `line` with less and less
+    /// indentation, from the nearest one whose start state is known.
+    fn guess_start_state(&self, reg: &Registry, line: usize) -> Result<LineState, MonarchError> {
+        let content = |line| self.line_content_units(line).unwrap_or_default();
+        let mut lines = Vec::new();
+        let mut known = None;
+        // A line of white space alone does not start inside anything.
+        let mut least = first_non_whitespace(&content(line)).unwrap_or(0);
+        for before in (1..line).rev() {
+            if least == 0 {
+                break;
+            }
+            let text = content(before);
+            let Some(found) = first_non_whitespace(&text).filter(|&i| i < least) else {
+                continue;
+            };
+            lines.push(text);
+            least = found;
+            known = match before {
+                1 => Some(reg.initial_state_for(&self.tokens.language_id)?),
+                _ => self.tokens.entries[before - 2].end_state.clone(),
+            };
+            if known.is_some() {
+                break;
+            }
+        }
+        let mut state = match known {
+            Some(state) => state,
+            None => reg.initial_state_for(&self.tokens.language_id)?,
+        };
+        for text in lines.iter().rev() {
+            state = self.safe_tokenize(reg, text, false, &state).1;
+        }
+        Ok(state)
     }
 
     /// `getStartState`, for a line whose previous line is valid.
@@ -403,10 +645,11 @@ impl TextModel {
         &self,
         reg: &Registry,
         text: &[u16],
+        has_eol: bool,
         state: &LineState,
     ) -> (LineTokenList, LineState) {
         let language = &self.tokens.language_id;
-        match reg.tokenize_line(language, text, true, state) {
+        match reg.tokenize_line(language, text, has_eol, state) {
             Ok((tokens, end)) => (
                 LineTokenList {
                     blank: text.is_empty()
@@ -414,6 +657,7 @@ impl TextModel {
                     tokens,
                     len: text.len(),
                     balanced: !reg.is_too_long(language, text.len()),
+                    seams: Vec::new(),
                 },
                 end,
             ),
@@ -427,6 +671,7 @@ impl TextModel {
                     len: text.len(),
                     balanced: false,
                     blank: text.is_empty(),
+                    seams: Vec::new(),
                 },
                 state.clone(),
             ),
@@ -448,8 +693,21 @@ impl TextModel {
 
     /// Takes the background tokenization as finished until the next edit.
     pub(crate) fn assume_background_complete(&mut self) {
+        if self.tokens.live {
+            return;
+        }
         self.tokens.background_complete = true;
-        self.tokens.completed = true;
+        if !std::mem::replace(&mut self.tokens.completed, true) {
+            self.assume_bracket_tokens_completed();
+        }
+    }
+
+    /// The tokens of every line, when they are taken as complete.
+    pub(crate) fn finish_assumed_tokens(&mut self, reg: &Registry) -> Result<(), MonarchError> {
+        if self.tokens.background_complete {
+            self.force_tokenization(reg, self.line_count())?;
+        }
+        Ok(())
     }
 
     /// The background tokenization of a model that is attached to an editor, run to its end. Returns whether a line
@@ -460,14 +718,10 @@ impl TextModel {
         }
         let epoch = self.tokens.epoch;
         self.force_tokenization(reg, self.line_count())?;
-        let changed = epoch != self.tokens.epoch;
-        if changed {
-            self.bracket_tokens_changed(false);
-        }
         if !std::mem::replace(&mut self.tokens.completed, true) {
-            self.bracket_tokens_changed(true);
+            self.bracket_tokens_completed();
         }
-        Ok(changed)
+        Ok(epoch != self.tokens.epoch)
     }
 
     /// Monaco's `isTooLargeForTokenization()`.
@@ -521,27 +775,8 @@ impl TextModel {
         let state = self.start_state(reg, position.line - 1)?;
         let mut text = self.line_content_units(position.line).unwrap_or_default();
         text.insert(position.column - 1, character);
-        let (list, _) = self.safe_tokenize(reg, &text, &state);
+        let (list, _) = self.safe_tokenize(reg, &text, true, &state);
         Ok(Some((text, list)))
-    }
-
-    /// The brackets of a line that were kept by `store_line_hits`.
-    pub(crate) fn line_hits(&mut self, line: usize) -> Option<Rc<Vec<Hit>>> {
-        self.tokens.ensure(self.line_count());
-        self.tokens.entries[line - 1].hits.clone()
-    }
-
-    pub(crate) fn initial_line_hits(&mut self, line: usize) -> Option<Rc<Vec<Hit>>> {
-        self.tokens.ensure(self.line_count());
-        self.tokens.entries[line - 1].initial_hits.clone()
-    }
-
-    pub(crate) fn store_initial_line_hits(&mut self, line: usize, hits: Rc<Vec<Hit>>) {
-        self.tokens.entries[line - 1].initial_hits = Some(hits);
-    }
-
-    pub(crate) fn store_line_hits(&mut self, line: usize, hits: Rc<Vec<Hit>>) {
-        self.tokens.entries[line - 1].hits = Some(hits);
     }
 }
 

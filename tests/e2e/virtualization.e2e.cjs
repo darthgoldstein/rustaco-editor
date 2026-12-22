@@ -24,8 +24,12 @@ const LINES = 100_000;
   const rendered = await domLines();
   assert.ok(rendered > 0 && rendered < 200, `expected a window of lines, got ${rendered}`);
 
-  const height = await page.evaluate(() => parseFloat(document.querySelector('.rustaco-content').style.height));
-  assert.equal(height, LINES * 20, 'scroll height must cover the whole document');
+  // The last line can be scrolled up to the top.
+  const [height, viewport] = await page.evaluate(() => {
+    const { scrollHeight, clientHeight } = document.querySelector('.rustaco-scroller');
+    return [scrollHeight, clientHeight];
+  });
+  assert.ok(Math.abs(height - ((LINES - 1) * 20 + viewport)) <= 10, `unexpected scroll height ${height} for ${viewport}`);
 
   // Jump far down and check the window follows, with the target line in the DOM.
   await page.evaluate(() => editor.revealLineInCenter(50_000));

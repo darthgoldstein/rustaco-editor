@@ -9,6 +9,7 @@ const { chromium } = require('playwright');
 const { shard } = require('./shard.cjs');
 const { cases: allCases, LANGUAGES } = require('./type-cases.cjs');
 const { runTypeCase: runRustaco } = require('./type-side.cjs');
+const { serverReady } = require('./server.cjs');
 
 const ROOT = path.resolve(__dirname, '../..');
 const PORT = Number(process.env.PORT || 8777);
@@ -18,7 +19,7 @@ const filter = filterArg ? filterArg.slice('--filter='.length) : null;
 async function main() {
   const selected = shard(allCases.filter((c) => !filter || c.name.includes(filter) || c.language === filter));
   const server = spawn('python3', ['-m', 'http.server', String(PORT), '--directory', ROOT], { stdio: 'ignore' });
-  await new Promise((r) => setTimeout(r, 500));
+  await serverReady(PORT);
   const browser = await chromium.launch({ args: ['--no-sandbox'] });
   let failed = 0;
   try {

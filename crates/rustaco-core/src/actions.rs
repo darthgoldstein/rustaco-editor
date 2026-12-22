@@ -23,9 +23,6 @@ use crate::text_search::{find_matches, find_next_match, find_previous_match, Sea
 use crate::tracking::Stickiness;
 use crate::typing::is_auto_closing_pair_delete;
 use crate::word::{delete_word_range, word_at_position, WordDelete, WordSeparators};
-
-/// The decoration owner id of the editor. Owner 0 is the model.
-const EDITOR_OWNER: u32 = 1;
 /// How many cursor positions `cursorUndo` keeps.
 const CURSOR_UNDO_LIMIT: usize = 50;
 /// `LIMIT_FIND_COUNT`, the matches that `findMatches` gives when no limit is set.
@@ -67,6 +64,8 @@ pub enum MatchMode {
 pub struct ContributionOptions {
     pub selected_text_match_mode: MatchMode,
     pub selection_highlight: bool,
+    /// Whether `occurrencesHighlight` is not `off`. The selection highlights then stay out of the overview ruler.
+    pub occurrences_highlight: bool,
     pub selection_highlight_multiline: bool,
     pub selection_highlight_max_length: usize,
     pub auto_indent_on_paste: bool,
@@ -78,6 +77,7 @@ impl Default for ContributionOptions {
         Self {
             selected_text_match_mode: MatchMode::FindOptions,
             selection_highlight: true,
+            occurrences_highlight: true,
             selection_highlight_multiline: false,
             selection_highlight_max_length: 200,
             auto_indent_on_paste: false,
@@ -128,6 +128,9 @@ pub(crate) struct Contributions {
     highlights: Vec<u64>,
     /// Whether the selection highlighter has a state.
     highlighted: bool,
+    /// Whether the host tells the selection highlighter of the new selections (`highlight_selection`), so that it hears
+    /// of them at the same time as in Monaco.
+    highlight_later: bool,
     /// The delay after which the host must call `update_selection_highlights`.
     highlight_timer: Option<u32>,
     /// Whether Monaco would have created `AutoIndentOnPaste`, which it does at the first idle time or interaction.
@@ -652,7 +655,7 @@ impl Editor {
         };
         let ids = self
             .model
-            .delta_decorations(EDITOR_OWNER, &old, &[decoration]);
+            .delta_decorations(self.owner_id, &old, &[decoration]);
         self.contrib.anchor = ids.first().copied();
         self.contrib.anchor_set = true;
     }
@@ -665,7 +668,7 @@ impl Editor {
 
     fn cancel_selection_anchor(&mut self) {
         if let Some(id) = self.contrib.anchor.take() {
-            self.model.delta_decorations(EDITOR_OWNER, &[id], &[]);
+            self.model.delta_decorations(self.owner_id, &[id], &[]);
             self.contrib.anchor_set = false;
         }
     }
@@ -889,6 +892,21 @@ impl Editor {
 
     /// What the contributions do on `onDidChangeCursorSelection`, besides recording a cursor undo step.
     pub(crate) fn selection_changed(&mut self, reason: Reason) {
+        if !self.contrib.highlight_later {
+            self.highlight_selection(reason);
+        }
+        if !self.contrib.in_session {
+            self.end_session();
+        }
+    }
+
+    /// The host will call `highlight_selection` itself.
+    pub fn highlight_later(&mut self) {
+        self.contrib.highlight_later = true;
+    }
+
+    /// What the selection highlighter does on `onDidChangeCursorSelection`.
+    pub fn highlight_selection(&mut self, reason: Reason) {
         if self.contrib.options.selection_highlight {
             if !self.cursors.selections()[0].is_empty() {
                 self.update_selection_highlights();
@@ -898,9 +916,6 @@ impl Editor {
                 }
                 self.clear_selection_highlights();
             }
-        }
-        if !self.contrib.in_session {
-            self.end_session();
         }
     }
 
@@ -927,7 +942,7 @@ impl Editor {
         self.contrib.highlighted = false;
         let old = std::mem::take(&mut self.contrib.highlights);
         if !old.is_empty() {
-            self.model.delta_decorations(EDITOR_OWNER, &old, &[]);
+            self.model.delta_decorations(self.owner_id, &old, &[]);
         }
     }
 
@@ -1000,11 +1015,12 @@ impl Editor {
                 Some(s) => s.is_empty() || found.end <= s.start,
             }
         });
+        let options = highlight_options(self.contrib.options.occurrences_highlight);
         let decorations: Vec<NewDecoration> = matches
             .into_iter()
             .map(|range| NewDecoration {
                 range,
-                options: highlight_options(),
+                options: options.clone(),
             })
             .collect();
         let old = std::mem::take(&mut self.contrib.highlights);
@@ -1013,15 +1029,25 @@ impl Editor {
         }
         self.contrib.highlights = self
             .model
-            .delta_decorations(EDITOR_OWNER, &old, &decorations);
+            .delta_decorations(self.owner_id, &old, &decorations);
     }
 }
 
-/// `_SELECTION_HIGHLIGHT_OPTIONS` of `highlightDecorations.js`.
-fn highlight_options() -> DecorationOptions {
+/// `getSelectionHighlightDecorationOptions`. Monaco finds the occurrences of a word in every language, so its
+/// `hasSemanticHighlights` only depends on the option.
+fn highlight_options(has_semantic_highlights: bool) -> DecorationOptions {
+    if has_semantic_highlights {
+        return DecorationOptions {
+            description: Some("selection-highlight".to_owned()),
+            stickiness: Stickiness::NeverGrowsWhenTypingAtEdges,
+            class_name: Some("selectionHighlight".to_owned()),
+            ..DecorationOptions::default()
+        };
+    }
     let overview = "editorOverviewRuler.selectionHighlightForeground".to_owned();
     let minimap = "minimap.selectionOccurrenceHighlight".to_owned();
     DecorationOptions {
+        description: Some("selection-highlight-overview".to_owned()),
         stickiness: Stickiness::NeverGrowsWhenTypingAtEdges,
         class_name: Some("selectionHighlight".to_owned()),
         overview_ruler: Some(OverviewRulerOptions {

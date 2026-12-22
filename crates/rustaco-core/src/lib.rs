@@ -7,6 +7,7 @@
 mod actions;
 mod auto_indent;
 mod bracket_colors;
+mod bracket_tree;
 mod brackets;
 mod clipboard;
 mod column_select;
@@ -46,7 +47,7 @@ mod typing;
 mod unicode_props;
 mod word;
 
-pub use actions::{ActionArgs, ContributionOptions, MatchMode};
+pub use actions::{ActionArgs, ContributionOptions, MatchMode, Reason};
 pub use bracket_colors::ColoredBracket;
 pub use clipboard::CopyData;
 pub use column_select::ColumnMove;

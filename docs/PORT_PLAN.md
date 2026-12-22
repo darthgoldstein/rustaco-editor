@@ -1,8 +1,9 @@
 # Port plan: Monaco to Rust/WebAssembly, one-to-one
 
-Status: planning. This document defines what "one-to-one" means, which parts are ported and which are
-reused unchanged, and what gates each milestone. It contains no approximations. Anything that would be an
-approximation is either a gate that must close or a named decision for the owner.
+Status: milestones 0 to 4 are done, and milestone 5 is in progress (section 10). This document
+defines what "one-to-one" means, which parts are ported and which are reused unchanged, and what gates each milestone.
+Anything that would be an approximation is either a gate that must
+close or a named decision for the owner.
 
 ## 1. Definition
 
@@ -88,7 +89,7 @@ observable output stays the same. That gate is part of milestone 6.
 
 ## 5. Divergence register
 
-Current entries: **3 open, 1 closed**. Each open entry is a failing conformance case.
+Current entries: **none open**. An open entry is a failing conformance case.
 
 | ID | Area | Divergence | Status |
 |---|---|---|---|
@@ -124,6 +125,8 @@ seed and count (see the head of each file).
 | `snapshot-run.cjs` | snapshots and `getNearestChunk` | 614 of 614 steps |
 | `tokens-run.cjs` | `monaco.editor.tokenize` | 2024 of 2024 tokenizations |
 | `model-tokens-run.cjs` | the tokens of a model through edits | 29 of 29 steps |
+| `model-run.cjs` | models shared by two editors: the API of the models, every event in order, bracket colours, background tokenization, scrolling | 88 of 88 cases, and 840 more random cases (seeds 540 to 1019 and 50000 to 50359, less those not compared) |
+| `api-run.cjs` | the declarations of milestones 1 and 4: that they exist, enum values, numbers of arguments, members | 203 of 203 |
 
 Cursor cases (`cursor-cases.cjs`, `cursor-page.html`, `cursor-side.cjs`) use a real `monaco.editor` instance as
 the oracle. Each step runs `editor.trigger` with a Monaco command id, or `setSelections`, and the recorded
@@ -136,6 +139,15 @@ the 400-case seed. Every register item is closed. The hand-written cases added i
 1,100 operations (the `_reduceOperations` path, insertions and touching replacements), a document beyond one
 chunk with an insert that crosses the chunk size, and lone surrogates at line ends, between units, in
 `setValue`, and in undo and redo.
+
+`model-run.cjs` runs each case in two pages, one with Monaco and one with Rustaco, and compares the whole logs. A random
+case has two models, two editors and 40 steps out of edits, undo and redo, `setValue`, `setEOL`, language changes,
+decorations, cursor moves, typing, pasting and `setModel`. By default it runs seeds 0 to 23 and the seeds that once found
+a difference; `MODEL_SEED` and `MODEL_COUNT` choose others. The page takes chance out of three things: idle work runs after
+the pending frames and the 50 ms timers, the clock stands still in it, and Monaco's highlights of the word at the cursor
+are off. In about 1 case of 40 Monaco's own bracket parser fails with `RangeError: Invalid array length` (after an edit it
+reads tokens that end before the text of the last line does, and never gets to the end). Those cases are printed as not
+compared.
 
 Probe limits: for documents over 2,000 units, the probe samples ranges and positions with a fixed rule that
 both sides share. Columns use the edges and midpoint of each line, so one very long line does not multiply the
@@ -177,8 +189,8 @@ divergences.
 0. **Measure.** Size of ported vs pinned code. Full list of declarations in `editor.api.d.ts` with coverage
    status. Done. The declarations are listed in `docs/api-declarations.json` by `scripts/api-declarations.cjs`,
    which walks the TypeScript AST: 465 in total, 433 inside the `editor`, `languages` and `worker` namespaces,
-   and 31 top-level or global. Each has its owning milestone; all 465 are `not ported`, because the wasm API is
-   the core editor, not the Monaco declaration surface. The earlier figure of 430 was an approximation of the
+   and 31 top-level or global. Each has its owning milestone and its status: the 48 of milestones 1 and 4 are
+   `ported`, and the other 417 are `not ported`, although parts of some exist. The earlier figure of 430 was an approximation of the
    namespace members. The compiled line count is 472,224. The ported/pinned split is measured below (from the
    installed `monaco-editor` 0.58.0 `esm/vs` tree, JavaScript lines unless marked).
 
@@ -199,8 +211,7 @@ divergences.
    code, not third-party code, so the component table in section 3 does not cover them. Decided by the owner:
    they are **ported to Rust**, not pinned, so the port has no runtime dependency on Monaco's JavaScript for
    them. Browser-facing parts (DOM, events, clipboard) are ported against `web-sys`. Code that only the full
-   VS Code app uses is not part of this port's early milestones and is moved to milestone 10. This milestone
-   Every file in the 402 is now assigned. `vscode-languageserver-textdocument` is measured in the table above; it
+   VS Code app uses is not part of this port's early milestones and is moved to milestone 10. Every file in the 402 is now assigned. `vscode-languageserver-textdocument` is measured in the table above; it
    is bundled inside `monaco-editor` and needs no separate install. The `vs/languages/definitions` path is the
    current name of the `basic-languages` data that section 3 names.
    Second pass, from the import graph of `esm/vs` (static `import` and `export ... from` only): all 319 `base`
@@ -298,12 +309,12 @@ divergences.
      `anchorSelect`, `caretOperations`, `cursorUndo`, `indentation`, `insertFinalNewLine`, `lineSelection`,
      `linesOperations`, `multicursor`, `wordOperations` and `wordPartOperations`, with the marks of the other
      occurrences of the selection and `autoIndentOnPaste`.
-     Known gaps: `indentUsingTabs`, `indentUsingSpaces` and `changeTabDisplaySize` take their size as an argument,
-     because the quick-pick list is not ported; the state of the find widget is not read (milestone 7); the marks use the
+     Known gaps: `indentUsingTabs`, `indentUsingSpaces` and `changeTabDisplaySize` are not ported, because they
+     need the quick-pick list (milestone 7); the state of the find widget is not read (milestone 7); the marks use the
      colours of the default light theme; and the actions have no default keys until the keybinding service is ported.
-     There is no option registry yet, so two things differ from Monaco: an option that is set to its default value
-     counts as a changed option, and a change of the layout does not. This only matters for the first change of the
-     options after the editor opens, which is when Monaco's `AutoIndentOnPaste` starts to listen.
+     There is no registry of the editor options yet (milestone 6), so two things differ from Monaco: an option that is
+     set to its default value counts as a changed option, and a change of the layout does not. This only matters for the
+     first change of the options after the editor opens, which is when Monaco's `AutoIndentOnPaste` starts to listen.
    - `wordSeparators`, done (`word.rs`, `cursor.rs`, `editor.rs`, the wasm `setWordSeparators`): the option is
      read per command, and the accessibility word moves use the default set. Verified by fixed cases and the random
      cases where a custom set is used for every fifth case.
@@ -311,16 +322,34 @@ divergences.
      at a line end, delete right removes up to the first non-whitespace column of the next line, when the current
      line has content and the next line has some, as Monaco's `getDeleteRightRange` does. Verified by four fixed
      cases and the random cases where it is on for every third case.
+   - Sticky tab stops, done (`cursor.rs`, `edit_ops.rs`): `AtomicTabMoveOperations.atomicPosition` for the left
+     and right directions, `leftPositionAtomicSoftTabs` and `rightPositionAtomicSoftTabs`, and the `stickyTabStops`
+     option (`setStickyTabStops` in the wasm API). Left and right moves and delete right honour it, as Monaco's
+     `MoveOperations.left` and `right` and `getDeleteRightRange` do. The `Nearest` direction is the mouse path and
+     is ported with the mouse (milestone 6). Verified by four fixed cases and the random cases where
+     `stickyTabStops` is on for every third case. Porting this found an existing gap: delete right ignored the
+     config.
+   - Grapheme clusters, done (`grapheme.rs`, `grapheme_table.rs` generated by
+     `scripts/generate-grapheme-table.cjs` from Monaco's `base/common/strings.js` break table): `GraphemeBreakTree`
+     lookups, `breakBetweenGraphemeBreakType` with Monaco's simplified rules (no regional-indicator pairing, so three
+     indicators in a row form one cluster, as in Monaco), `nextCharLength`, `prevCharLength`, and the visible-column
+     widths that `CursorColumns` uses. Verified by the cursor harness, which now samples combining marks, ZWJ
+     families, flags and Hangul or Devanagari sequences in its random documents.
+   - Moved to milestone 6: wrapped-line moves with word wrap on, folded-line moves with folding on, and the viewport
+     moves (`viewPortTop`, `viewPortCenter`, `viewPortBottom`, `viewPortIfOutside`). With wrapping and folding off the first
+     two are model-line moves, and those are ported.
+4. **Models and API.** Models, decorations, markers, model events, and the declarations of `editor.api.d.ts`
+   that belong to models. Gates: API coverage for these declarations, zero divergences.
+   **Status: gates met.** `api-run.cjs` and `model-run.cjs` (section 6) are the gates. What each part covers:
    - Milestone 4 slice A, done: the interval tree (`interval_tree.rs`), a port of Monaco's `intervalTree.js`
      (`IntervalNode`, `IntervalTree`, the red-black insert and delete, `acceptReplace`, `nodeAcceptEdit`, the
      searches, `normalizeDelta`). It is verified on its own by replaying 9,120 operations generated by
      `scripts/gen-interval-tree-fixture.cjs` from Monaco's real module, in `tests/conformance`-style fixtures under
      `tests/fixtures/interval-tree/` and the Rust test `tests/interval_tree_conformance.rs`. The fixture covers
      stickiness, owner filters, validation and margin filters, collapse on replace, and deletion from the start of
-     the document; two deliberate mutations are caught. Not ported yet: the `range` cache that Monaco keeps on each
-     node (it belongs to decorations) and `setOptions`' class-name derivation, which takes the derived flags from
-     the caller. Decorations and the model's use of the tree are next.
-   - Milestone 4 slice B, partly done (`decorations.rs`): the model keeps decorations in three interval trees as
+     the document; two deliberate mutations are caught. The `range` cache that Monaco
+     keeps on each node is left out, because it changes no result.
+   - Milestone 4 slice B, done (`decorations.rs`, `web/decorations.js`): the model keeps decorations in three interval trees as
      Monaco's `DecorationsTrees` does (normal, overview ruler, injected text), routed by options, and searches
      concatenate them in that order. Ported: `deltaDecorations` (id reuse), `changeDecoration` range and options
      (a node moves tree only when Monaco would move it), `removeDecoration`, `removeAllDecorationsWithOwnerId`,
@@ -328,9 +357,10 @@ divergences.
      filters, `ModelDecorationOptions` normalisation (empty strings absent, class names cleaned), the derived node
      flags (validation class names, glyph margin, font), and the `AlwaysGrows` default for missing stickiness.
      Verified by `tests/decorations.rs` (8 tests) and by the browser oracle: 356/356 value cases, of which ten
-     cover decorations (`delta`, `query`, `changeOptions` steps). Open: the view-only options (hover messages,
-     colours, minimap, line heights, injected text contents), the decoration change events, and the `range` cache.
-   - Milestone 4 markers, done (`markers.rs`): the `MarkerService` of `markerService.js` without its events:
+     cover decorations (`delta`, `query`, `changeOptions` steps). The options that only the
+     view uses are kept and given back with Monaco's defaults, and the change events (with the parts of the editor that a
+     change affects) come in Monaco's order.
+   - Milestone 4 markers, done (`markers.rs`): the `MarkerService` of `markerService.js`:
      `changeOne` (an empty list removes the entry), `changeAll`, `removeAllMarkers`, and `read` with owner,
      resource, severity mask and take, in Monaco's iteration order. `_toMarker` sanitising is ported (a marker
      without a message is dropped; positions are made consistent). Verified by four browser-oracle cases (360/360
@@ -351,37 +381,34 @@ divergences.
    - Marker change events, done (`markers.rs`, the wasm `takeMarkerChanges`): `onDidChangeMarkers` reports the
      changed resources, merged per tick as Monaco's `MicrotaskEmitter` merges them. Verified by three oracle cases
      (392/392 value cases); the oracle reads the event after one macrotask.
-   - Model registry, partly done (`model_registry.rs`, the wasm `RustacoModelRegistry`): creation by URI with the
-     duplicate-URI refusal, `getModel`, `getModels` in creation order, `dispose` with `onWillDisposeModel` before
-     removal, `onDidCreateModel`, and the language argument of `createModel`. The creation options of a model follow its
-     language and the global settings (`ModelDefaults` in `model_options.rs`), as `ModelService` does.
+   - Model registry and creation options, done (`model_registry.rs`, `model_options.rs`, `web/model.js`): creation by URI
+     with the duplicate-URI refusal, `getModel`, `getModels` in creation order, `dispose` with `onWillDisposeModel` before
+     removal, `onDidCreateModel`, and the language of a model from its argument, its URI or its first line
+     (`language_detection.rs`). The creation options of a model follow its language and the global settings, as
+     `ModelService` does.
    - Attach lifecycle, done (`model.rs`, `editor.rs`, the wasm `attachModel(uri)`, `detachModel`,
      `isAttachedToEditor`, `disposeModel`, `takeModelChanges`): `onDidChangeAttached` fires when the first editor
      attaches and when the last detaches, `onWillDispose` fires on dispose, and the editor's `onDidChangeModel`
      reports (old URI, new URI). An attach starts with fresh cursors, as Monaco builds a new view model on each
      `setModel`. Verified by the cursor suite (505/505) with attach, detach and dispose steps. The Monaco page creates
      its editor with `model: null`, so the first `setModel` has no old model.
-   - Milestone 4 is complete. Its language parts belong to milestone 5: the `language` argument of `createModel`,
-     `setModelLanguage`, `onDidChangeModelLanguage`, `IModelLanguageChangedEvent`, and the language members of
-     `ITextModel`.
-   - Sticky tab stops, done (`cursor.rs`, `edit_ops.rs`): `AtomicTabMoveOperations.atomicPosition` for the left
-     and right directions, `leftPositionAtomicSoftTabs` and `rightPositionAtomicSoftTabs`, and the `stickyTabStops`
-     option (`setStickyTabStops` in the wasm API). Left and right moves and delete right honour it, as Monaco's
-     `MoveOperations.left` and `right` and `getDeleteRightRange` do. The `Nearest` direction is the mouse path and
-     is ported with the mouse (milestone 6). Verified by four fixed cases and the random cases where
-     `stickyTabStops` is on for every third case. Porting this found an existing gap: delete right ignored the
-     config.
-   - Grapheme clusters, done (`grapheme.rs`, `grapheme_table.rs` generated by
-     `scripts/generate-grapheme-table.cjs` from Monaco's `base/common/strings.js` break table): `GraphemeBreakTree`
-     lookups, `breakBetweenGraphemeBreakType` with Monaco's simplified rules (no regional-indicator pairing, so three
-     indicators in a row form one cluster, as in Monaco), `nextCharLength`, `prevCharLength`, and the visible-column
-     widths that `CursorColumns` uses. Verified by the cursor harness, which now samples combining marks, ZWJ
-     families, flags and Hangul or Devanagari sequences in its random documents.
-   - Moved to milestone 6: wrapped-line moves with word wrap on, folded-line moves with folding on, and the viewport
-     moves (`viewPortTop`, `viewPortCenter`, `viewPortBottom`, `viewPortIfOutside`). With wrapping and folding off the first
-     two are model-line moves, and those are ported.
-4. **Models and API.** Models, decorations, markers, model events, and the declarations of `editor.api.d.ts`
-   that belong to models. Gates: API coverage for these declarations, zero divergences.
+   - Shared models, done (`shared_model.rs`, `web/model.js`, `web/outgoing.js`): a model with several editors, each with its
+     own cursors, and with none. The events of the models and the editors come in Monaco's order, also when a listener
+     changes the model. An undo or redo that no longer fits the text (after `applyEdits`) is reported to the error handler
+     and the history is dropped, as `UndoRedoService._onError` does.
+   - Bracket pairs, done (`bracket_tree.rs`, `bracket_colors.rs`): a port of `bracketPairsTree/*`. The tree is kept and
+     changed with each edit, as Monaco's is, because the colours right after an edit depend on the nodes that it reuses.
+   - Background tokenization, done (`model_tokens.rs`, `web/model.js`): the idle work of `DefaultBackgroundTokenizer`, the
+     lines that come into view after 50 ms, and the guessed tokens of lines whose earlier lines have none
+     (`tokenizeHeuristically`).
+   - The parts of the view that these depend on, ahead of milestone 6 (`web/reveal.js`, `web/rustaco.js`): the vertical part of
+     every `revealLine` and `revealPosition` function, `scrollBeyondLastLine`, the scroll position that a short text cannot
+     reach, and the position that an editor keeps when another one edits the text.
+   - Recorded limits. A listener that runs inside a call of several operations sees the text after all of them. The
+     cursor events of editor actions have the id of the action as their source, and Monaco has other sources for a few.
+     A column selection reveals all its cursors, and Monaco the last one. Decorations that Monaco's own
+     contributions add (matching brackets, occurrences of a word, folding) come with those contributions in milestone 7.
+     Where Monaco fails with an error of its own in the bracket parser, the port reads the rest of the line as text.
 5. **Tokenisation and themes.** Monarch ported. Gates: token output identical for every bundled language
    definition on a fixed corpus.
    - Milestone 5 slice A, done (`js_regex.rs`): a JavaScript `RegExp` engine over UTF-16 code units, following
@@ -413,11 +440,10 @@ divergences.
      Known gaps, recorded: the corpus has no sample for most languages' less common constructs, so a difference in
      one of them would not show; `\p{Script=...}` and other properties outside the general categories and the
      listed binary properties are rejected; `\p` under `i` does not canonicalise members; log actions produce no
-     output (Monaco writes them to the console); Monaco's own internal `LineTokens` (the encoded metadata) and
-     `onDidChangeTokens` are not ported, and the model comparison uses the classic tokens of the whole text, which
+     output (Monaco writes them to the console); Monaco's own internal `LineTokens` (the encoded metadata) is
+     not ported, and the model comparison uses the classic tokens of the whole text, which
      is what Monaco's lazy tokenization must equal.
-   - Milestone 5 remaining: themes and the modern (encoded) token collector used by the renderer, the
-     background tokenization events, and the bracket-pair colouring that depends on the tokens.
+   - Milestone 5 remaining: themes, and the modern (encoded) token collector used by the renderer.
 6. **View and input.** DOM renderer, scrolling, wrapping, folding, line numbers, gutters, decorations,
    keyboard, mouse, IME, clipboard, drag-and-drop, ARIA tree. Gates: section 4 gates, zero divergences.
 7. **Contrib features**, one at a time, in the order of their usage: find and replace, folding, suggest,
@@ -486,12 +512,8 @@ actual progress, and a milestone's estimate is written once its first slice is m
 Deliberate differences in `piece_tree.rs`, each of which does not change any result:
 
 - Tree nodes live in an arena and refer to each other by index; index 0 is Monaco's shared sentinel.
-- Monaco's search cache (`_searchCache`) and last-visited-line cache are not ported. Lookups take the
-  uncached path, which the caches are designed to shortcut.
 - The `containsRTL`, `containsUnusualLineTerminators` and `isBasicASCII` flags are not kept; they are only
   inputs to search and rendering, which belong to later milestones.
-- `createSnapshot` and the search functions (`findMatchesLineByLine` and related) belong to milestones 2
-  and 7 and are not ported yet.
 
 ## 10. Next step
 
@@ -513,6 +535,5 @@ multi-character simple folds (`ß`/`ẞ`, `s`/`ſ`), not the full case-folding t
 Moved with the owner's approval: the cursor moves that depend on the view (wrapped lines, folded lines and the
 viewport) belong to milestone 6, which owns the view model they need.
 
-Milestones 0 to 3 are done, apart from the gaps recorded in their entries above. Milestone 4 is open: `createModel`,
-`setModelLanguage`, `getModel`, `getModels`, `onDidCreateModel`, `onWillDisposeModel`, `onDidChangeModelLanguage` and
-`ITextModel` work in part, and have to be compared with `editor.api.d.ts` member by member.
+Milestones 0 to 4 are done, apart from the gaps recorded in their entries above. Next is the rest of milestone 5: themes
+(`defineTheme`, `setTheme`, `colorize`) and drawing the tokens. Milestone 6, the view and its input, follows it.
