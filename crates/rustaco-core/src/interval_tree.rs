@@ -413,6 +413,18 @@ impl IntervalTree {
         (self.nodes[node].start + delta, self.nodes[node].end + delta)
     }
 
+    /// The part of `TextModel._onAfterEOLChange` for one tree: gives nodes new absolute offsets and keeps the shape of
+    /// the tree. The nodes are all those of the tree, in post-order, and keep their order in the text.
+    pub fn move_nodes(&mut self, nodes: &[(usize, i64, i64)], cached_version_id: u64) {
+        for &(node, start, end) in nodes {
+            let delta = self.resolved_offsets(node).0 - self.nodes[node].start;
+            self.set_cached_offsets(node, start, end, cached_version_id);
+            self.nodes[node].start = start - delta;
+            self.nodes[node].end = end - delta;
+            self.recompute_max_end(node);
+        }
+    }
+
     /// `acceptReplace(offset, length, textLength, forceMoveMarkers)`: the edit replaced `length` units at
     /// `offset` with `text_length` units. Nodes that the edit touches are taken out, moved by
     /// [`node_accept_edit`], and put back.

@@ -6,6 +6,7 @@
 
 mod actions;
 mod auto_indent;
+mod bracket_colors;
 mod brackets;
 mod clipboard;
 mod column_select;
@@ -26,6 +27,7 @@ mod language_support;
 mod lines;
 pub mod markers;
 mod model;
+mod model_api;
 pub mod model_options;
 pub mod model_registry;
 pub mod model_tokens;
@@ -43,6 +45,7 @@ mod unicode_props;
 mod word;
 
 pub use actions::{ActionArgs, ContributionOptions, MatchMode};
+pub use bracket_colors::ColoredBracket;
 pub use clipboard::CopyData;
 pub use column_select::ColumnMove;
 pub use cursor::{
@@ -51,14 +54,16 @@ pub use cursor::{
 };
 pub use cursor_move::{CursorMoveArgs, CursorMoveDirection, CursorMoveUnit};
 pub use decorations::{
-    DecorationOptions, FontChange, GlyphMarginOptions, InjectedTextOptions, LineHeightChange,
-    MinimapOptions, ModelEvent, NewDecoration, OverviewRulerOptions,
+    DecorationKind, DecorationOptions, FontChange, GlyphMarginOptions, InjectedTextOptions,
+    LineHeightChange, MinimapOptions, ModelEvent, NewDecoration, OverviewRulerOptions,
 };
 pub use editor::{Editor, Movement};
 pub use lines::Locale;
 pub use model::{
-    units, units_to_string, ContentChange, Edit, EditError, Eol, HistoryResult, TextModel,
+    units, units_to_string, Applied, ContentChange, ContentEvent, Edit, EditError, Eol,
+    HistoryResult, ReverseEdit, TextModel,
 };
+pub use model_api::{FoundDecoration, WordAtPosition};
 pub use position::{map_position, Position, Range, Selection};
 pub use tracking::Stickiness;
 pub use word::{WordNavigation, WordSegmenter};

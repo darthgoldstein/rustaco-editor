@@ -45,6 +45,9 @@ struct Entry {
     end_state: Option<LineState>,
     /// The brackets the bracket tokenizer finds on the line, kept until its tokens or text change.
     hits: Option<Rc<Vec<Hit>>>,
+    /// The brackets of the line in the tree that Monaco shows until the background tokenization completes. New tokens
+    /// do not change them.
+    initial_hits: Option<Rc<Vec<Hit>>>,
 }
 
 /// The language of a model, and its line tokens.
@@ -57,6 +60,10 @@ pub(crate) struct ModelTokens {
     /// `RangePriorityQueueImpl`: the 0-based lines whose end state is invalid, as sorted, disjoint ranges.
     invalid: Vec<IndexRange<usize>>,
     background_complete: bool,
+    /// Monaco's `BackgroundTokenizationState.Completed`, which an edit does not take back.
+    pub(crate) completed: bool,
+    /// Goes up each time a line gets new tokens.
+    pub(crate) epoch: u64,
     /// Monaco's `isTooLargeForTokenization()`, decided when the model is created.
     too_large: bool,
     /// The registry's `generation` the tokens were made with.
@@ -70,6 +77,8 @@ impl Default for ModelTokens {
             entries: Vec::new(),
             invalid: Vec::new(),
             background_complete: false,
+            completed: false,
+            epoch: 0,
             too_large: false,
             generation: 0,
         }
@@ -86,6 +95,13 @@ impl ModelTokens {
     pub(crate) fn flush(&mut self) {
         self.entries.clear();
         self.invalid.clear();
+        self.epoch += 1;
+    }
+
+    pub(crate) fn forget_initial_hits(&mut self) {
+        for entry in &mut self.entries {
+            entry.initial_hits = None;
+        }
     }
 
     fn ensure(&mut self, line_count: usize) {
@@ -320,10 +336,9 @@ impl TextModel {
         request_language(language_id);
         self.tokens.flush();
         self.tokens.background_complete = false;
-        Some(std::mem::replace(
-            &mut self.tokens.language_id,
-            language_id.to_string(),
-        ))
+        let old = std::mem::replace(&mut self.tokens.language_id, language_id.to_string());
+        self.reset_bracket_tree();
+        Some(old)
     }
 
     /// The classic tokens of a line (1-based), tokenizing the lines before it as needed.
@@ -365,6 +380,7 @@ impl TextModel {
             let entry = &mut self.tokens.entries[index];
             entry.tokens = Some(Rc::new(list));
             entry.hits = None;
+            self.tokens.epoch += 1;
             self.tokens.set_end_state(index, end);
         }
         Ok(())
@@ -433,6 +449,25 @@ impl TextModel {
     /// Takes the background tokenization as finished until the next edit.
     pub(crate) fn assume_background_complete(&mut self) {
         self.tokens.background_complete = true;
+        self.tokens.completed = true;
+    }
+
+    /// The background tokenization of a model that is attached to an editor, run to its end. Returns whether a line
+    /// has new tokens.
+    pub fn tokenize_in_background(&mut self, reg: &Registry) -> Result<bool, MonarchError> {
+        if !self.tokens.has_tokenizer(reg)? {
+            return Ok(false);
+        }
+        let epoch = self.tokens.epoch;
+        self.force_tokenization(reg, self.line_count())?;
+        let changed = epoch != self.tokens.epoch;
+        if changed {
+            self.bracket_tokens_changed(false);
+        }
+        if !std::mem::replace(&mut self.tokens.completed, true) {
+            self.bracket_tokens_changed(true);
+        }
+        Ok(changed)
     }
 
     /// Monaco's `isTooLargeForTokenization()`.
@@ -494,6 +529,15 @@ impl TextModel {
     pub(crate) fn line_hits(&mut self, line: usize) -> Option<Rc<Vec<Hit>>> {
         self.tokens.ensure(self.line_count());
         self.tokens.entries[line - 1].hits.clone()
+    }
+
+    pub(crate) fn initial_line_hits(&mut self, line: usize) -> Option<Rc<Vec<Hit>>> {
+        self.tokens.ensure(self.line_count());
+        self.tokens.entries[line - 1].initial_hits.clone()
+    }
+
+    pub(crate) fn store_initial_line_hits(&mut self, line: usize, hits: Rc<Vec<Hit>>) {
+        self.tokens.entries[line - 1].initial_hits = Some(hits);
     }
 
     pub(crate) fn store_line_hits(&mut self, line: usize, hits: Rc<Vec<Hit>>) {

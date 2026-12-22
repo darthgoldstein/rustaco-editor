@@ -6,18 +6,19 @@
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { chromium } = require('playwright');
+const { shard } = require('./shard.cjs');
 const { cases: allCases, LANGUAGES } = require('./action-cases.cjs');
 const { runActionCase: runRustaco } = require('./action-side.cjs');
 
 const ROOT = path.resolve(__dirname, '../..');
-const PORT = Number(process.env.ACTION_PORT || 8778);
+const PORT = Number(process.env.PORT || 8778);
 const filterArg = process.argv.find((a) => a.startsWith('--filter='));
 const filter = filterArg ? filterArg.slice('--filter='.length) : null;
 
 const label = (s) => s.id ?? (s.do === 'type' ? s.text : [s.do, s.text ?? s.selections ?? s.options ?? s.language]);
 
 async function main() {
-  const selected = allCases.filter((c) => !filter || c.name.includes(filter) || c.language === filter);
+  const selected = shard(allCases.filter((c) => !filter || c.name.includes(filter) || c.language === filter));
   const server = spawn('python3', ['-m', 'http.server', String(PORT), '--directory', ROOT], { stdio: 'ignore' });
   await new Promise((r) => setTimeout(r, 500));
   const browser = await chromium.launch({ args: ['--no-sandbox'] });

@@ -35,6 +35,8 @@ pub(crate) struct LanguageSupport {
     /// `bracketsNew`, as the bracket pair tree reads it.
     pub tree: TreeBrackets,
     pub pairs: CharacterPairs,
+    /// `getWordDefinition()`.
+    pub word: Rc<Regex>,
 }
 
 impl LanguageSupport {
@@ -52,12 +54,31 @@ impl LanguageSupport {
             rich: RichBrackets::from_conf(conf)?,
             tree: TreeBrackets::from_conf(reg, language, conf)?,
             pairs: CharacterPairs::from_conf(conf)?,
+            word: match read_optional_regex(conf, "wordPattern")? {
+                Some(word) => Rc::new(word),
+                None => default_word_pattern(),
+            },
         });
         reg.supports
             .borrow_mut()
             .insert(language.to_string(), support.clone());
         Ok(support)
     }
+}
+
+/// `DEFAULT_WORD_REGEXP`: numbers, or any text without a separator.
+fn default_word_pattern() -> Rc<Regex> {
+    thread_local! {
+        static PATTERN: Rc<Regex> = {
+            let separators: String = "`~!@#$%^&*()-=+[{]}\\|;:'\",.<>/?"
+                .chars()
+                .flat_map(|c| ['\\', c])
+                .collect();
+            let source = units(&format!("(-?\\d*\\.\\d\\w*)|([^{separators}\\s]+)"));
+            Rc::new(Regex::new(&source, "g").expect("the default word pattern compiles"))
+        };
+    }
+    PATTERN.with(Rc::clone)
 }
 
 /// `StandardAutoClosingPairConditional`.

@@ -320,6 +320,8 @@ pub enum ModelEvent {
     AttachedChanged(bool),
     /// `onWillDispose`: fired before the model is disposed.
     WillDispose,
+    /// `onDidChangeContent`, when the model logs it.
+    ContentChanged(crate::model::ContentEvent),
 }
 
 const NORMAL_TREE: usize = 0;
@@ -475,6 +477,8 @@ pub(crate) struct Decorations {
     trees: [IntervalTree; 3],
     entries: HashMap<u64, Entry>,
     last_id: u64,
+    /// Whether a batch of edits holds back the events until `flush_batch`.
+    in_batch: bool,
     pub(crate) emitter: DecorationsEmitter,
 }
 
@@ -508,13 +512,33 @@ impl Decorations {
         self.emitter.fire();
     }
 
-    pub(crate) fn begin_deferred(&mut self) {
-        self.emitter.begin_deferred();
+    /// `beginDeferredEmit` of a model operation: its content event goes out before its decoration events.
+    pub(crate) fn begin_batch(&mut self) {
+        if !self.in_batch {
+            self.in_batch = true;
+            self.emitter.begin_deferred();
+        }
     }
 
-    pub(crate) fn end_deferred(&mut self) {
-        self.emitter.end_deferred();
+    /// The `endDeferredEmit` of `begin_batch`.
+    pub(crate) fn flush_batch(&mut self) {
+        if std::mem::take(&mut self.in_batch) {
+            self.emitter.end_deferred();
+        }
     }
+}
+
+/// The nodes of the three trees with their ranges, as `_onBeforeEOLChange` fixes them.
+pub(crate) type KeptRanges = [Vec<(usize, Range)>; 3];
+
+/// Which of the decorations `TextModel::all_decorations` gives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DecorationKind {
+    All,
+    OverviewRuler,
+    Margin,
+    InjectedText,
+    CustomLineHeight,
 }
 
 impl TextModel {
@@ -583,10 +607,7 @@ impl TextModel {
                 // (3) the id, reused or new
                 let id = match reused {
                     Some(id) => id,
-                    None => {
-                        self.decorations.last_id += 1;
-                        self.decorations.last_id
-                    }
+                    None => self.next_decoration_id(),
                 };
                 // (4) add the decoration at its validated range
                 let decoration = &new[new_index];
@@ -735,6 +756,65 @@ impl TextModel {
         self.decorations.emitter.end_deferred();
     }
 
+    pub(crate) fn decoration_positions(&mut self) -> KeptRanges {
+        let mut kept = KeptRanges::default();
+        for (tree, kept) in kept.iter_mut().enumerate() {
+            for node in self.decorations.trees[tree].collect_nodes_post_order() {
+                let (start, end) = self.decorations.trees[tree].resolved_offsets(node);
+                kept.push((node, self.range_at(start, end)));
+            }
+        }
+        kept
+    }
+
+    pub(crate) fn restore_decoration_positions(&mut self, kept: KeptRanges) {
+        let version = self.version_id();
+        for (tree, kept) in kept.into_iter().enumerate() {
+            let nodes: Vec<(usize, i64, i64)> = kept
+                .into_iter()
+                .map(|(node, range)| {
+                    let start = self.offset_at(range.start) as i64;
+                    (node, start, self.offset_at(range.end) as i64)
+                })
+                .collect();
+            self.decorations.trees[tree].move_nodes(&nodes, version);
+        }
+    }
+
+    /// Monaco's `_setTrackedRange(id, newRange, stickiness)`: a decoration that raises no events. `None` for the
+    /// range removes it.
+    pub fn set_tracked_range(
+        &mut self,
+        id: Option<u64>,
+        range: Option<Range>,
+        stickiness: Stickiness,
+    ) -> Option<u64> {
+        let id = id.filter(|id| self.decorations.entries.contains_key(id));
+        if let Some(id) = id {
+            self.remove_entry(id);
+        }
+        let range = self.validate_range_relaxed(range?);
+        let id = id.unwrap_or_else(|| self.next_decoration_id());
+        let description = match stickiness {
+            Stickiness::AlwaysGrowsWhenTypingAtEdges => "always-grows-when-typing-at-edges",
+            Stickiness::NeverGrowsWhenTypingAtEdges => "never-grows-when-typing-at-edges",
+            Stickiness::GrowsOnlyWhenTypingBefore => "grows-only-when-typing-before",
+            Stickiness::GrowsOnlyWhenTypingAfter => "grows-only-when-typing-after",
+        };
+        let options = DecorationOptions {
+            description: Some(format!("tracked-range-{description}")),
+            stickiness,
+            ..DecorationOptions::default()
+        };
+        self.insert_decoration(id, 0, range, options);
+        Some(id)
+    }
+
+    fn next_decoration_id(&mut self) -> u64 {
+        self.decorations.last_id += 1;
+        self.decorations.last_id
+    }
+
     /// Monaco's `removeDecoration(id)`.
     pub fn remove_decoration(&mut self, id: u64) {
         self.delta_decorations(0, &[id], &[]);
@@ -777,30 +857,89 @@ impl TextModel {
         filter_font_decorations: bool,
         only_margin_decorations: bool,
     ) -> Vec<(u64, Range)> {
-        let start = self.offset_at(range.start) as i64;
-        let end = self.offset_at(range.end) as i64;
         let filter = SearchFilter {
             owner_id,
             filter_out_validation,
             filter_font_decorations,
             only_margin_decorations,
         };
+        self.search_decorations(range, filter, DecorationKind::All)
+    }
+
+    /// `_decorationsTree.getAllInInterval`, or `getCustomLineHeightsInInterval` for `CustomLineHeight`.
+    pub fn search_decorations(
+        &mut self,
+        range: Range,
+        filter: SearchFilter,
+        kind: DecorationKind,
+    ) -> Vec<(u64, Range)> {
+        let start = self.offset_at(range.start) as i64;
+        let end = self.offset_at(range.end) as i64;
         let version = self.version_id();
-        let mut found: Vec<(usize, usize)> = Vec::new();
-        for tree in 0..self.decorations.trees.len() {
-            for node in self.decorations.trees[tree].interval_search(start, end, filter, version) {
-                found.push((tree, node));
+        let mut found = Vec::new();
+        for (index, tree) in self.decorations.trees.iter_mut().enumerate() {
+            let nodes = tree.interval_search(start, end, filter, version);
+            found.extend(nodes.into_iter().map(|node| (index, node)));
+        }
+        self.found_decorations(found, kind)
+    }
+
+    /// `_decorationsTree.getAll` and its variants for one kind of decoration.
+    pub fn all_decorations(
+        &mut self,
+        mut filter: SearchFilter,
+        kind: DecorationKind,
+    ) -> Vec<(u64, Range)> {
+        let version = self.version_id();
+        filter.only_margin_decorations |= kind == DecorationKind::Margin;
+        let mut found = Vec::new();
+        for (index, tree) in self.decorations.trees.iter_mut().enumerate() {
+            let wanted = match kind {
+                DecorationKind::OverviewRuler => index == OVERVIEW_RULER_TREE,
+                DecorationKind::InjectedText => index == INJECTED_TEXT_TREE,
+                _ => true,
+            };
+            if wanted {
+                let nodes = tree.search(filter, version);
+                found.extend(nodes.into_iter().map(|node| (index, node)));
             }
         }
+        self.found_decorations(found, kind)
+    }
+
+    fn found_decorations(
+        &self,
+        found: Vec<(usize, usize)>,
+        kind: DecorationKind,
+    ) -> Vec<(u64, Range)> {
         found
             .into_iter()
-            .map(|(tree, node)| {
+            .filter_map(|(tree, node)| {
                 let id = self.decorations.trees[tree].node(node).id;
-                let (s, e) = self.decorations.trees[tree].resolved_offsets(node);
-                let range = Range::new(self.position_at(s as usize), self.position_at(e as usize));
-                (id, range)
+                let (start, end) = self.decorations.trees[tree].resolved_offsets(node);
+                let range = self.range_at(start, end);
+                let options = &self.decorations.entries[&id].options;
+                let wanted = match kind {
+                    DecorationKind::InjectedText => options.show_if_collapsed || !range.is_empty(),
+                    DecorationKind::CustomLineHeight => options.line_height.is_some(),
+                    _ => true,
+                };
+                wanted.then_some((id, range))
             })
             .collect()
+    }
+
+    /// The owner of a decoration.
+    pub fn decoration_owner(&self, id: u64) -> Option<u32> {
+        self.decorations.entries.get(&id).map(|e| e.owner_id)
+    }
+
+    /// Monaco's `getRangeAt`.
+    fn range_at(&self, start: i64, end: i64) -> Range {
+        Range::new(
+            self.position_at(start as usize),
+            self.position_at(end as usize),
+        )
     }
 
     /// Takes the model events raised since the last call, in the order Monaco fires them.
@@ -818,10 +957,7 @@ impl TextModel {
 
     fn resolved_range(&self, entry: &Entry) -> Range {
         let (start, end) = self.decorations.trees[entry.tree].resolved_offsets(entry.node);
-        Range::new(
-            self.position_at(start as usize),
-            self.position_at(end as usize),
-        )
+        self.range_at(start, end)
     }
 
     /// Takes a decoration out of its tree and forgets it. Nothing else changes.

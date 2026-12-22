@@ -347,6 +347,7 @@ impl TextModel {
         }
         let change = self.options.change_to(&new);
         self.options = new;
+        self.reset_bracket_tree();
         self.decorations
             .emitter
             .events

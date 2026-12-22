@@ -11,7 +11,7 @@ const { RustacoModelRegistry } = require(path.join(__dirname, '../../target/pkg-
 const { modelTokenCases } = require('./model-tokens-cases.cjs');
 
 const ROOT = path.resolve(__dirname, '../..');
-const PORT = 8775;
+const PORT = Number(process.env.PORT || 8775);
 const LANGUAGES = [
   ...JSON.parse(fs.readFileSync(path.join(ROOT, 'crates/rustaco-core/data/monarch-definitions.json'), 'utf8')).map((e) => e.id),
   'plaintext',

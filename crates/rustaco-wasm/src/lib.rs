@@ -414,6 +414,8 @@ enum ModelEventDto {
         attached: bool,
     },
     WillDispose,
+    /// Only for a model that logs its content events, which the methods of an editor return themselves.
+    Content,
 }
 
 /// Monaco's `TextModelResolvedOptions` as `getOptions` reports it.
@@ -526,6 +528,7 @@ impl From<ModelEvent> for ModelEventDto {
             ModelEvent::InjectedTextChanged(lines) => ModelEventDto::InjectedText { lines },
             ModelEvent::AttachedChanged(attached) => ModelEventDto::Attached { attached },
             ModelEvent::WillDispose => ModelEventDto::WillDispose,
+            ModelEvent::ContentChanged(_) => ModelEventDto::Content,
             ModelEvent::OptionsChanged(c) => ModelEventDto::Options {
                 tab_size: c.tab_size,
                 indent_size: c.indent_size,

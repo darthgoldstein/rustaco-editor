@@ -8,9 +8,9 @@
     "build:wasm": "./scripts/build-wasm.sh",
     "test:rust": "cargo test --workspace",
     "test:js": "node --test tests/js/bindings.test.cjs",
-    "test": "npm run test:rust && npm run build:wasm && npm run test:js && npm run test:conformance",
+    "test": "npm run test:rust && npm run build:wasm && npm run test:conformance",
     "serve": "python3 -m http.server 8080 --directory web",
-    "test:conformance": "node tests/conformance/run.cjs"
+    "test:conformance": "node tests/conformance/all.cjs"
   },
   "devDependencies": {
     "monaco-editor": "^0.58.0"

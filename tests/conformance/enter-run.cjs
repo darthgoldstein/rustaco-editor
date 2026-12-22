@@ -6,16 +6,17 @@
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { chromium } = require('playwright');
+const { shard } = require('./shard.cjs');
 const { cases: allCases, LANGUAGES } = require('./enter-cases.cjs');
 const { runEnterCase: runRustaco } = require('./enter-side.cjs');
 
 const ROOT = path.resolve(__dirname, '../..');
-const PORT = 8776;
+const PORT = Number(process.env.PORT || 8776);
 const filterArg = process.argv.find((a) => a.startsWith('--filter='));
 const filter = filterArg ? filterArg.slice('--filter='.length) : null;
 
 async function main() {
-  const selected = allCases.filter((c) => !filter || c.name.includes(filter));
+  const selected = shard(allCases.filter((c) => !filter || c.name.includes(filter)));
   const server = spawn('python3', ['-m', 'http.server', String(PORT), '--directory', ROOT], { stdio: 'ignore' });
   await new Promise((r) => setTimeout(r, 500));
   const browser = await chromium.launch({ args: ['--no-sandbox'] });

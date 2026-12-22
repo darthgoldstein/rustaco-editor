@@ -8,7 +8,7 @@ const { chromium } = require('playwright');
 const { RustacoModelRegistry } = require(path.join(__dirname, '../../target/pkg-node/rustaco_wasm.js'));
 
 const ROOT = path.resolve(__dirname, '../..');
-const PORT = 8778;
+const PORT = Number(process.env.PORT || 8778);
 const CASES = Number(process.argv[2] || 150);
 
 function rng(seed) {

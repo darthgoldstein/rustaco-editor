@@ -10,10 +10,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { chromium } = require('playwright');
+const { shard } = require('./shard.cjs');
 const { monarchTokenize, RustacoModelRegistry } = require(path.join(__dirname, '../../target/pkg-node/rustaco_wasm.js'));
 
 const ROOT = path.resolve(__dirname, '../..');
-const PORT = 8774;
+const PORT = Number(process.env.PORT || 8774);
 const MAX_LINES = 300;
 const filterArg = process.argv.find((a) => a.startsWith('--filter='));
 const filter = filterArg ? filterArg.slice('--filter='.length) : null;
@@ -47,7 +48,7 @@ const samples = CORPUS.map((f) => ({
 const normalizeTokens = (lines) => lines.map((line) => line.map((t) => ({ offset: t.offset, type: t.type, language: t.language })));
 
 async function main() {
-  const selectedLanguages = LANGUAGES.filter((id) => !filter || id.includes(filter));
+  const selectedLanguages = shard(LANGUAGES.filter((id) => !filter || id.includes(filter)));
   const server = spawn('python3', ['-m', 'http.server', String(PORT), '--directory', ROOT], { stdio: 'ignore' });
   await new Promise((r) => setTimeout(r, 500));
   const browser = await chromium.launch({ args: ['--no-sandbox'] });

@@ -7,7 +7,7 @@ const { spawn } = require('node:child_process');
 const { chromium } = require('playwright');
 
 const ROOT = path.resolve(__dirname, '../..');
-const PORT = 8781;
+const PORT = Number(process.env.PORT || 8781);
 
 const caret = (line, column) => [line, column, line, column];
 const type = (text) => ({ do: 'type', text });

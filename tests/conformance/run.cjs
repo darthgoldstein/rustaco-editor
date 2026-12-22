@@ -17,7 +17,7 @@ const cases = [...fixedCases, ...randomCases(RANDOM_SEED, RANDOM_COUNT)];
 const { runCase: runRustaco } = require('./rustaco-side.cjs');
 
 const ROOT = path.resolve(__dirname, '../..');
-const PORT = 8772;
+const PORT = Number(process.env.PORT || 8772);
 const filterArg = process.argv.find((a) => a.startsWith('--filter='));
 const filter = filterArg ? filterArg.slice('--filter='.length) : null;
 

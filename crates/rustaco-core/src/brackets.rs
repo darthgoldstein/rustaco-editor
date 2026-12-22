@@ -20,21 +20,34 @@ use crate::position::{Position, Range};
 use crate::token_theme::STD_OTHER;
 
 /// `canBuildAST`: a longer document has no tree.
-const MAX_TREE_LENGTH: usize = 50_000 * 100;
+pub(crate) const MAX_TREE_LENGTH: usize = 50_000 * 100;
 
 /// `parseChild`: an opening bracket below this many pairs is text (`level > 300`, two levels for each pair).
-const MAX_DEPTH: usize = 150;
+pub(crate) const MAX_DEPTH: usize = 150;
 
 /// A bracket text of a language, as a token of the parser.
 #[derive(Debug)]
 pub(crate) struct Kind {
     language: String,
     text: String,
-    closing: bool,
+    pub(crate) closing: bool,
     /// The dense key of an opening bracket, or of the first opening bracket that a closing one closes.
-    id: u32,
+    pub(crate) id: u32,
     /// The keys of the opening brackets: its own, or those that a closing bracket closes.
-    ids: Vec<u32>,
+    pub(crate) ids: Vec<u32>,
+    /// The opening texts that a closing bracket closes as a coloured pair.
+    colorized: Vec<String>,
+}
+
+impl Kind {
+    pub(crate) fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// `closesColorized(openingBracket)`.
+    pub(crate) fn closes_colorized(&self, opening: &Kind) -> bool {
+        self.language == opening.language && self.colorized.contains(&opening.text)
+    }
 }
 
 /// A bracket on a line, as 0-based columns.
@@ -42,7 +55,17 @@ pub(crate) struct Kind {
 pub(crate) struct Hit {
     start: usize,
     end: usize,
-    kind: Rc<Kind>,
+    pub(crate) kind: Rc<Kind>,
+}
+
+impl Hit {
+    /// The ends of the bracket on a 1-based line, as `offset` gives them.
+    pub(crate) fn offsets(&self, line: usize) -> (i64, i64) {
+        (
+            offset(line - 1, self.start as i64),
+            offset(line - 1, self.end as i64),
+        )
+    }
 }
 
 /// `LanguageBracketsConfiguration`, and the `BracketTokens` made from it.
@@ -67,7 +90,12 @@ impl TreeBrackets {
             })
         };
         let brackets = valid("brackets").unwrap_or_default();
-        let colorized = valid("colorizedBracketPairs").unwrap_or_default();
+        // Without a setting, every bracket is coloured except `<` with `>`, which many languages also compare with.
+        let colorized = valid("colorizedBracketPairs").unwrap_or_else(|| {
+            let mut list = brackets.clone();
+            list.retain(|(open, close)| !(open == "<" && close == ">"));
+            list
+        });
         let mut opening: Vec<String> = Vec::new();
         let mut closing: Vec<(String, Vec<String>)> = Vec::new();
         for (open, close) in brackets.iter().chain(&colorized) {
@@ -96,6 +124,7 @@ impl TreeBrackets {
                     closing: false,
                     id,
                     ids: vec![id],
+                    colorized: Vec::new(),
                 }),
             );
         }
@@ -109,6 +138,11 @@ impl TreeBrackets {
                     closing: true,
                     id: ids[0],
                     ids,
+                    colorized: colorized
+                        .iter()
+                        .filter(|(_, close)| close == text)
+                        .map(|(open, _)| open.clone())
+                        .collect(),
                 }),
             );
         }
@@ -183,7 +217,7 @@ fn scan_line(reg: &Registry, line: &Line) -> Result<Vec<Hit>, String> {
 }
 
 /// A position as Monaco's `Length` compares it: the line, then the column. The column may be -1.
-fn offset(line: usize, column: i64) -> i64 {
+pub(crate) fn offset(line: usize, column: i64) -> i64 {
     ((line as i64) << 26) + column
 }
 
@@ -202,7 +236,7 @@ struct Parsed {
     orphans: Vec<(i64, Rc<Kind>)>,
 }
 
-fn intersects(a: &[u32], b: &[u32]) -> bool {
+pub(crate) fn intersects(a: &[u32], b: &[u32]) -> bool {
     a.iter().any(|id| b.contains(id))
 }
 
@@ -218,10 +252,7 @@ fn parse(model: &mut TextModel, reg: &Registry) -> Result<Parsed, String> {
     let line_count = model.line_count();
     for line in 1..=line_count {
         for hit in line_hits(model, reg, line)?.iter() {
-            let (start, end) = (
-                offset(line - 1, hit.start as i64),
-                offset(line - 1, hit.end as i64),
-            );
+            let (start, end) = hit.offsets(line);
             if !hit.kind.closing {
                 if stack.len() >= MAX_DEPTH {
                     continue;
@@ -261,14 +292,27 @@ fn parse(model: &mut TextModel, reg: &Registry) -> Result<Parsed, String> {
     Ok(parsed)
 }
 
-fn line_hits(model: &mut TextModel, reg: &Registry, line: usize) -> Result<Rc<Vec<Hit>>, String> {
+pub(crate) fn line_hits(
+    model: &mut TextModel,
+    reg: &Registry,
+    line: usize,
+) -> Result<Rc<Vec<Hit>>, String> {
     if let Some(hits) = model.line_hits(line) {
         return Ok(hits);
     }
-    let tokens = Line::of_model(model, reg, line)?;
-    let hits = Rc::new(scan_line(reg, &tokens)?);
+    let hits = scan_model_line(model, reg, line)?;
     model.store_line_hits(line, hits.clone());
     Ok(hits)
+}
+
+/// The brackets of a line with the tokens it has now.
+pub(crate) fn scan_model_line(
+    model: &mut TextModel,
+    reg: &Registry,
+    line: usize,
+) -> Result<Rc<Vec<Hit>>, String> {
+    let tokens = Line::of_model(model, reg, line)?;
+    Ok(Rc::new(scan_line(reg, &tokens)?))
 }
 
 /// `getLanguageIdAtPosition` of a valid position.

@@ -11,7 +11,7 @@ const { cursorCases, randomCursorCases, randomSegmenterCases } = require('./curs
 const { runCursorCase: runRustaco } = require('./cursor-side.cjs');
 
 const ROOT = path.resolve(__dirname, '../..');
-const PORT = 8773;
+const PORT = Number(process.env.PORT || 8773);
 const CURSOR_SEED = Number(process.env.CURSOR_SEED || 20240701);
 const CURSOR_COUNT = Number(process.env.CURSOR_COUNT || 400);
 const filterArg = process.argv.find((a) => a.startsWith('--filter='));
