@@ -3,7 +3,10 @@
 //! character, auto closing, surrounding a selection, and electric characters. A character that none of them takes
 //! replaces each selection.
 //!
-//! Monaco's `overtype` input mode and its composition mode are not here: the editor has neither.
+//! While an input method composes text, only overtyping and typing run, and the rest runs when the composition ends.
+//!
+//! Monaco's `overtype` input mode is not here: in Monaco 0.58 nothing can turn it on (`common/inputMode.js` has no
+//! setter), so the commands that depend on it never run.
 
 use crate::auto_indent::{self, is_blank, leading_whitespace, normalize, Doc};
 use crate::brackets;
@@ -111,8 +114,18 @@ pub(crate) fn type_with_interceptors(
     prev: OpType,
     selections: &[Selection],
     auto_closed: &[Range],
+    composing: bool,
     ch: &[u16],
 ) -> Result<TypeOperation, String> {
+    if composing {
+        return Ok(
+            if is_auto_closing_overtype(doc, cfg, selections, auto_closed, ch)? {
+                overtype(prev, selections, ch)
+            } else {
+                type_without_interceptors(prev, selections, ch)
+            },
+        );
+    }
     if ch == [u16::from(b'\n')] {
         return enter(doc, cfg, selections);
     }
@@ -122,7 +135,7 @@ pub(crate) fn type_with_interceptors(
     if is_auto_closing_overtype(doc, cfg, selections, auto_closed, ch)? {
         return Ok(overtype(prev, selections, ch));
     }
-    if let Some(found) = auto_closing_pair(doc, cfg, selections, ch)? {
+    if let Some(found) = auto_closing_pair(doc, cfg, selections, ch, false)? {
         return Ok(auto_closing(doc, selections, ch, &found));
     }
     if let Some(op) = surround(doc, cfg, selections, ch)? {
@@ -212,7 +225,7 @@ fn auto_indent_operation(
         }
         indentations.push(actual);
     }
-    let pair = auto_closing_pair(doc, cfg, selections, ch)?;
+    let pair = auto_closing_pair(doc, cfg, selections, ch, false)?;
     // A pair of one character closes in the same command. A longer one closes in a second operation.
     let (same_command, later) = match pair {
         Some(p) if p.open_len > ch.len() => (None, Some(p.close)),
@@ -343,19 +356,30 @@ fn contains(text: &[u16], part: &[u16]) -> bool {
     part.is_empty() || text.windows(part.len()).any(|w| w == part)
 }
 
-/// `getAutoClosingPair` for a character that is not typed yet.
+/// `getAutoClosingPair`. `typed` says that the character is already in the text, before each caret.
 fn auto_closing_pair(
     doc: &mut Doc,
     cfg: &CursorConfig,
     selections: &[Selection],
     ch: &[u16],
+    typed: bool,
 ) -> Result<Option<FoundPair>, String> {
     if selections.iter().any(|s| !s.is_empty()) {
         return Ok(None);
     }
     let support = doc.support(&doc.model_language())?;
     let pairs = &support.pairs;
-    let positions: Vec<Position> = selections.iter().map(|s| s.active).collect();
+    let typed_len = if typed { ch.len() } else { 0 };
+    // The positions before the character.
+    let positions: Vec<Position> = selections
+        .iter()
+        .map(|s| {
+            Position::new(
+                s.active.line,
+                s.active.column.saturating_sub(typed_len).max(1),
+            )
+        })
+        .collect();
     let Some(pair) = opening_pair(doc, pairs, &positions, ch) else {
         return Ok(None);
     };
@@ -384,9 +408,10 @@ fn auto_closing_pair(
     let contained: &[u16] = contained_pair(pairs, pair).map_or(&[], |p| &p.close);
     let mut contained_everywhere = true;
     let separators = WordSeparators::new(&cfg.word_separators);
-    for position in positions {
+    for (position, selection) in positions.into_iter().zip(selections) {
         let line = doc.model_text(position.line);
-        let (before, after) = line.split_at(position.column - 1);
+        let before = &line[..position.column - 1];
+        let after = &line[selection.active.column - 1..];
         if !after.starts_with(contained) {
             contained_everywhere = false;
         }
@@ -398,6 +423,7 @@ fn auto_closing_pair(
         if !quote
             && !comment
             && setting != AutoClose::Always
+            && !typed
             && brackets::has_unmatched_closing_bracket_after(
                 doc.model, doc.reg, position, &pair.open,
             )?
@@ -505,6 +531,27 @@ fn is_before_closing_brace(pairs: &CharacterPairs, after: &[u16]) -> bool {
         && pairs.auto_closing.iter().any(|p| starts(&p.close))
 }
 
+/// The text that closes a character which surrounds selections: `shouldSurroundChar` and `surroundingPairs`.
+fn surrounding_close(
+    doc: &Doc,
+    cfg: &CursorConfig,
+    ch: &[u16],
+) -> Result<Option<Vec<u16>>, String> {
+    let enabled = match cfg.auto_surround {
+        AutoSurround::LanguageDefined => true,
+        AutoSurround::Quotes => is_quote(ch),
+        AutoSurround::Brackets => !is_quote(ch),
+        AutoSurround::Never => false,
+    };
+    let support = doc.support(&doc.model_language())?;
+    Ok(support
+        .pairs
+        .surrounding
+        .get(ch)
+        .filter(|_| enabled)
+        .cloned())
+}
+
 /// `SurroundSelectionOperation`: the character and its closing text go around each selection.
 fn surround(
     doc: &Doc,
@@ -513,14 +560,7 @@ fn surround(
     ch: &[u16],
 ) -> Result<Option<TypeOperation>, String> {
     let quote = is_quote(ch);
-    let enabled = match cfg.auto_surround {
-        AutoSurround::LanguageDefined => true,
-        AutoSurround::Quotes => quote,
-        AutoSurround::Brackets => !quote,
-        AutoSurround::Never => false,
-    };
-    let support = doc.support(&doc.model_language())?;
-    let Some(close) = support.pairs.surrounding.get(ch).filter(|_| enabled) else {
+    let Some(close) = surrounding_close(doc, cfg, ch)? else {
         return Ok(None);
     };
     let surrounds = |s: &Selection| {
@@ -554,6 +594,173 @@ fn surround(
         push_after: true,
         follow_up: None,
     }))
+}
+
+/// `CompositionLineState` of `cursor.js`: a line with a selection, as it is when a composition starts or ends.
+#[derive(Debug, Clone)]
+struct CompositionLine {
+    text: Vec<u16>,
+    /// The offsets of the selection on the line.
+    start: usize,
+    end: usize,
+}
+
+/// `CompositionState`: the lines of the cursors when a composition starts. `None` when a selection spans lines.
+#[derive(Debug, Clone)]
+pub(crate) struct Composition(Option<Vec<CompositionLine>>);
+
+/// `CompositionOutcome`: what a composition did to the line of one cursor.
+struct Outcome {
+    deleted: Vec<u16>,
+    inserted: Vec<u16>,
+    /// Whether the deleted text is what was selected.
+    deleted_selection: bool,
+}
+
+impl Composition {
+    pub fn start(model: &TextModel, selections: &[Selection]) -> Self {
+        let lines = selections.iter().map(|s| {
+            let Range { start, end } = s.range();
+            (start.line == end.line).then(|| CompositionLine {
+                text: model.line_content_units(start.line).unwrap_or_default(),
+                start: start.column - 1,
+                end: end.column - 1,
+            })
+        });
+        Self(lines.collect())
+    }
+
+    /// `deduceOutcome`.
+    fn outcomes(&self, model: &TextModel, selections: &[Selection]) -> Option<Vec<Outcome>> {
+        let before = self.0.as_ref()?;
+        let after = Self::start(model, selections).0?;
+        if before.len() != after.len() {
+            return None;
+        }
+        let outcome = |(old, new): (&CompositionLine, &CompositionLine)| {
+            let same = |(a, b): &(&u16, &u16)| a == b;
+            let pairs = old.text.iter().zip(&new.text);
+            let prefix = pairs.take_while(same).count().min(old.start).min(new.start);
+            let pairs = old.text.iter().rev().zip(new.text.iter().rev());
+            let suffix = pairs
+                .take_while(same)
+                .count()
+                .min(old.text.len() - old.end)
+                .min(new.text.len() - new.end);
+            let deleted = substring(&old.text, prefix, old.text.len() - suffix).to_vec();
+            Outcome {
+                deleted_selection: old.start == prefix && old.end - prefix == deleted.len(),
+                inserted: substring(&new.text, prefix, new.text.len() - suffix).to_vec(),
+                deleted,
+            }
+        };
+        Some(before.iter().zip(&after).map(outcome).collect())
+    }
+}
+
+/// `TypeOperations.compositionEndWithInterceptors`: the interceptors for a character that a composition has typed.
+pub(crate) fn composition_end(
+    doc: &mut Doc,
+    cfg: &CursorConfig,
+    composition: &Composition,
+    selections: &[Selection],
+    auto_closed: &[Range],
+) -> Result<Option<TypeOperation>, String> {
+    let Some(outcomes) = composition.outcomes(doc.model, selections) else {
+        return Ok(None);
+    };
+    let ch = outcomes[0].inserted.clone();
+    if ch.len() != 1 || outcomes.iter().any(|o| o.inserted != ch) {
+        return Ok(None);
+    }
+    if outcomes.iter().any(|o| !o.deleted.is_empty()) {
+        return composition_surround(doc, cfg, selections, &outcomes, &ch);
+    }
+    if is_auto_closing_overtype(doc, cfg, selections, auto_closed, &ch)? {
+        // The closing character is there twice now.
+        let plans = selections
+            .iter()
+            .map(|s| {
+                let next = Position::new(s.active.line, s.active.column + 1);
+                CommandPlan::replace(edit(Range::new(s.active, next), Vec::new()))
+            })
+            .collect();
+        return Ok(Some(typing(plans, true)));
+    }
+    let pair = auto_closing_pair(doc, cfg, selections, &ch, true)?;
+    Ok(pair.map(|pair| {
+        let plans = selections
+            .iter()
+            .map(|s| auto_closing_plan(s.range(), &ch, false, &pair.close))
+            .collect();
+        typing(plans, true)
+    }))
+}
+
+/// The composition replaced each selection by a character that surrounds: `CompositionSurroundSelectionCommand` brings
+/// the selected text back.
+fn composition_surround(
+    doc: &Doc,
+    cfg: &CursorConfig,
+    selections: &[Selection],
+    outcomes: &[Outcome],
+    ch: &[u16],
+) -> Result<Option<TypeOperation>, String> {
+    let Some(close) = surrounding_close(doc, cfg, ch)? else {
+        return Ok(None);
+    };
+    let surrounded = |o: &Outcome| {
+        let blank = !o.deleted.is_empty() && o.deleted.iter().all(|&u| matches!(u, 0x20 | 0x09));
+        o.deleted_selection && !blank && !(is_quote(ch) && is_quote(&o.deleted))
+    };
+    if !outcomes.iter().all(surrounded) || !selections.iter().all(Selection::is_empty) {
+        return Ok(None);
+    }
+    let plans = selections
+        .iter()
+        .zip(outcomes)
+        .map(|(s, outcome)| CommandPlan {
+            after: After::SelectInsertedBefore {
+                close_len: close.len(),
+            },
+            ..CommandPlan::replace(edit(s.range(), [&outcome.deleted[..], &close].concat()))
+        })
+        .collect();
+    Ok(Some(typing(plans, true)))
+}
+
+/// `CompositionOperation`: the text replaces the characters around each caret. The caret then moves by `delta` from
+/// the end of the text.
+pub(crate) fn composition_type(
+    prev: OpType,
+    model: &TextModel,
+    selections: &[Selection],
+    text: &[u16],
+    (previous, next): (usize, usize),
+    delta: i64,
+) -> TypeOperation {
+    let plan = |s: &Selection| {
+        // A selection here means that the cursors moved before the composition was cancelled.
+        s.is_empty().then(|| {
+            let Position { line, column } = s.active;
+            let last = model.line_max_column(line).unwrap_or(1);
+            let range = Range::new(
+                Position::new(line, column.saturating_sub(previous).max(1)),
+                Position::new(line, last.min(column.saturating_add(next))),
+            );
+            CommandPlan {
+                after: After::Offset {
+                    line_delta: 0,
+                    column_delta: delta,
+                },
+                ..CommandPlan::replace(edit(range, text.to_vec()))
+            }
+        })
+    };
+    TypeOperation {
+        plans: selections.iter().map(plan).collect(),
+        ..typing(Vec::new(), should_push_between(prev, OpType::TypingOther))
+    }
 }
 
 /// `InterceptorElectricCharOperation`: a closing bracket that is the first text of its line moves to the
@@ -688,4 +895,22 @@ pub(crate) fn auto_closing_pair_delete(selections: &[Selection]) -> Vec<Option<E
             Some(edit(range, Vec::new()))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::editor::Editor;
+
+    #[test]
+    fn a_composition_of_an_opening_bracket_closes_the_pair_when_it_ends() {
+        let mut editor = Editor::new("");
+        let text = |s: &str| s.encode_utf16().collect::<Vec<_>>();
+        editor.set_language("javascript");
+        editor.start_composition();
+        editor.composition_type(&text("´"), 0, 0, 0).unwrap();
+        editor.composition_type(&text("("), 1, 0, 0).unwrap();
+        assert_eq!(editor.model().value(), "(");
+        editor.end_composition(true).unwrap();
+        assert_eq!(editor.model().value(), "()");
+    }
 }

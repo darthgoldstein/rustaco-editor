@@ -11,7 +11,7 @@ use std::cmp::Ordering;
 use js_sys::{Array, JsString, Object, Reflect};
 use rustaco_core::markers::{MarkerInput, MarkerService};
 use rustaco_core::model_options::ModelSettings;
-use rustaco_core::{ActionArgs, ContributionOptions, Locale, MatchMode};
+use rustaco_core::{ActionArgs, ContributionOptions, Locale, MatchMode, WordSegmenter};
 use rustaco_core::{
     ColumnMove, Command, ContentChange, CursorMoveArgs, DecorationOptions, Edit, EditError, Editor,
     NewDecoration, Position, Range, Selection, Stickiness, WordNavigation,
@@ -668,6 +668,51 @@ impl Locale for HostLocale {
     }
 }
 
+/// `WordSegmenterLocales.validate`, and the segmenter of `WordCharacterClassifier` for the locales that are left.
+fn word_segmenter(value: &JsValue) -> Result<Option<WordSegmenter>, JsValue> {
+    let given = if value.is_string() {
+        Array::of1(value)
+    } else if Array::is_array(value) {
+        Array::from(value)
+    } else {
+        return Ok(None);
+    };
+    let get = |object: &JsValue, name: &str| Reflect::get(object, &JsValue::from_str(name));
+    let class = get(&get(&js_sys::global(), "Intl")?, "Segmenter")?;
+    let Some(class) = class.dyn_ref::<js_sys::Function>() else {
+        return Ok(None);
+    };
+    let supported: js_sys::Function = get(class, "supportedLocalesOf")?.dyn_into()?;
+    let valid = |locale: &JsValue| {
+        let found = supported.call1(class, locale);
+        locale.is_string() && found.is_ok_and(|found| Array::from(&found).length() > 0)
+    };
+    let locales: Array = given.iter().filter(valid).collect();
+    if locales.length() == 0 {
+        return Ok(None);
+    }
+    let options = Object::new();
+    set_prop(&options, "granularity", &JsValue::from_str("word"))?;
+    let segmenter = Reflect::construct(class, &Array::of2(&locales, &options))?;
+    let segment: js_sys::Function = get(&segmenter, "segment")?.dyn_into()?;
+    Ok(Some(WordSegmenter::new(move |line| {
+        let words = || {
+            let mut words = Vec::new();
+            let segments = segment.call1(&segmenter, &to_js_string(line))?;
+            for item in js_sys::try_iter(&segments)?.into_iter().flatten() {
+                let item = item?;
+                if get(&item, "isWordLike")?.is_truthy() {
+                    let start = get(&item, "index")?.as_f64().unwrap_or(0.0) as usize;
+                    let text: JsString = get(&item, "segment")?.dyn_into()?;
+                    words.push((start, start + text.length() as usize));
+                }
+            }
+            Ok::<_, JsValue>(words)
+        };
+        words().unwrap_or_default()
+    })))
+}
+
 fn edit_error(e: EditError) -> JsValue {
     JsValue::from_str(&e.to_string())
 }
@@ -1013,6 +1058,33 @@ impl RustacoEditor {
         changes_to_js(changes)
     }
 
+    /// Monaco's `cut`, which returns the content changes.
+    #[wasm_bindgen(js_name = cut)]
+    pub fn cut(&mut self) -> Result<JsValue, JsValue> {
+        changes_to_js(self.inner.cut().map_err(edit_error)?)
+    }
+
+    /// The text for the clipboard, with the metadata that Monaco keeps next to it: `{ text, multicursorText,
+    /// isFromEmptySelection, isBlock }`.
+    #[wasm_bindgen(js_name = getCopyData)]
+    pub fn copy_data(&self, force_crlf: bool) -> Result<Object, JsValue> {
+        let data = self.inner.copy_data(force_crlf);
+        let texts = data.multicursor_text.map_or(JsValue::NULL, |texts| {
+            let texts = texts.iter().map(|t| JsValue::from(to_js_string(t)));
+            texts.collect::<Array>().into()
+        });
+        let object = Object::new();
+        set_prop(&object, "text", &to_js_string(&data.text).into())?;
+        set_prop(&object, "multicursorText", &texts)?;
+        set_prop(
+            &object,
+            "isFromEmptySelection",
+            &data.is_from_empty_selection.into(),
+        )?;
+        set_prop(&object, "isBlock", &data.is_block.into())?;
+        Ok(object)
+    }
+
     /// Monaco's Tab command, which returns the content changes.
     #[wasm_bindgen(js_name = tab)]
     pub fn tab(&mut self) -> Result<JsValue, JsValue> {
@@ -1316,6 +1388,53 @@ impl RustacoEditor {
     #[wasm_bindgen(js_name = setWordSeparators)]
     pub fn set_word_separators(&mut self, value: &str) {
         self.inner.set_word_separators(value);
+    }
+
+    /// Monaco's `wordSegmenterLocales` option: a locale or a list of them. Locales that `Intl.Segmenter` does not
+    /// support are ignored.
+    #[wasm_bindgen(js_name = setWordSegmenterLocales)]
+    pub fn set_word_segmenter_locales(&mut self, value: JsValue) -> Result<(), JsValue> {
+        self.inner.set_word_segmenter(word_segmenter(&value)?);
+        Ok(())
+    }
+
+    /// Monaco's `emptySelectionClipboard` option.
+    #[wasm_bindgen(js_name = setEmptySelectionClipboard)]
+    pub fn set_empty_selection_clipboard(&mut self, value: bool) {
+        self.inner.set_empty_selection_clipboard(value);
+    }
+
+    /// Monaco's `multiCursorPaste` option: `spread` or `full`.
+    #[wasm_bindgen(js_name = setMultiCursorPaste)]
+    pub fn set_multi_cursor_paste(&mut self, value: &str) {
+        self.inner.set_multi_cursor_paste_spread(value != "full");
+    }
+
+    /// Monaco's `compositionStart`.
+    #[wasm_bindgen(js_name = compositionStart)]
+    pub fn composition_start(&mut self) {
+        self.inner.start_composition();
+    }
+
+    /// Monaco's `compositionType`: the text replaces characters around each caret, which then moves by `delta`.
+    #[wasm_bindgen(js_name = compositionType)]
+    pub fn composition_type(
+        &mut self,
+        text: JsString,
+        previous: usize,
+        next: usize,
+        delta: i32,
+    ) -> Result<JsValue, JsValue> {
+        let changes =
+            self.inner
+                .composition_type(&js_units(&text), previous, next, i64::from(delta));
+        changes_to_js(changes.map_err(edit_error)?)
+    }
+
+    /// Monaco's `compositionEnd`. `keyboard` says that the user composed the text.
+    #[wasm_bindgen(js_name = compositionEnd)]
+    pub fn composition_end(&mut self, keyboard: bool) -> Result<JsValue, JsValue> {
+        changes_to_js(self.inner.end_composition(keyboard).map_err(edit_error)?)
     }
 
     /// Monaco's `autoIndent` option by name: `none`, `keep`, `brackets`, `advanced` or `full`.

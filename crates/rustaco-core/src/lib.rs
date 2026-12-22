@@ -7,6 +7,7 @@
 mod actions;
 mod auto_indent;
 mod brackets;
+mod clipboard;
 mod column_select;
 mod cursor;
 mod cursor_move;
@@ -42,6 +43,7 @@ mod unicode_props;
 mod word;
 
 pub use actions::{ActionArgs, ContributionOptions, MatchMode};
+pub use clipboard::CopyData;
 pub use column_select::ColumnMove;
 pub use cursor::{
     AutoClose, AutoCloseEdit, AutoSurround, Command, CursorConfig, CursorState, Cursors,
@@ -59,4 +61,4 @@ pub use model::{
 };
 pub use position::{map_position, Position, Range, Selection};
 pub use tracking::Stickiness;
-pub use word::WordNavigation;
+pub use word::{WordNavigation, WordSegmenter};

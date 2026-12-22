@@ -7,7 +7,7 @@
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { chromium } = require('playwright');
-const { cursorCases, randomCursorCases } = require('./cursor-cases.cjs');
+const { cursorCases, randomCursorCases, randomSegmenterCases } = require('./cursor-cases.cjs');
 const { runCursorCase: runRustaco } = require('./cursor-side.cjs');
 
 const ROOT = path.resolve(__dirname, '../..');
@@ -17,7 +17,8 @@ const CURSOR_COUNT = Number(process.env.CURSOR_COUNT || 400);
 const filterArg = process.argv.find((a) => a.startsWith('--filter='));
 const filter = filterArg ? filterArg.slice('--filter='.length) : null;
 
-const cases = [...cursorCases, ...randomCursorCases(CURSOR_SEED, CURSOR_COUNT)];
+const cases = [...cursorCases, ...randomCursorCases(CURSOR_SEED, CURSOR_COUNT),
+  ...randomSegmenterCases(CURSOR_SEED, Math.ceil(CURSOR_COUNT / 2))];
 
 async function main() {
   const selected = cases.filter((c) => !filter || c.name.includes(filter));
@@ -45,9 +46,11 @@ async function main() {
         const b = rustaco.steps[i];
         const same = JSON.stringify(a.selections) === JSON.stringify(b.selections) && a.threw === b.threw
           && a.value === b.value && JSON.stringify(a.attachEvents) === JSON.stringify(b.attachEvents) && a.attached === b.attached
+          && JSON.stringify(a.copy) === JSON.stringify(b.copy)
           && JSON.stringify(a.modelChanges) === JSON.stringify(b.modelChanges);
         if (!same) {
           const what = a.value !== b.value ? `value: monaco=${JSON.stringify(a.value)} rustaco=${JSON.stringify(b.value)}` : '';
+          if (JSON.stringify(a.copy) !== JSON.stringify(b.copy)) problems.push(`copy: monaco=${JSON.stringify(a.copy)} rustaco=${JSON.stringify(b.copy)}`);
           problems.push(`step ${i + 1} (${a.step}): monaco=${JSON.stringify(a.selections)} rustaco=${JSON.stringify(b.selections)} ${what}${a.threw || b.threw ? ` threw monaco=${a.threw} rustaco=${b.threw}` : ''}`);
           break;
         }

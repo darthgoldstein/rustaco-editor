@@ -19,6 +19,10 @@ function runTypeCase(c) {
     let threw = false;
     try {
       if (step.do === 'type') e.typeKeyboard(step.text);
+      else if (step.do === 'compositionType') {
+        e.compositionType(step.text, step.replacePrevCharCnt, step.replaceNextCharCnt, step.positionDelta);
+      } else if (step.do === 'replacePreviousChar') e.compositionType(step.text, step.replaceCharCnt, 0, 0);
+      else if (step.do === 'compositionEnd') e.compositionEnd(!step.source);
       else if (step.do.startsWith('cursor')) e.runCursorCommand(step.do, false);
       else e[step.do]();
     } catch (err) {

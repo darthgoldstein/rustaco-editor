@@ -133,8 +133,27 @@ const CURSOR_COMMANDS = new Set([
 const CORE_OPTIONS = [
   'autoIndent', 'autoClosingBrackets', 'autoClosingComments', 'autoClosingQuotes', 'autoClosingDelete',
   'autoClosingOvertype', 'autoSurround', 'useTabStops', 'autoIndentOnPaste', 'autoIndentOnPasteWithinString',
-  'selectedTextMatchMode', 'selectionHighlight', 'selectionHighlightMultiline', 'selectionHighlightMaxLength',
+  'wordSeparators', 'wordSegmenterLocales', 'multiCursorPaste', 'emptySelectionClipboard', 'stickyTabStops',
+  'trimWhitespaceOnDelete', 'selectedTextMatchMode', 'selectionHighlight', 'selectionHighlightMultiline', 'selectionHighlightMaxLength',
 ];
+
+const IS_WINDOWS = navigator.userAgent.includes('Windows');
+const IS_FIREFOX = navigator.userAgent.includes('Firefox');
+
+/** The last copied text and what is known about it, for clipboards that only keep the text. */
+let lastCopy = null;
+
+/** What the editor that copied `text` noted about it, or null. */
+function clipboardMetadata(data, text) {
+  try {
+    const metadata = JSON.parse(data.getData('vscode-editor-data'));
+    if (metadata.version === 1) return metadata;
+  } catch {
+    // The text is not from an editor.
+  }
+  if (lastCopy?.text !== text) lastCopy = null;
+  return lastCopy?.metadata ?? null;
+}
 
 // Options of the model or the service, whose change is not a change of the editor's configuration.
 const NOT_EDITOR_OPTIONS = new Set([
@@ -254,6 +273,10 @@ export class StandaloneEditor {
   #contentEmitter = new Emitter();
   #cursorPositionEmitter = new Emitter();
   #cursorSelectionEmitter = new Emitter();
+  #compositionStartEmitter = new Emitter();
+  #compositionEndEmitter = new Emitter();
+  // The length of the text that the open composition has typed, or null without a composition.
+  #composedLength = null;
   #disposed = false;
   #listenerCleanup = [];
   // Virtualization: only lines #first..#last (1-based, inclusive) are in the DOM.
@@ -397,6 +420,22 @@ export class StandaloneEditor {
         return this.redo(source);
       case 'paste':
         return payload?.text ? this.#paste(payload, source) : undefined;
+      case 'cut':
+        return this.#run(() => this.#core.cut(), source);
+      case 'compositionStart':
+        this.#core.compositionStart();
+        this.#compositionStartEmitter.fire();
+        return undefined;
+      case 'compositionEnd':
+        this.#run(() => this.#core.compositionEnd(source === 'keyboard'), source);
+        this.#compositionEndEmitter.fire();
+        return undefined;
+      case 'replacePreviousChar':
+        return this.#compositionType(payload?.text ?? '', payload?.replaceCharCnt ?? 0, 0, 0, source);
+      case 'compositionType': {
+        const { text = '', replacePrevCharCnt = 0, replaceNextCharCnt = 0, positionDelta = 0 } = payload ?? {};
+        return this.#compositionType(text, replacePrevCharCnt, replaceNextCharCnt, positionDelta, source);
+      }
       default:
         if (CURSOR_COMMANDS.has(handlerId)) {
           const select = !!payload?.select;
@@ -416,6 +455,10 @@ export class StandaloneEditor {
     const scroll = this.#core.takeScrollRequest();
     if (scroll) [this.#scroller.scrollTop, this.#scroller.scrollLeft] = scroll;
     return true;
+  }
+
+  #compositionType(text, previous, next, delta, source) {
+    return this.#run(() => this.#core.compositionType(text, previous, next, delta), source);
   }
 
   /** Pastes as the user does: Monaco's `editor.trigger('keyboard', 'paste', payload)`. */
@@ -541,6 +584,14 @@ export class StandaloneEditor {
     return this.#cursorSelectionEmitter.event(listener);
   }
 
+  onDidCompositionStart(listener) {
+    return this.#compositionStartEmitter.event(listener);
+  }
+
+  onDidCompositionEnd(listener) {
+    return this.#compositionEndEmitter.event(listener);
+  }
+
   dispose() {
     if (this.#disposed) return;
     this.#disposed = true;
@@ -549,6 +600,8 @@ export class StandaloneEditor {
     this.#contentEmitter.clear();
     this.#cursorPositionEmitter.clear();
     this.#cursorSelectionEmitter.clear();
+    this.#compositionStartEmitter.clear();
+    this.#compositionEndEmitter.clear();
     this.#root.remove();
   }
 
@@ -634,7 +687,7 @@ export class StandaloneEditor {
     this.#root.style.fontSize = `${o.fontSize}px`;
     this.#root.style.lineHeight = `${o.lineHeight}px`;
     this.#applyTabSize();
-    this.#input.readOnly = !!o.readOnly;
+    this.#input.readOnly = !!(o.readOnly && o.domReadOnly);
   }
 
   /** The model's tab size, which its text or a command may have changed, sets the width of a tab. */
@@ -654,7 +707,11 @@ export class StandaloneEditor {
       listen(this.#root, type, () => this.#core.contributionsReady(), { capture: true, passive: true });
     }
     listen(this.#input, 'focus', () => this.#core.textFocused());
-    listen(this.#input, 'blur', () => this.#core.textBlurred());
+    listen(this.#input, 'blur', () => {
+      this.#core.textBlurred();
+      // Without a `compositionend`, the composition ends here.
+      if (this.#composedLength !== null) this.#endComposition();
+    });
     listen(this.#content, 'mousedown', (e) => this.#onMouseDown(e));
     const onMove = (e) => this.#onMouseMove(e);
     const onUp = () => {
@@ -677,6 +734,9 @@ export class StandaloneEditor {
 
     listen(this.#input, 'keydown', (e) => this.#onKeyDown(e));
     listen(this.#input, 'input', (e) => this.#onInput(e));
+    listen(this.#input, 'compositionstart', () => this.#onCompositionStart());
+    listen(this.#input, 'compositionupdate', (e) => this.#onCompositionUpdate(e));
+    listen(this.#input, 'compositionend', (e) => this.#onCompositionEnd(e));
     listen(this.#input, 'copy', (e) => this.#onCopy(e));
     listen(this.#input, 'cut', (e) => this.#onCut(e));
     listen(this.#input, 'paste', (e) => this.#onPaste(e));
@@ -1062,32 +1122,65 @@ export class StandaloneEditor {
     if (handled) e.preventDefault();
   }
 
-  #onInput(e) {
-    if (e.isComposing) return;
+  #onInput() {
+    if (this.#composedLength !== null) return;
     const text = this.#input.value;
     this.#input.value = '';
     if (text) this.#run(() => this.#core.typeKeyboard(text), 'keyboard');
   }
 
+  #onCompositionStart() {
+    const open = this.#composedLength !== null;
+    this.#composedLength = 0;
+    if (!open) this.trigger('keyboard', 'compositionStart');
+  }
+
+  /** Puts the text of the input method into the document, in place of the text it had before. */
+  #onCompositionUpdate(e) {
+    if (this.#composedLength === null) return;
+    const text = e.data ?? '';
+    const previous = this.#composedLength;
+    this.#composedLength = text.length;
+    if (previous) this.#compositionType(text, previous, 0, 0, 'keyboard');
+    else if (text) this.#run(() => this.#core.typeKeyboard(text), 'keyboard');
+  }
+
+  #onCompositionEnd(e) {
+    if (this.#composedLength === null) return;
+    this.#onCompositionUpdate(e);
+    this.#endComposition();
+  }
+
+  #endComposition() {
+    this.#composedLength = null;
+    this.#input.value = '';
+    this.trigger('keyboard', 'compositionEnd');
+  }
+
   #onCopy(e) {
-    const text = this.getSelectedText();
-    if (!text) return;
-    e.clipboardData?.setData('text/plain', text);
+    const { text, ...copied } = this.#core.getCopyData(IS_WINDOWS);
+    const metadata = { version: 1, id: crypto.randomUUID?.() ?? String(Math.random()), ...copied, mode: null };
     e.preventDefault();
+    e.clipboardData?.setData('text/plain', text);
+    e.clipboardData?.setData('vscode-editor-data', JSON.stringify(metadata));
+    // Firefox pastes `\n` for a copied `\r\n`.
+    lastCopy = { text: IS_FIREFOX ? text.replace(/\r\n/g, '\n') : text, metadata };
   }
 
   #onCut(e) {
-    const text = this.getSelectedText();
-    if (!text) return;
-    e.clipboardData?.setData('text/plain', text);
-    e.preventDefault();
-    this.#run(() => this.#core.deleteLeft(), 'keyboard');
+    this.#onCopy(e);
+    setTimeout(() => {
+      if (!this.#disposed) this.trigger('keyboard', 'cut');
+    });
   }
 
   #onPaste(e) {
     e.preventDefault();
     const text = e.clipboardData?.getData('text/plain');
-    if (text) this.#paste({ text }, 'keyboard');
+    if (!text) return;
+    const { isBlock, isFromEmptySelection, multicursorText } = clipboardMetadata(e.clipboardData, text) ?? {};
+    const pasteOnNewLine = this.#options.emptySelectionClipboard !== false && !!isFromEmptySelection;
+    this.#paste({ text, isBlock, pasteOnNewLine, multicursorText }, 'keyboard');
   }
 }
 

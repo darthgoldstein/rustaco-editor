@@ -3,21 +3,22 @@
 A code editor core written in Rust and compiled to WebAssembly, with a JavaScript
 API shaped after [Monaco](https://microsoft.github.io/monaco-editor/).
 
-**Status: early foundation, not yet a drop-in replacement for Monaco.** The editing
-model is implemented and tested. Most of what makes Monaco a full IDE (syntax
-highlighting, language services, find/replace, folding, and so on) is not started.
-The matrix below is the honest accounting.
+**Status: in progress, not yet a drop-in replacement for Monaco.** The goal is a one-to-one port of Monaco 0.58.0. The
+text model, cursors, typing and the line editing actions are ported and compared with Monaco itself. Most of the view,
+find and replace, folding and the language services are not started. The tables below give the state of each part, and
+[docs/PORT_PLAN.md](docs/PORT_PLAN.md) has the plan.
 
 ## Layout
 
 | Path | Purpose |
 | --- | --- |
-| `crates/rustaco-core` | Pure Rust text model, selections, edits, undo/redo. No dependencies. |
+| `crates/rustaco-core` | Pure Rust text model, tokenizer, cursors, typing and editor actions. |
 | `crates/rustaco-wasm` | `wasm-bindgen` layer exposing `RustacoEditor` to JavaScript. |
 | `web/rustaco.js` | Browser layer: DOM rendering, keyboard/mouse/clipboard, event dispatch. |
 | `web/index.html` | Demo page. |
 | `scripts/build-wasm.sh` | Builds the wasm module and generates JS bindings. |
 | `tests/js`, `tests/e2e` | Node tests for the bindings and a Chromium check for the demo. |
+| `tests/conformance` | Runs the same cases in Monaco and in Rustaco, and compares the results. |
 
 ## Build and test
 
@@ -27,6 +28,7 @@ rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.130 --locked
 npm run build:wasm                     # -> web/pkg and target/pkg-node
 npm run test:js                        # Node binding tests
+node tests/conformance/run.cjs         # one of the comparisons with Monaco (*-run.cjs has the others)
 npm run serve                          # demo at http://localhost:8080
 ```
 
@@ -37,12 +39,8 @@ The wasm-bindgen CLI version must match the `wasm-bindgen` crate version exactly
 - **Coordinates match Monaco.** Lines and columns are 1-based, and columns count
   UTF-16 code units. A position from Rust can go straight into a Monaco-shaped
   call with no conversion, and `getOffsetAt` matches Monaco's offsets.
-- **Edits are batches.** `executeEdits` applies a set of non-overlapping edits
-  bottom-up. Each applied edit records its own inverse at the moment it is applied,
-  so undo never has to re-map positions.
-- **Cursors are re-mapped, not recomputed.** After an edit, every selection is
-  mapped through the change list with `map_position`. Multi-cursor typing, Enter
-  across several carets, and selections that span an edit all fall out of that one rule.
+- **Behaviour comes from Monaco's source.** Each Rust module names the Monaco files that it ports, and keeps their
+  quirks. The conformance suite checks the result against the installed `monaco-editor` package.
 - **Rust owns state, JavaScript owns the DOM.** Caret and selection geometry come
   from the browser's own `Range` APIs, so columns are exact even with proportional
   fonts and emoji. Hit-testing uses `caretPositionFromPoint` / `caretRangeFromPoint`.
@@ -59,17 +57,17 @@ Legend: ✅ implemented and tested · 🟡 partial · ❌ not started
 | UTF-16 positions, validation, offsets | ✅ | Round-trip tested, including surrogate pairs. |
 | `executeEdits` (batched, non-overlapping) | ✅ | Overlaps are rejected and leave the model unchanged. |
 | Content change events | ✅ | Monaco's `IModelContentChange` shape, with `rangeOffset` and `rangeLength`. |
-| Multi-cursor (selections list) | 🟡 | Typing, delete, and moves work on every cursor. No merging of overlapping selections yet. |
-| Undo / redo with coalescing | ✅ | Word characters coalesce. Whitespace and `executeEdits` break groups. Cursor is restored. |
+| Multi-cursor (selections list) | ✅ | Monaco's `CursorCollection`, with its merge rules, column selection and "add selection to next find match". |
+| Undo / redo with coalescing | ✅ | Monaco's undo stops and stored changes. The selections come back too. |
 | Read-only mode | ✅ | |
-| Cursor movement: char, line, document | ✅ | Left, right, up, down, home, end, document start and end. |
-| Word movement (Ctrl+Left/Right) | ❌ | |
-| Column memory for up/down | ❌ | Up and down clamp to the new line's length. |
-| Piece table or rope storage | ❌ | Lines are a `Vec<String>`. Fine to a few tens of thousands of lines; `offset_at` is O(lines). |
-| Markers and decorations that track edits | ❌ | |
-| Multiple models per editor | ❌ | |
-| Indentation, auto-close, auto-indent, comment toggling | ❌ | Enter does not auto-indent yet. |
-| Tab / outdent, sorting, transpose, case changes | ❌ | |
+| Cursor movement: character, word, word part, line, page, document | ✅ | With the remembered column of up and down. Word wrap, folding and viewport moves need the view. |
+| Piece tree storage | ✅ | A port of Monaco's piece tree, over UTF-16 code units. |
+| Markers and decorations that track edits | ✅ | Monaco's interval trees. They are not drawn yet. |
+| Search in a model (`findMatches` and the like) | ✅ | |
+| Several models, model registry | 🟡 | In the wasm API. An editor of `rustaco.js` has one model. |
+| Auto-indent, auto-close, surround, overtype, Tab, outdent | ✅ | With the rules of every bundled language. |
+| Line, indentation, case, transpose and word deletion actions | ✅ | The commands of ten contribution folders. Comment toggling is not ported. |
+| Tokenizers (Monarch) | 🟡 | Every bundled definition gives Monaco's tokens. They are not drawn yet. |
 
 ### Editor surface (JavaScript)
 
@@ -77,25 +75,25 @@ Legend: ✅ implemented and tested · 🟡 partial · ❌ not started
 | --- | --- | --- |
 | `create`, `getValue`, `setValue`, `getModel` | ✅ | |
 | `getPosition`, `setPosition`, `getSelection(s)`, `setSelection(s)` | ✅ | |
-| `executeEdits`, `trigger` (subset), `undo`, `redo` | 🟡 | `trigger` covers type, delete, undo, redo, select-all, and basic cursor commands. |
-| `onDidChangeModelContent`, `onDidChangeCursorPosition`, `onDidChangeCursorSelection` | ✅ | |
-| `updateOptions` | 🟡 | `readOnly`, `fontSize`, `lineHeight`, `fontFamily`, `tabSize`. Most options are not implemented. |
+| `executeEdits`, `trigger`, `undo`, `redo` | 🟡 | `trigger` covers typing, compositions, the clipboard, the cursor commands and the editor actions listed above. |
+| `onDidChangeModelContent`, `onDidChangeCursorPosition`, `onDidChangeCursorSelection`, `onDidCompositionStart`, `onDidCompositionEnd` | ✅ | |
+| `updateOptions` | 🟡 | The options for typing, the cursor, words and the clipboard, `readOnly`, and the font. Most display options are not implemented. |
 | `revealPosition`, `revealLine`, `revealLineInCenter` | ✅ | |
 | `monaco.Position`, `monaco.Range`, `monaco.Selection` | ✅ | Plain value classes. `Range` lacks many helper methods. |
 | Keyboard: typing, Enter, Tab, Backspace, Delete, arrows, Home, End, Ctrl+Z, Ctrl+Y, Ctrl+A | ✅ | |
-| Clipboard: copy, cut, paste | ✅ | Plain text only. |
+| Clipboard: copy, cut, paste | 🟡 | Whole lines, column selections and several cursors work as in Monaco. A copy has no HTML text. |
 | Mouse: click, drag selection, double-click word | ✅ | Triple-click line selection is not implemented. |
-| IME / composition | 🟡 | Committed composition text is inserted. The in-progress composition is not drawn in place. |
-| Rendering | 🟡 | Every line is rendered on each change. No virtualization, so very large files will be slow. |
+| IME / composition | 🟡 | The text goes into the document while it is composed. The input field does not follow the caret yet, so an input method may show its window in the wrong place. |
+| Rendering | 🟡 | Only the lines near the viewport are in the DOM. |
 | `addCommand`, keybinding registry, `KeyMod` / `KeyCode` | ❌ | |
 | Scroll beyond last line, word wrap, minimap, gutter, line numbers, glyph margin | ❌ | |
 | Whitespace and control-character rendering | ❌ | |
 | Find / replace widget | ❌ | |
 | Folding, bracket matching and colorization, indent guides | ❌ | |
 | Themes (`defineTheme`, `setTheme`) | ❌ | Styling is via CSS on `.rustaco-editor`. |
-| Syntax highlighting (Monarch-compatible tokenizers) | ❌ | |
+| Syntax highlighting | ❌ | The tokens exist in the core, and are not drawn. |
 | Language services: hover, completion, signature help, diagnostics, formatting, definitions, references, rename, code actions | ❌ | The largest gap. Monaco's features come from language workers, which Rustaco has not started. |
-| `monaco.languages`, `monaco.editor.setModelMarkers`, `monaco.Uri`, models registry | ❌ | |
+| `monaco.languages`, `monaco.editor.setModelMarkers`, `monaco.Uri`, models registry | 🟡 | The core has markers and the registry; `rustaco.js` does not have these functions yet. |
 | Diff editor | ❌ | |
 | Accessibility (screen reader announcements, ARIA tree, high-contrast) | 🟡 | A `textarea` with `role=textbox` is focusable. Nothing beyond that. |
 | Touch input, mobile | ❌ | |
@@ -111,18 +109,6 @@ Legend: ✅ implemented and tested · 🟡 partial · ❌ not started
 
 ## Roadmap
 
-The remaining work splits into four parts. Each one is large on its own.
-
-1. **Rendering and input.** Virtualized line rendering, gutter and line numbers,
-   word wrap, scroll-beyond-last-line, full IME, column memory, word and line
-   movement, tab and whitespace rendering. This is the foundation for everything else.
-2. **Text model.** Replace `Vec<String>` with a piece table or rope. Add markers and
-   decorations that track edits, and multiple models.
-3. **Commands and keybindings.** `addCommand`, a keybinding registry with Monaco's
-   `KeyMod` and `KeyCode` values, and an action registry.
-4. **Language features.** Monarch-compatible tokenizers for highlighting, then a
-   language-service protocol for completion, diagnostics, hover, and formatting.
-   Monaco's TypeScript and JSON features are built on web workers and cannot be ported
-   quickly, so these will be built as separate Rust services that speak the same protocol.
-
-Full parity with Monaco means finishing all four, and it is a multi-year effort.
+[docs/PORT_PLAN.md](docs/PORT_PLAN.md) lists the milestones and what each one has to match. After the text model and the
+cursors come the model API, themes, the view and its input, the contributions (find, folding, suggestions and the rest),
+and the language workers.

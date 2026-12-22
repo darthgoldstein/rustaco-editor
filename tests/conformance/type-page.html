@@ -67,7 +67,8 @@
       settle(model);
       let threw = false;
       try {
-        editor.trigger('keyboard', step.do, step.do === 'type' ? { text: step.text } : null);
+        const { do: id, source = 'keyboard', ...payload } = step;
+        editor.trigger(source, id, payload.text === undefined ? null : payload);
       } catch (e) {
         threw = String(e);
       }

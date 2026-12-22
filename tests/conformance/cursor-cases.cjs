@@ -804,9 +804,46 @@ function randomCursorCases(seed, count) {
     c.trimWhitespaceOnDelete = (seed + i) % 3 === 1;
     // A deterministic fifth of the cases use a custom wordSeparators.
     if ((seed + i) % 5 === 2) c.wordSeparators = ['_', '._-', '.:', '()', '-x'][(seed + i) % 4];
+    // The clipboard options, and a cut in place of some steps.
+    if ((seed + i) % 4 === 1) c.multiCursorPaste = 'full';
+    if ((seed + i) % 4 === 2) c.emptySelectionClipboard = false;
+    c.steps.forEach((step, k) => {
+      if ((seed + i * 7 + k * 5) % 23 === 0 && step.do !== 'select') c.steps[k] = { do: 'cut' };
+    });
     out.push(c);
   }
   return out;
 }
 
-module.exports = { cursorCases, randomCursorCases };
+// Word commands with the words of `Intl.Segmenter`. Node and Chromium do not agree on a single dot or colon between
+// letters (`a.b` is one word or three), so the documents have none.
+const SEGMENTED = ['\u79c1\u306f\u65e5\u672c\u8a9e\u3092\u8a71\u3057\u307e\u3059', '\u3053\u3093\u306b\u3061\u306f\u4e16\u754c', '\u6211\u4eec\u559c\u6b22\u7f16\u7a0b', '\u0e09\u0e31\u0e19\u0e23\u0e31\u0e01\u0e40\u0e02\u0e32',
+  'foo', "don't", 'a-b', 'x_y', '3.14', 'camelCase', ' ', '  ', '\t', '(', ')', '...', ', ', '\u3002', '\u{1F600}', 'e\u0301', '=>'];
+const WORD_ACTIONS = ['deleteWordStartLeft', 'deleteWordEndLeft', 'deleteWordLeft', 'deleteWordStartRight', 'deleteWordEndRight',
+  'deleteWordRight', 'deleteWordPartLeft', 'deleteWordPartRight', 'deleteInsideWord', 'editor.action.addSelectionToNextFindMatch',
+  'editor.action.transformToUppercase'];
+const WORD_COMMANDS = MOVES.filter((id) => id.includes('Word'));
+function randomSegmenterCases(seed, count) {
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    const r = rng(seed + 31 * i + 5);
+    const pick = (list) => list[Math.floor(r() * list.length)];
+    const lines = Array.from({ length: 1 + Math.floor(r() * 3) }, () => Array.from({ length: Math.floor(r() * 8) }, () => pick(SEGMENTED)).join(''));
+    const initial = lines.join('\n');
+    const steps = [{ do: 'select', selections: randomSelections(r, initial) }];
+    for (let k = 0; k < 15; k++) {
+      const kind = r();
+      if (kind < 0.1) steps.push({ do: 'select', selections: randomSelections(r, initial) });
+      else if (kind < 0.15) steps.push({ do: 'type', text: pick(SEGMENTED) });
+      else if (kind < 0.35) steps.push({ do: 'action', id: pick(WORD_ACTIONS) });
+      else steps.push({ do: 'cmd', id: pick(WORD_COMMANDS), select: r() < 0.3 });
+    }
+    out.push({
+      name: `segmenter ${i}`, initial, steps, wordSegmenterLocales: pick(['ja', ['ja'], ['zh-CN', 'en'], ['th'], 'en', ['xx-invalid-locale!', 'ja'], ['!'], []]),
+      ...(r() < 0.3 ? { wordSeparators: pick(['_', '-', '\u3002.']) } : {}),
+    });
+  }
+  return out;
+}
+
+module.exports = { cursorCases, randomCursorCases, randomSegmenterCases };

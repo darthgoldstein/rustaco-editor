@@ -10,9 +10,6 @@
   window.ready = new Promise((resolve) => {
     require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
     require(['vs/editor/editor.main'], () => {
-      // A language with no brackets, indentation rules or electric characters. Monaco's electric character
-      // re-indenting (InterceptorElectricCharOperation) is not ported, so the conformance text must not trigger it.
-      monaco.languages.register({ id: 'rustaco-conformance' });
       resolve();
     });
   });
@@ -20,8 +17,24 @@
     s.selectionStartLineNumber, s.selectionStartColumn, s.positionLineNumber, s.positionColumn,
   ]) : null);
 
+  // `getDataToCopy` of `clipboardUtils.js`, which takes the kind of line break from the system.
+  const copyOf = (editor) => (editor.getModel() ? [false, true].map((crlf) => {
+    const { viewModel } = editor._modelData;
+    const lineCopy = c0.emptySelectionClipboard !== false;
+    const selections = editor.getSelections();
+    const { sourceText } = viewModel.getPlainTextToCopy(selections, lineCopy, crlf);
+    const list = Array.isArray(sourceText);
+    return {
+      text: list ? sourceText.join(viewModel.model.getEOL()) : sourceText, multicursorText: list ? sourceText : null,
+      isFromEmptySelection: lineCopy && selections.length === 1 && selections[0].isEmpty(),
+      isBlock: viewModel.getCursorColumnSelectData().isReal,
+    };
+  }) : null);
+  let c0;
+
   window.runCursorCase = async function (c) {
     await window.ready;
+    c0 = c;
     const monaco = window.monaco;
     const host = document.getElementById('host') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'host' }));
     host.style.width = '800px';
@@ -30,10 +43,11 @@
       model: null, language: 'plaintext', wordWrap: 'off', minimap: { enabled: false }, autoClosingBrackets: 'never',
       autoClosingQuotes: 'never', autoClosingOvertype: 'never', autoSurround: 'never', formatOnType: false,
       autoIndent: 'none', multiCursorLimit: 10000, multiCursorMergeOverlapping: true, stickyTabStops: !!c.stickyTabStops, trimWhitespaceOnDelete: !!c.trimWhitespaceOnDelete,
-      ...(c.wordSeparators !== undefined ? { wordSeparators: c.wordSeparators } : {}),
+      ...Object.fromEntries(['wordSeparators', 'wordSegmenterLocales', 'multiCursorPaste', 'emptySelectionClipboard']
+        .filter((name) => c[name] !== undefined).map((name) => [name, c[name]])),
       tabSize: 4, indentSize: 4, insertSpaces: true, scrollBeyondLastLine: false, lineHeight: 19,
     });
-    const model = monaco.editor.createModel(c.initial, 'rustaco-conformance', monaco.Uri.parse(c.resource));
+    const model = monaco.editor.createModel(c.initial, 'plaintext', monaco.Uri.parse(c.resource));
     // Detected cases keep the options the model detected from its text; the others set them explicitly.
     if (!c.detectOptions) model.updateOptions({ tabSize: 4, insertSpaces: true, ...(c.modelOptions || {}) });
     // Attach and detach events, recorded with the attached state they report; subscribed before setModel.
@@ -66,6 +80,10 @@
             position: { lineNumber: step.line, column: 1 }, viewPosition: { lineNumber: step.line, column: 1 },
             mouseColumn: step.mouseColumn, doColumnSelect: !!step.doColumnSelect,
           });
+        } else if (step.do === 'action') {
+          editor.trigger('keyboard', step.id, null);
+        } else if (step.do === 'cut') {
+          editor.trigger('keyboard', 'cut', null);
         } else if (step.do === 'move') {
           // Monaco's cursorMove command with its argument object; unset fields stay undefined, as in an API call.
           editor.trigger('keyboard', 'cursorMove', { to: step.to, by: step.by, value: step.value, select: !!step.select });
@@ -83,11 +101,11 @@
         threw = true;
       }
       const label = step.do === 'cmd' ? step.id + (step.select ? ' (select)' : '')
-        : step.do === 'type' ? `type ${JSON.stringify(step.text)}` : step.do === 'paste' ? `paste ${JSON.stringify(step.text)}`
+        : step.do === 'action' ? step.id : step.do === 'type' ? `type ${JSON.stringify(step.text)}` : step.do === 'paste' ? `paste ${JSON.stringify(step.text)}`
           : step.do === 'mouse' ? `mouse column ${step.mouseColumn} line ${step.line}`
           : step.do === 'move' ? moveLabel(step)
-          : step.do === 'delete' ? `delete ${step.dir}` : step.do === 'attach' || step.do === 'detach' ? step.do : 'select';
-      steps.push({ step: label, threw, selections: selectionsOf(editor), value: editor.getModel() ? editor.getValue() : null, attachEvents: attachLog, attached: model.isAttachedToEditor(), modelChanges: modelLog });
+          : step.do === 'delete' ? `delete ${step.dir}` : step.do === 'attach' || step.do === 'detach' || step.do === 'cut' ? step.do : 'select';
+      steps.push({ step: label, threw, copy: copyOf(editor), selections: selectionsOf(editor), value: editor.getModel() ? editor.getValue() : null, attachEvents: attachLog, attached: model.isAttachedToEditor(), modelChanges: modelLog });
       attachLog = [];
       modelLog = [];
     }

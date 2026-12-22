@@ -37,9 +37,9 @@ async function main() {
       failed++;
       const before = at ? monaco[at - 1] : { value: c.initial, selections: c.selections };
       console.log(`FAIL ${c.name} (${c.language}, ${JSON.stringify(c.options)} ${JSON.stringify(c.modelOptions)})`
-        + `\n  steps so far: ${JSON.stringify(c.steps.slice(0, at).map((s) => s.text ?? s.do))}`
+        + `\n  steps so far: ${JSON.stringify(c.steps.slice(0, at).map((s) => (s.do === 'type' ? s.text : s)))}`
         + `\n  before:  ${JSON.stringify(before.value)} ${JSON.stringify(before.selections)}`
-        + `\n  step:    ${JSON.stringify(c.steps[at].text ?? c.steps[at].do)}${c.steps[at].do === 'type' ? '' : ' (command)'}`
+        + `\n  step:    ${JSON.stringify(c.steps[at])}`
         + `\n  monaco:  ${JSON.stringify(monaco[at])}\n  rustaco: ${JSON.stringify(rustaco[at])}`);
     }
     console.log(`${selected.length - failed} of ${selected.length} typing cases match Monaco`);

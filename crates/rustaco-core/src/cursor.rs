@@ -20,7 +20,7 @@ use crate::model::TextModel;
 use crate::position::{Position, Range, Selection};
 use crate::word::{
     move_word_left, move_word_part_left_op, move_word_part_right_op, move_word_right,
-    WordNavigation, WordSeparators, USUAL_WORD_SEPARATORS,
+    WordNavigation, WordSegmenter, WordSeparators, USUAL_WORD_SEPARATORS,
 };
 
 /// The values of `autoClosingBrackets`, `autoClosingQuotes` and `autoClosingComments`.
@@ -79,8 +79,12 @@ pub struct CursorConfig {
     pub sticky_tab_stops: bool,
     /// Monaco's `trimWhitespaceOnDelete`: delete right at a line end also removes the next line's indentation.
     pub trim_whitespace_on_delete: bool,
+    /// Monaco's `emptySelectionClipboard`: a caret cuts and copies its line.
+    pub empty_selection_clipboard: bool,
     /// Monaco's `wordSeparators`: the characters that split words for word moves.
     pub word_separators: String,
+    /// The words of a line by `wordSegmenterLocales`, when that option names locales.
+    pub word_segmenter: Option<WordSegmenter>,
 }
 
 impl Default for CursorConfig {
@@ -104,7 +108,9 @@ impl Default for CursorConfig {
             page_size: 1,
             sticky_tab_stops: false,
             trim_whitespace_on_delete: false,
+            empty_selection_clipboard: true,
             word_separators: USUAL_WORD_SEPARATORS.to_string(),
+            word_segmenter: None,
         }
     }
 }
@@ -1180,8 +1186,11 @@ pub fn run_command(
 ) -> Vec<CursorState> {
     let states = cursors.states();
     // Monaco's `wordSeparators` option, read once per command.
-    let seps = WordSeparators::new(&config.word_separators);
-    let default_seps = WordSeparators::new(USUAL_WORD_SEPARATORS);
+    let segmented = |separators: &str| {
+        WordSeparators::new(separators).with_segmenter(config.word_segmenter.clone())
+    };
+    let seps = segmented(&config.word_separators);
+    let default_seps = segmented(USUAL_WORD_SEPARATORS);
     match command {
         Command::Left => states
             .iter()

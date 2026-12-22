@@ -109,10 +109,21 @@ values, EOL, lines, offsets, positions, every `getValueInRange` pair over valid 
 changes of every step. The probe is exhaustive for each document: every offset, and every position including
 invalid ones.
 
-Current result: **346 of 346 value cases match** (`node tests/conformance/run.cjs`), and **3,086 of 3,086
-cursor cases match** (`node tests/conformance/cursor-run.cjs`, `CURSOR_COUNT=3000`; 486 cases at the default count).
-The random cursor cases take their seed from `CURSOR_SEED` (default 20240701); seeds 777001 and 991337 also match in full. The value cases are 39
-hand-written cases and 300 seeded random cases (seed 20240601).
+Current results. Each runner takes its random cases from a fixed seed, and has environment variables for another
+seed and count (see the head of each file).
+
+| Runner (`tests/conformance/`) | What it compares | Result |
+|---|---|---|
+| `run.cjs` | text, edits, undo, decorations, markers, model options and events | 392 of 392 cases |
+| `cursor-run.cjs` | cursor commands, typing without interceptors, paste, cut, copied text, words of `Intl.Segmenter` | 705 of 705 cases, 1605 of 1605 with `CURSOR_COUNT=1000` |
+| `type-run.cjs` | typing, deletion, Tab and compositions in 46 languages, with every setting of the typing options | 1264 of 1264 cases, 5064 of 5064 with seed 91 |
+| `enter-run.cjs` | Enter, in every `autoIndent` mode | 332 of 332 cases |
+| `action-run.cjs` | the editor actions of the milestone 3 contributions | 1881 of 1881 cases |
+| `input-run.cjs` | real keyboard, input-method and clipboard events in the browser layer | 19 of 19 cases |
+| `search-run.cjs` | find in a model | 1402 of 1402 operations |
+| `snapshot-run.cjs` | snapshots and `getNearestChunk` | 614 of 614 steps |
+| `tokens-run.cjs` | `monaco.editor.tokenize` | 2024 of 2024 tokenizations |
+| `model-tokens-run.cjs` | the tokens of a model through edits | 29 of 29 steps |
 
 Cursor cases (`cursor-cases.cjs`, `cursor-page.html`, `cursor-side.cjs`) use a real `monaco.editor` instance as
 the oracle. Each step runs `editor.trigger` with a Monaco command id, or `setSelections`, and the recorded
@@ -131,21 +142,15 @@ both sides share. Columns use the edges and midpoint of each line, so one very l
 work. Cases this large are checked less exhaustively than small ones, and the sample is recorded here so that
 the limit is visible.
 
-Typing and deletion are covered (`typingCases` and the random type and delete steps in `cursor-cases.cjs`).
-The harness drives Monaco's keyboard `type`, which types one code point at a time, with a line break as Enter.
-It also covers `deleteLeft` and `deleteRight`, the trim of whitespace that Monaco leaves on the line the cursor
-leaves (`trimAutoWhitespace`), surrogate pairs, full-width characters and CRLF documents. The harness does not
-drive the non-keyboard `type` path, which Monaco sends as one command for the whole text; the bindings tests
-check its shape. The harness language, `rustaco-conformance`, has no brackets, indentation rules or electric
-characters, so Monaco's electric character re-indent is not exercised (see milestone 3). Tab and outdent are covered by the indentation cases (a caret, a blank line, a selection within a line, a
-selection over several lines, a selection ending at column 1, and several cursors with tab-character
-indentation), and by the random steps. Undo and redo are covered: the cursor and selection state after each, the undo
-grouping of typing (`getTypingOperation` and `shouldPushStackElementBetween`), and the undo stops that
-delete, tab and outdent set. The harness does not call `pushStackElement` between steps, so the merging
-of consecutive edits is exercised against Monaco. Paste is covered by `pasteCases` and by random paste steps.
-Column selection and page moves are covered by `columnCases`, the mouse column select, and random steps.
-Not yet covered: the `multiCursorPaste: 'full'` setting (the harness uses Monaco's default, `spread`), and the
-reveal that Monaco runs after each cursor move (not observable in the harness).
+Typing and deletion are covered twice. The cursor cases switch the typing interceptors off and use plain text, to
+compare edits and undo stops on their own. `type-run.cjs` compares the whole path, in real languages. Both drive
+Monaco's keyboard `type`, which types one grapheme cluster at a time, with a line break as Enter. The harness does not
+drive the non-keyboard `type` path, which Monaco sends as one command for the whole text; the bindings tests check its
+shape. Undo and redo are covered with the selections after each, and with the undo stops that each command sets.
+The harness does not call `pushStackElement` between steps, so the merging of consecutive edits is compared too.
+
+Not covered: the reveal that Monaco runs after each cursor move, which needs the view (milestone 6). The segmenter
+cases have no single dot or colon between letters, because the ICU builds of Node and Chromium do not agree on it.
 
 Piece-tree consistency has a separate randomised Rust test, `crates/rustaco-core/tests/piece_tree_stress.rs`,
 that compares the model against a naive reference document over many edits, including inserts above the
@@ -220,9 +225,8 @@ divergences.
    D-1 is already closed. **Status: gates met** for the cases and fuzzing listed in section 6; D-3 and D-4
    are closed. `setEOL` is reachable from the API (`TextModel.setEOL`, with the change it emits and the undo
    stack left alone) and is covered by four value cases. `normalizeEOL` is the piece tree's internal rewrite
-   that `setEOL` calls, so it is covered through `setEOL`. Still open under this milestone: search
-   (`findMatches*`), snapshots and `getNearestChunk` are not ported yet. Those belong to milestones 2 and 7 and
-   are listed as not ported, not as divergences.
+   that `setEOL` calls, so it is covered through `setEOL`. Search
+   (`findMatches*`), snapshots and `getNearestChunk` are ported too (section 10).
 2. **Edits and undo.** `executeEdits`, `pushEditOperations`, undo/redo with cursor restoration, and undo
    coalescing. Gates: edit and undo cases and fuzzing identical, including coalescing of word characters.
    Includes `editStack.js` in full (`compressConsecutiveTextChanges`, `_applyUndoRedoEdits`) to close D-2,
@@ -232,9 +236,7 @@ divergences.
    `pushEditOperations` joining the open undo element.
 3. **Cursors and selections.** Multi-cursor, column selection, word and line movement, every `CursorMove`
    command. Gates: cursor cases identical, including selection state after each operation.
-   **Status: slices A and B gates met** for the commands listed in section 6. Slice C is complete apart from its
-   deferred items below, and the `CursorMove` command is ported except for the viewport directions (3,086 cursor
-   cases match at `CURSOR_COUNT=3000`). Milestone 3 does not close until the deferred items are ported.
+   **Status: done**, with the moves that need a view model moved to milestone 6 (section 10). What each part covers:
    - `cursorMove`, done (`cursor_move.rs`, `cursor.rs`, `editor.rs`, the wasm `cursorMove(args)` binding):
      `CursorMove.parse` (an absent or unknown `to` does nothing and records no undo stop; `value` defaults to 1
      when absent or zero), the `CursorMoveImpl._runCursorMove` undo stop, and `simpleMove` for left, right, up,
@@ -249,12 +251,11 @@ divergences.
      read the model. Found by the harness at seed 20242839. Viewport directions (`viewPortTop`, `viewPortCenter`,
      `viewPortBottom`, `viewPortIfOutside`) are parsed and refused, because they need the scroll position; the
      wasm binding throws for them.
-   Slice C is open:
    - Slice B (done, `word.rs`): the `cursorWordStartLeft`, `cursorWordEndLeft`, `cursorWordLeft`,
      `cursorWordAccessibilityLeft` and `Right` forms with their select forms, and `cursorWordPartLeft` and
      `cursorWordPartRight`. Ported from `WordOperations` and `WordPartOperations`, with the default
-     `wordSeparators` option and an empty `wordSegmenterLocales`. Not ported: a non-empty `wordSegmenterLocales`
-     (it calls the platform `Intl.Segmenter`). `wordSeparators` is configurable (`setWordSeparators`); the
+     `wordSeparators` option. With `wordSegmenterLocales` the words come from the platform's `Intl.Segmenter`, which the
+     wasm layer calls (`WordSegmenter`), as Monaco does. `wordSeparators` is configurable (`setWordSeparators`); the
      accessibility variants (`cursorWordAccessibilityLeft/Right` and their `Select` forms) always use the default
      set, as Monaco's `wordOperations.js` does, so the option does not reach them.
    - Slice C, done (`edit_ops.rs`, and the push path in `model.rs`): keyboard `type` with the typing
@@ -274,13 +275,35 @@ divergences.
    - Paste, done (`paste.rs`): `TypeOperations.paste` and `PasteOperation` (spread over cursors, shared
      `pasteOnNewLine` flag, `_distributePasteToCursors`), `ReplaceCommandThatPreservesSelection` with
      `forceMoveMarkers`, and `ColumnSelectionPasteCommand` for a block paste. Every `ReplaceCommand` batch is
-     tracked, as Monaco's `addTrackedEditOperation` makes it, so it is not reduced. Overtype on paste is not ported.
+     tracked, as Monaco's `addTrackedEditOperation` makes it, so it is not reduced.
+     `multiCursorPaste: 'full'` is covered. `overtypeOnPaste` has no effect in Monaco 0.58: it needs the overtype input
+     mode, and nothing in the package can turn that mode on (`common/inputMode.js` has a getter and no setter).
    - Column selection and page moves, done (`column_select.rs`, `editor.rs`): `ColumnSelection.columnSelect`
      and its left, right, up and down moves, the mouse `ColumnSelect` form, the rectangle kept between moves and
      cleared by any cursor change (but not by `setValue`, as Monaco's flush branch does not clear it). Page moves
      are `_moveUpByViewLines` and `_moveDownByViewLines` with the page size; `setLayout` takes the editor height
      and line height, as `CursorConfiguration` does. With word wrap and folding off, view lines are model lines.
-   - Slice C is now complete apart from the deferred items below.
+   - Typing interceptors and Enter, done (`typing.rs`, `auto_indent.rs`, `brackets.rs`, `language_config.rs`,
+     `language_support.rs`): auto indent, overtyping, auto closing, surrounding, electric characters, and Enter with the
+     enter rules and indentation rules of every bundled language.
+   - Composition, done (`typing.rs`, `editor.rs`): `compositionStart`, `compositionType`, `replacePreviousChar` and
+     `compositionEnd`, with the interceptors that run when a composition ends. The browser layer sends them as
+     `textAreaEditContextInput.js` does, without its cases for Android and for long-press accents on macOS, which
+     belong to milestone 6 with the rest of the input layer (the native `EditContext`, the visible text area, and the
+     content for screen readers).
+   - Cut and copy, done (`clipboard.rs`): `DeleteOperations.cut`, `getPlainTextToCopy` with `emptySelectionClipboard`, and
+     the metadata of a copy (`isBlock`, `multicursorText`, `isFromEmptySelection`). The HTML text of a copy
+     (`copyWithSyntaxHighlighting`) needs themes, and is not ported.
+   - Editor actions, done (`actions.rs`, `lines.rs`, `move_lines.rs`, and the other modules they use): the commands of
+     `anchorSelect`, `caretOperations`, `cursorUndo`, `indentation`, `insertFinalNewLine`, `lineSelection`,
+     `linesOperations`, `multicursor`, `wordOperations` and `wordPartOperations`, with the marks of the other
+     occurrences of the selection and `autoIndentOnPaste`.
+     Known gaps: `indentUsingTabs`, `indentUsingSpaces` and `changeTabDisplaySize` take their size as an argument,
+     because the quick-pick list is not ported; the state of the find widget is not read (milestone 7); the marks use the
+     colours of the default light theme; and the actions have no default keys until the keybinding service is ported.
+     There is no option registry yet, so two things differ from Monaco: an option that is set to its default value
+     counts as a changed option, and a change of the layout does not. This only matters for the first change of the
+     options after the editor opens, which is when Monaco's `AutoIndentOnPaste` starts to listen.
    - `wordSeparators`, done (`word.rs`, `cursor.rs`, `editor.rs`, the wasm `setWordSeparators`): the option is
      read per command, and the accessibility word moves use the default set. Verified by fixed cases and the random
      cases where a custom set is used for every fifth case.
@@ -330,8 +353,8 @@ divergences.
      (392/392 value cases); the oracle reads the event after one macrotask.
    - Model registry, partly done (`model_registry.rs`, the wasm `RustacoModelRegistry`): creation by URI with the
      duplicate-URI refusal, `getModel`, `getModels` in creation order, `dispose` with `onWillDisposeModel` before
-     removal, and `onDidCreateModel`. Verified by three oracle cases (392/392). Not ported: the language argument of
-     `createModel` (the registry always creates plaintext models) and the editor's own model lifecycle.
+     removal, `onDidCreateModel`, and the language argument of `createModel`. The creation options of a model follow its
+     language and the global settings (`ModelDefaults` in `model_options.rs`), as `ModelService` does.
    - Attach lifecycle, done (`model.rs`, `editor.rs`, the wasm `attachModel(uri)`, `detachModel`,
      `isAttachedToEditor`, `disposeModel`, `takeModelChanges`): `onDidChangeAttached` fires when the first editor
      attaches and when the last detaches, `onWillDispose` fires on dispose, and the editor's `onDidChangeModel`
@@ -354,17 +377,9 @@ divergences.
      indicators in a row form one cluster, as in Monaco), `nextCharLength`, `prevCharLength`, and the visible-column
      widths that `CursorColumns` uses. Verified by the cursor harness, which now samples combining marks, ZWJ
      families, flags and Hangul or Devanagari sequences in its random documents.
-   - Deferred by a named decision, each needing its own port before milestone 3 can close: wrapped-line moves with word wrap on (the view model's line mapping; with wrapping off
-     the wrapped-line units are model-line moves, and that is what is ported), folded-line moves with folding on
-     (the hidden areas; with no folds they are model-line moves, and that is what is ported),
-     viewport moves (`viewPortTop`, `viewPortCenter`, `viewPortBottom`, `viewPortIfOutside`, which need the
-     visible range), electric characters (`InterceptorElectricCharOperation`: typing a closing bracket re-indents
-     the line to a matching bracket's indentation when the match is on another line; it needs bracket matching and
-     the language configuration), and the typing interceptors that the harness fixes off (auto-closing pairs,
-     auto-surround, overtype, and auto-indent above `none`), and the enter rules (`getEnterAction`) that Tab and outdent consult for a blank or
-     misaligned line. The conformance language has no enter rules, so those lookups find nothing there, and the
-     port treats them as finding nothing in every language. Cases avoid these
-     characters and options until they are ported, so the gates above say exactly what is verified.
+   - Moved to milestone 6: wrapped-line moves with word wrap on, folded-line moves with folding on, and the viewport
+     moves (`viewPortTop`, `viewPortCenter`, `viewPortBottom`, `viewPortIfOutside`). With wrapping and folding off the first
+     two are model-line moves, and those are ported.
 4. **Models and API.** Models, decorations, markers, model events, and the declarations of `editor.api.d.ts`
    that belong to models. Gates: API coverage for these declarations, zero divergences.
 5. **Tokenisation and themes.** Monarch ported. Gates: token output identical for every bundled language
@@ -451,7 +466,7 @@ actual progress, and a milestone's estimate is written once its first slice is m
   by majority of line breaks, re-detected by `setValue`; the single-CR builder quirk; `getPositionAt`
   inside a CRLF pair (D-1).
 - A virtualised browser layer with a hidden textarea for input. Browser e2e checks pass.
-- The conformance suite described in section 6: 342 of 342 value cases and 3,086 of 3,086 cursor cases matching (486 at the default count).
+- The conformance suite described in section 6.
 - The `cursorMove` command (milestone 3): `cursor_move.rs`, with the view-coordinate state in `cursor.rs`, and its
   harness step and cases (`cursor-cases.cjs`, `cursor-page.html`, `cursor-side.cjs`). Viewport directions are not ported.
 - Paste, column selection and page moves (milestone 3, slice C): `paste.rs`, `column_select.rs`, and the page and column commands in `editor.rs`.
@@ -495,30 +510,9 @@ joins, and the `_lastVisitedLine` cache of `getLineContent`; both are ported wit
 Still open in `js_regex`: ignore-case property classes use the single-character case variants and a small table of
 multi-character simple folds (`ß`/`ẞ`, `s`/`ſ`), not the full case-folding table; the harness does not exercise that gap.
 
-Re-scoped (approved): the view-dependent cursor moves (wrapped-line, folded-line and viewport moves) move to
-milestone 6, which owns the view model they need. Search (`findMatches*`), snapshots and `getNearestChunk` move
-to milestone 2. Milestones 0 to 4 are closed when their remaining gates are met: electric characters, typing
-interceptors, enter rules and the nine partly ported model declarations (milestones 3 and 4), and milestone 1's
-open items once milestone 2 ports search, snapshots and `getNearestChunk`. Until those land, the statuses below
-are the record.
+Moved with the owner's approval: the cursor moves that depend on the view (wrapped lines, folded lines and the
+viewport) belong to milestone 6, which owns the view model they need.
 
-Previously: milestones 0, 1 and 2 had their gates met. Milestone 1 kept search, snapshots and `getNearestChunk` open, and
-those belong to milestones 2 and 7. Milestone 3 is complete apart from its deferred items, and each of those is
-blocked by a later milestone: electric characters by tokenisation (milestone 5), viewport, wrapped and folded
-moves by the view model (milestone 6), and the typing interceptors and enter rules by language configuration.
-The harness keeps the blocked behaviour out by using a language without electric characters, and that has to be
-lifted when each item is ported. The web client's `executeEdits` now joins the open undo element, as Monaco's `editor.executeEdits` does
-(`pushEditOperations` without a stop). The browser e2e tests pass, but they do not check undo grouping, so that
-has no UI-level test yet. The next milestone to start is
-milestone 4 (models and API), with milestone 5 (tokenisation) after it.
-
-
-Milestones 0, 1 and 2 have their gates met. Milestone 1 keeps search, snapshots and `getNearestChunk` open, and
-those belong to milestones 2 and 7. Milestone 3 is complete apart from its deferred items, and each of those is
-blocked by a later milestone: electric characters by tokenisation (milestone 5), viewport, wrapped and folded
-moves by the view model (milestone 6), and the typing interceptors and enter rules by language configuration.
-The harness keeps the blocked behaviour out by using a language without electric characters, and that has to be
-lifted when each item is ported. The web client's `executeEdits` now joins the open undo element, as Monaco's `editor.executeEdits` does
-(`pushEditOperations` without a stop). The browser e2e tests pass, but they do not check undo grouping, so that
-has no UI-level test yet. The next milestone to start is
-milestone 4 (models and API), with milestone 5 (tokenisation) after it.
+Milestones 0 to 3 are done, apart from the gaps recorded in their entries above. Milestone 4 is open: `createModel`,
+`setModelLanguage`, `getModel`, `getModels`, `onDidCreateModel`, `onWillDisposeModel`, `onDidChangeModelLanguage` and
+`ITextModel` work in part, and have to be compared with `editor.api.d.ts` member by member.

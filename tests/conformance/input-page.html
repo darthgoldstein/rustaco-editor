@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Input conformance page</title>
+<div id="monaco" style="width:600px;height:300px"></div>
+<div id="rustaco" style="width:600px;height:300px"></div>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script type="module">
+  // Both editors on one page, so that both get the same browser events (input-run.cjs).
+  import { ready, monaco as rustaco } from '../../web/rustaco.js';
+
+  const loaded = new Promise((resolve) => {
+    require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+    require(['vs/editor/editor.main'], () => resolve(window.monaco));
+  });
+  const editors = {};
+  let events = [];
+
+  window.ready = Promise.all([ready(), loaded]);
+  window.open = async (side, c) => {
+    const [, monaco] = await window.ready;
+    editors[side]?.dispose();
+    const api = side === 'monaco' ? monaco : rustaco;
+    const extra = side === 'monaco'
+      ? { editContext: false, quickSuggestions: false, wordBasedSuggestions: 'off', suggestOnTriggerCharacters: false, pasteAs: { enabled: false } }
+      : {};
+    const editor = api.editor.create(document.getElementById(side), {
+      value: c.value, language: c.language ?? 'plaintext', ...extra, ...c.options,
+    });
+    editors[side] = editor;
+    editor.setSelections(c.selections.map(([al, ac, pl, pc]) => new api.Selection(al, ac, pl, pc)));
+    events = [];
+    editor.onDidCompositionStart(() => events.push('start'));
+    editor.onDidCompositionEnd(() => events.push('end'));
+    editor.onDidChangeModelContent((e) => events.push(e.changes.map((change) => [change.rangeOffset, change.rangeLength, change.text])));
+    editor.focus();
+  };
+  window.state = (side) => {
+    const seen = events;
+    events = [];
+    return {
+      value: editors[side].getValue(), events: seen,
+      selections: editors[side].getSelections().map((s) => [
+        s.selectionStartLineNumber, s.selectionStartColumn, s.positionLineNumber, s.positionColumn,
+      ]),
+    };
+  };
+</script>

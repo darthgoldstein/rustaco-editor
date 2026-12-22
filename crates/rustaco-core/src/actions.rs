@@ -574,6 +574,7 @@ impl Editor {
 
     fn word_separators(&self) -> WordSeparators {
         WordSeparators::new(&self.config.word_separators)
+            .with_segmenter(self.config.word_segmenter.clone())
     }
 
     // --- cursor undo -------------------------------------------------------------------------------------------

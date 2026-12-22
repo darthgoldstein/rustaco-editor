@@ -91,6 +91,8 @@ pub(crate) enum After {
     /// `SurroundSelectionCommand`: the selection goes from the end of the first inserted text to the start of the
     /// closing text, which is the last `close_len` characters of the second one.
     Surround { close_len: usize },
+    /// `CompositionSurroundSelectionCommand`: the inserted text is selected, without its last `close_len` characters.
+    SelectInsertedBefore { close_len: usize },
     /// The selection is tracked from `selection` through the whole batch. When `stays_put`, its start column is
     /// kept if an edit at the start of the selection inserted text after it (`_selectionStartColumnStaysPut`).
     Tracked {

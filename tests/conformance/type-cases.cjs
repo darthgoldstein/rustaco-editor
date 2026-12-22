@@ -182,12 +182,69 @@ function randomCases(seed, count) {
   return cases;
 }
 
+// Input-method steps. A composition types its text over the text it typed before.
+const start = { do: 'compositionStart' };
+const end = { do: 'compositionEnd' };
+const compose = (text, previous = 0, next = 0, delta = 0) => ({
+  do: 'compositionType', text, replacePrevCharCnt: previous, replaceNextCharCnt: next, positionDelta: delta,
+});
+const composed = (...texts) => [
+  start, ...texts.map((text, i) => (i && texts[i - 1] ? compose(text, texts[i - 1].length) : t(text))), end,
+];
+
+const compositionCases = [
+  ['javascript', '', [caret(1, 1)], [...composed('n', 'ni', '\u4f60'), ...composed('\u597d'), cmd('undo'), cmd('undo'), cmd('redo')]],
+  ['javascript', '', [caret(1, 1)], [...composed('('), t('a'), ...composed(')'), cmd('undo'), cmd('undo')]],
+  ['javascript', '', [caret(1, 1)], [...composed('"', '"'), ...composed('"'), cmd('deleteLeft')]],
+  ['javascript', 'abc def', [[1, 1, 1, 4]], [...composed('('), t('x'), cmd('undo'), cmd('undo')]],
+  ['javascript', 'abc def', [[1, 1, 1, 4], [1, 8, 1, 5]], composed('`', '"')],
+  ['javascript', "'a' '", [[1, 1, 1, 2]], composed('"')],
+  ['javascript', 'a   b', [[1, 2, 1, 5]], composed('"')],
+  ['javascript', 'ab\ncd', [[1, 1, 2, 2]], composed('(')],
+  ['javascript', 'ab\ncd', [caret(1, 3), caret(2, 3)], [...composed('['), ...composed(']')]],
+  ['javascript', 'if (a) {\n    ', [caret(2, 5)], [...composed('}'), t('\n')]],
+  ['javascript', 'abcdef', [caret(1, 4)], [compose('X', 2, 1, -1), compose('', 0, 0, 2), compose('', 0, 0, -9), compose('', 1, 0, 0), compose('Y', 9, 9, 0)]],
+  ['javascript', 'abcdef', [[1, 2, 1, 4]], [compose('X', 1), { do: 'replacePreviousChar', text: 'Y', replaceCharCnt: 1 }]],
+  ['javascript', 'x', [caret(1, 2)], [start, t('('), t('{'), t('\n'), t('}'), end, t('(')]],
+  ['javascript', 'x', [caret(1, 2)], [start, t('('), { ...end, source: 'api' }, end, t('(')]],
+  ['javascript', '/', [caret(1, 2)], [...composed('*'), t('a')]],
+  ['pascal', 'begi', [caret(1, 5)], composed('n')],
+];
+
+/** Random typing cases with compositions between their steps. */
+function randomCompositionCases(seed, count) {
+  const rnd = mulberry32(seed + 77);
+  const pick = (list) => list[Math.floor(rnd() * list.length)];
+  return randomCases(seed + 77, count).map((c, i) => {
+    const steps = [];
+    for (const step of c.steps) {
+      const kind = rnd();
+      if (kind < 0.35) {
+        const texts = [];
+        while (rnd() < 0.4) texts.push(pick(['a', 'ab', '\u304b', '\u4f60\u597d', '`', '\u00b4', '']));
+        texts.push(rnd() < 0.8 ? pick(KEYS) : pick(['\u4f60', '\u00e9', 'ab', '']));
+        const steps2 = composed(...texts);
+        if (rnd() < 0.1) steps2.splice(1 + Math.floor(rnd() * (steps2.length - 1)), 0, cmd(pick(['cursorLeft', 'cursorRight', 'deleteLeft', 'undo'])));
+        if (rnd() < 0.05) steps2.pop();
+        if (rnd() < 0.05) steps2[steps2.length - 1] = { ...end, source: 'api' };
+        steps.push(...steps2);
+        if (rnd() < 0.4) continue;
+      } else if (kind < 0.4) {
+        steps.push(compose(pick(['', 'x', '(', 'ab']), Math.floor(rnd() * 4), Math.floor(rnd() * 3), Math.floor(rnd() * 5) - 2));
+      }
+      steps.push(step);
+    }
+    return { ...c, name: `composition ${i}`, steps };
+  });
+}
+
 const cases = [
-  ...handCases.map(([language, initial, selections, steps, options], i) => ({
+  ...[...handCases, ...compositionCases].map(([language, initial, selections, steps, options], i) => ({
     name: `hand ${i}`, language, options: { ...DEFAULTS, ...(options || {}) }, initial, selections, steps,
     modelOptions: { tabSize: 4, indentSize: 4, insertSpaces: true },
   })),
   ...randomCases(Number(process.env.TYPE_SEED || 20250117), Number(process.env.TYPE_COUNT || 600)),
+  ...randomCompositionCases(Number(process.env.TYPE_SEED || 20250117), Number(process.env.TYPE_COUNT || 600)),
 ];
 
 module.exports = { cases, LANGUAGES, DEFAULTS, VALUES, COMMON, PIECES, KEYS, mulberry32 };

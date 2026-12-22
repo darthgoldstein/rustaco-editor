@@ -5,9 +5,11 @@
 //! - `contrib/wordOperations/browser/wordOperations.js` and `contrib/wordPartOperations/browser/`
 //!   (the `cursorWord*`, `cursorWordPart*`, `deleteWord*` and `deleteInsideWord` commands)
 //!
-//! Only the default `wordSegmenterLocales` (empty) path is ported. Monaco then never calls
-//! `Intl.Segmenter`, so word boundaries come from the character classes below. A non-empty
-//! `wordSegmenterLocales` depends on the platform's ICU segmenter and is not ported.
+//! With `wordSegmenterLocales`, the boundaries also come from the platform's `Intl.Segmenter`, which the host
+//! provides as a [`WordSegmenter`].
+
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use crate::model::TextModel;
 use crate::position::{Position, Range, Selection};
@@ -40,19 +42,90 @@ pub enum WordNavigation {
     WordAccessibility,
 }
 
-/// `WordCharacterClassifier` without the Intl segmenter. Whitespace is space and tab, separators are the
+/// The words of a line as start and end offsets.
+type Words = Vec<(usize, usize)>;
+
+type FindWords = dyn Fn(&[u16]) -> Words;
+
+/// The words of a line, as code-unit ranges in the order of the line: the `isWordLike` segments of `Intl.Segmenter`.
+#[derive(Clone)]
+pub struct WordSegmenter(Rc<FindWords>);
+
+impl WordSegmenter {
+    pub fn new(words: impl Fn(&[u16]) -> Vec<(usize, usize)> + 'static) -> Self {
+        Self(Rc::new(words))
+    }
+}
+
+impl std::fmt::Debug for WordSegmenter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("WordSegmenter")
+    }
+}
+
+impl PartialEq for WordSegmenter {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for WordSegmenter {}
+
+/// The last segmented line and its words (`_cachedLine` and `_cachedSegments`).
+type SegmentedLine = (Vec<u16>, Words);
+
+/// `WordCharacterClassifier`. Whitespace is space and tab, separators are the
 /// characters of `wordSeparators`, and everything else is a regular character. Only ASCII can be a separator
 /// or whitespace, so non-ASCII code units are always regular, as in Monaco.
 #[derive(Debug, Clone)]
 pub struct WordSeparators {
     separators: Vec<u16>,
+    segmenter: Option<WordSegmenter>,
+    segmented: RefCell<Option<SegmentedLine>>,
 }
 
 impl WordSeparators {
     pub fn new(word_separators: &str) -> Self {
         Self {
             separators: word_separators.encode_utf16().collect(),
+            segmenter: None,
+            segmented: RefCell::new(None),
         }
+    }
+
+    pub(crate) fn with_segmenter(mut self, segmenter: Option<WordSegmenter>) -> Self {
+        self.segmenter = segmenter;
+        self
+    }
+
+    /// Calls `find` with the words of a line.
+    fn find_segment(
+        &self,
+        line: &[u16],
+        find: impl Fn(&[(usize, usize)]) -> Option<(usize, usize)>,
+    ) -> Option<(isize, isize)> {
+        let segmenter = self.segmenter.as_ref()?;
+        let mut cache = self.segmented.borrow_mut();
+        if cache.as_ref().is_none_or(|(cached, _)| cached != line) {
+            *cache = Some((line.to_vec(), (segmenter.0)(line)));
+        }
+        let (_, words) = cache.as_ref()?;
+        find(words).map(|(start, end)| (start as isize, end as isize))
+    }
+
+    /// `findPrevIntlWordBeforeOrAtOffset`.
+    fn segment_before(&self, line: &[u16], offset: isize) -> Option<(isize, isize)> {
+        self.find_segment(line, |words| {
+            let before = words.iter().take_while(|w| w.0 as isize <= offset);
+            before.last().copied()
+        })
+    }
+
+    /// `findNextIntlWordAtOrAfterOffset`.
+    fn segment_after(&self, line: &[u16], offset: isize) -> Option<(isize, isize)> {
+        self.find_segment(line, |words| {
+            words.iter().find(|w| w.0 as isize >= offset).copied()
+        })
     }
 
     /// Whether a code unit is a regular word character: neither whitespace nor a separator.
@@ -101,10 +174,12 @@ fn find_end_of_word(
     start: isize,
 ) -> isize {
     let len = line.len() as isize;
+    let segment = sep.segment_after(line, start);
     let mut ch = start;
     while ch < len {
         let class = class_at(sep, line, ch);
-        if class == CharClass::Whitespace
+        if segment.is_some_and(|(_, end)| ch == end)
+            || class == CharClass::Whitespace
             || (word_type == WordType::Regular && class == CharClass::WordSeparator)
             || (word_type == WordType::Separator && class == CharClass::Regular)
         {
@@ -121,9 +196,13 @@ fn find_start_of_word(
     word_type: WordType,
     start: isize,
 ) -> isize {
+    let segment = sep.segment_before(line, start);
     let mut ch = start;
     while ch >= 0 {
         let class = class_at(sep, line, ch);
+        if segment.is_some_and(|(start, _)| ch == start) {
+            return ch;
+        }
         if class == CharClass::Whitespace
             || (word_type == WordType::Regular && class == CharClass::WordSeparator)
             || (word_type == WordType::Separator && class == CharClass::Regular)
@@ -143,8 +222,12 @@ fn find_previous_word_on_line(
 ) -> Option<Word> {
     let mut word_type = WordType::None;
     let mut ch = position.column as isize - 2;
+    let segment = sep.segment_before(line, ch);
     while ch >= 0 {
         let class = class_at(sep, line, ch);
+        if let Some(word) = segment.filter(|(start, _)| ch == *start) {
+            return Some(segment_word(word, class));
+        }
         match class {
             CharClass::Regular => {
                 if word_type == WordType::Separator {
@@ -193,13 +276,27 @@ fn make_word(
     }
 }
 
+/// `WordOperations._createIntlWord`.
+fn segment_word((start, end): (isize, isize), next_char_class: CharClass) -> Word {
+    Word {
+        start,
+        end,
+        word_type: WordType::Regular,
+        next_char_class,
+    }
+}
+
 /// `WordOperations._doFindNextWordOnLine`.
 fn find_next_word_on_line(sep: &WordSeparators, line: &[u16], position: Position) -> Option<Word> {
     let mut word_type = WordType::None;
     let len = line.len() as isize;
     let mut ch = position.column as isize - 1;
+    let segment = sep.segment_after(line, ch);
     while ch < len {
         let class = class_at(sep, line, ch);
+        if let Some(word) = segment.filter(|(start, _)| ch == *start) {
+            return Some(segment_word(word, class));
+        }
         match class {
             CharClass::Regular => {
                 if word_type == WordType::Separator {

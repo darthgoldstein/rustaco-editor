@@ -3,6 +3,7 @@
 
 use crate::actions::{Contributions, Reason};
 use crate::auto_indent::Doc;
+use crate::clipboard::{self, CopyData};
 use crate::column_select::{self, ColumnMove, ColumnSelectData, ColumnSelection};
 use crate::cursor::{
     run_command, AutoClose, AutoCloseEdit, AutoSurround, CursorConfig, CursorState, Cursors,
@@ -18,7 +19,8 @@ use crate::monarch::bundled_registry;
 use crate::paste;
 use crate::position::{Position, Range, Selection};
 use crate::tracking::{Stickiness, TrackedRange};
-use crate::typing::{self, TypeOperation};
+use crate::typing::{self, Composition, TypeOperation};
+use crate::word::WordSegmenter;
 
 pub use crate::cursor::Command;
 
@@ -59,6 +61,8 @@ pub struct Editor {
     column_select: Option<ColumnSelectData>,
     /// Monaco's `_autoClosedActions`: the closing characters that typing may skip and deleting may take along.
     auto_closed: Vec<AutoClosed>,
+    /// Set while an input method composes text.
+    composition: Option<Composition>,
     /// The state of Monaco's editor contributions.
     pub(crate) contrib: Contributions,
     /// What the model takes its options from.
@@ -94,6 +98,7 @@ impl Editor {
             prev_op: edit_ops::OpType::Other,
             column_select: None,
             auto_closed: Vec::new(),
+            composition: None,
             contrib: Contributions::default(),
             attached: false,
             attached_uri: None,
@@ -301,11 +306,7 @@ impl Editor {
         // Monaco's `typeWithoutInterceptors`: one operation, typed as a whole.
         let operation =
             typing::type_without_interceptors(self.prev_op, &self.cursors.selections(), text);
-        let mut changes = Vec::new();
-        let before = self.before();
-        let result = self.execute_operation(operation, &mut changes);
-        self.finish_edit(before);
-        result.map(|()| changes)
+        self.run_operation(operation)
     }
 
     /// Types `text` as a keyboard `type` does: one grapheme cluster at a time. Each one goes through Monaco's
@@ -353,6 +354,7 @@ impl Editor {
                 self.prev_op,
                 &selections,
                 &auto_closed,
+                self.composition.is_some(),
                 &text[offset..offset + len],
             )
             .map_err(EditError::Language)?;
@@ -360,6 +362,77 @@ impl Editor {
             offset += len;
         }
         Ok(())
+    }
+
+    /// Monaco's `compositionStart`: an input method starts to compose text.
+    pub fn start_composition(&mut self) {
+        self.contributions_ready();
+        if !self.read_only {
+            let selections = self.cursors.selections();
+            self.composition = Some(Composition::start(&self.model, &selections));
+        }
+    }
+
+    /// Monaco's `compositionType`: `text` replaces the `previous` characters before each caret and the `next` ones
+    /// after it, and the caret goes to the end of the text, moved by `delta` columns.
+    pub fn composition_type(
+        &mut self,
+        text: &[u16],
+        previous: usize,
+        next: usize,
+        delta: i64,
+    ) -> Result<Vec<ContentChange>, EditError> {
+        self.ensure_writable()?;
+        if text.is_empty() && previous == 0 && next == 0 {
+            if delta != 0 {
+                let moved: Vec<Selection> = self
+                    .cursors
+                    .selections()
+                    .iter()
+                    .map(|s| {
+                        let column = (s.active.column as i64 + delta).max(1) as usize;
+                        Selection::caret(Position::new(s.active.line, column))
+                    })
+                    .collect();
+                self.set_selections(&moved);
+            }
+            return Ok(Vec::new());
+        }
+        let selections = self.cursors.selections();
+        let counts = (previous, next);
+        let operation =
+            typing::composition_type(self.prev_op, &self.model, &selections, text, counts, delta);
+        self.run_operation(operation)
+    }
+
+    /// Monaco's `compositionEnd`. After a `keyboard` composition of one character, that character may close a pair,
+    /// surround what was selected, or skip a closing character.
+    pub fn end_composition(&mut self, keyboard: bool) -> Result<Vec<ContentChange>, EditError> {
+        self.contributions_ready();
+        self.ensure_writable()?;
+        let Some(composition) = self.composition.take().filter(|_| keyboard) else {
+            return self.run_operation(None);
+        };
+        let auto_closed = self.auto_closed_characters();
+        let operation = self.with_doc(|doc, cfg, selections| {
+            typing::composition_end(doc, cfg, &composition, selections, &auto_closed)
+        })?;
+        self.run_operation(operation)
+    }
+
+    /// Monaco's `_executeEdit` around one operation, or none.
+    fn run_operation(
+        &mut self,
+        operation: impl Into<Option<TypeOperation>>,
+    ) -> Result<Vec<ContentChange>, EditError> {
+        let mut changes = Vec::new();
+        let before = self.before();
+        let result = match operation.into() {
+            Some(operation) => self.execute_operation(operation, &mut changes),
+            None => Ok(()),
+        };
+        self.finish_edit(before);
+        result.map(|()| changes)
     }
 
     /// Deletes the selected text, or the character before each caret, as Monaco's `deleteLeft` does.
@@ -408,11 +481,7 @@ impl Editor {
             push_after: false,
             follow_up: None,
         };
-        let mut changes = Vec::new();
-        let before = self.before();
-        let result = self.execute_operation(operation, &mut changes);
-        self.finish_edit(before);
-        result.map(|()| changes)
+        self.run_operation(operation)
     }
 
     /// Monaco's `_executeEditOperation`. The kind of the operation is recorded only when its commands ran.
@@ -617,6 +686,21 @@ impl Editor {
         self.config.word_separators = value.to_string();
     }
 
+    /// Monaco's `wordSegmenterLocales` option: the host's `Intl.Segmenter` for the locales, or `None` without locales.
+    pub fn set_word_segmenter(&mut self, segmenter: Option<WordSegmenter>) {
+        self.config.word_segmenter = segmenter;
+    }
+
+    /// Monaco's `emptySelectionClipboard` option.
+    pub fn set_empty_selection_clipboard(&mut self, value: bool) {
+        self.config.empty_selection_clipboard = value;
+    }
+
+    /// Monaco's `multiCursorPaste` option: true for `spread`, false for `full`.
+    pub fn set_multi_cursor_paste_spread(&mut self, value: bool) {
+        self.config.multi_cursor_paste_spread = value;
+    }
+
     /// Monaco's `trimWhitespaceOnDelete` option.
     pub fn set_trim_whitespace_on_delete(&mut self, value: bool) {
         self.config.trim_whitespace_on_delete = value;
@@ -812,6 +896,10 @@ impl Editor {
                     let ltr = selection.anchor <= selection.active;
                     tracked_selection(&self.model, t, ltr, selection, stays_put)
                 }
+                After::SelectInsertedBefore { close_len } => Selection {
+                    anchor: first_range.start,
+                    active: Position::new(first.line, first.column - close_len),
+                },
                 After::SelectInserted => Selection {
                     anchor: first_range.start,
                     active: first_range.end,
@@ -946,6 +1034,25 @@ impl Editor {
         );
         let changes = self.execute_between_undo_stops(plans)?;
         Ok(changes)
+    }
+
+    /// Monaco's `cut`: removes the selected text, or with `emptySelectionClipboard` the line of each caret.
+    pub fn cut(&mut self) -> Result<Vec<ContentChange>, EditError> {
+        self.contributions_ready();
+        self.ensure_writable()?;
+        let plans = clipboard::cut_plans(&self.model, &self.config, &self.cursors.selections());
+        self.execute_between_undo_stops(plans)
+    }
+
+    /// The text that a copy or a cut puts on the clipboard. `force_crlf` gives it CRLF line breaks, as on Windows.
+    pub fn copy_data(&self, force_crlf: bool) -> CopyData {
+        clipboard::copy_data(
+            &self.model,
+            &self.config,
+            &self.cursors.selections(),
+            self.column_select.is_some(),
+            force_crlf,
+        )
     }
 
     /// Runs a command with an undo stop before and after it, as Monaco's `Tab` and `Outdent` do. The stops

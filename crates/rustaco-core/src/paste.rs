@@ -7,8 +7,7 @@
 //! - `common/commands/columnSelectionPasteCommand.js` (`ColumnSelectionPasteCommand`), for a block paste.
 //! - `common/commands/replaceCommand.js` (`ReplaceCommandThatPreservesSelection`), for a paste on a new line.
 //!
-//! Overtype on paste (`overtypeOnPaste` in the overtype input mode) is not ported: the input mode is fixed
-//! to insert, as for the rest of the typing path.
+//! `overtypeOnPaste` has no effect: it needs the overtype input mode, which nothing can turn on in Monaco 0.58.
 
 use crate::cursor::{column_from_visible_column, visible_column_from_column, CursorConfig};
 use crate::edit_ops::{After, CommandPlan};
