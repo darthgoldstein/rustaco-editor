@@ -357,19 +357,19 @@
    "path": "editor.colorizeElement",
    "kind": "function",
    "owner": 5,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.colorize",
    "kind": "function",
    "owner": 5,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.colorizeModelLine",
    "kind": "function",
    "owner": 5,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.tokenize",
@@ -381,13 +381,13 @@
    "path": "editor.defineTheme",
    "kind": "function",
    "owner": 5,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.setTheme",
    "kind": "function",
    "owner": 5,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.remeasureFonts",
@@ -435,19 +435,19 @@
    "path": "editor.IStandaloneThemeData",
    "kind": "interface",
    "owner": 5,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IColors",
    "kind": "type",
    "owner": 5,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.ITokenThemeRule",
    "kind": "interface",
    "owner": 5,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.MonacoWebWorker",

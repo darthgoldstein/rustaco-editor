@@ -17,7 +17,8 @@ use std::rc::Rc;
 use crate::model::{first_non_whitespace, ContentChange, TextModel};
 use crate::monarch::{request_language, LineState, MonarchError, Registry, Token};
 use crate::position::{Position, Range};
-use crate::token_theme::{self, Metadata};
+use crate::line_tokens::LineTokens;
+use crate::token_theme::{self, TokenTheme, BALANCED_BRACKETS_MASK, DEFAULT_METADATA};
 
 /// `CHEAP_TOKENIZATION_LENGTH_LIMIT`.
 const CHEAP_LENGTH: usize = 2048;
@@ -32,40 +33,74 @@ pub(crate) struct LineTokenList {
     pub tokens: Vec<Token>,
     /// The end of the last token, which is the line's length.
     pub len: usize,
-    /// Monaco's `BALANCED_BRACKETS` bit. Only `nullTokenizeEncoded` leaves it out: the line was too long, or its
-    /// tokenizer threw.
-    pub balanced: bool,
+    /// The tokens without Monaco's `BALANCED_BRACKETS` bit. Only `nullTokenizeEncoded` leaves it out: the line
+    /// was too long, or its tokenizer threw. Such a token has the default metadata of the model's language.
+    pub unbalanced: Vec<usize>,
     /// Monaco's `EMPTY_LINE_TOKENS`, which it stores for a line with no text that starts in the model's language.
     /// Text inserted in such a line has no token until the line is tokenized again.
     pub blank: bool,
-    /// The tokens that look like the one before them, and are still apart from it in Monaco: an edit has joined two
-    /// lines there, or has deleted what was between them.
+    /// The tokens that look like the one before them, and are still apart from it in Monaco: an embedded
+    /// region began or ended there, an edit has joined two lines there, or has deleted what was between them.
     pub seams: Vec<usize>,
 }
 
 impl LineTokenList {
-    /// `ContiguousTokensStore._equals`, for new tokens. Monaco joins neighbouring tokens that look the same when it makes
-    /// them, but not after an edit.
+    /// Whether the token at `index` has the `BALANCED_BRACKETS` bit.
+    pub fn balanced_at(&self, index: usize) -> bool {
+        !self.unbalanced.contains(&index)
+    }
+
+    /// `ContiguousTokensStore._equals`, for new tokens: the encoded tokens, compared as Monaco compares them.
     fn same(&self, new: &LineTokenList) -> bool {
         if self.blank || new.blank {
             return self.blank && new.blank;
         }
-        self.len == new.len
-            && self.balanced == new.balanced
-            && self.seams.is_empty()
-            && self.runs().eq(new.runs())
+        self.len == new.len && self.runs() == new.runs()
     }
 
-    fn runs(&self) -> impl Iterator<Item = (usize, Metadata, &str)> {
-        let mut last = None;
-        self.tokens.iter().filter_map(move |t| {
-            let look = (token_theme::metadata(&t.token_type), t.language.as_str());
-            if last == Some(look) {
-                return None;
+    /// The tokens as the encoded collector leaves them: neighbouring tokens of equal metadata and language
+    /// joined, unless a seam keeps them apart.
+    fn runs(&self) -> Vec<(usize, u32, &str)> {
+        let mut runs: Vec<(usize, u32, &str)> = Vec::new();
+        for (i, t) in self.tokens.iter().enumerate() {
+            let mut meta = token_theme::metadata(&t.token_type);
+            if self.balanced_at(i) {
+                meta |= BALANCED_BRACKETS_MASK;
             }
-            last = Some(look);
-            Some((t.offset, look.0, look.1))
-        })
+            let look = (meta, t.language.as_str());
+            if !self.seams.contains(&i)
+                && runs.last().is_some_and(|last| (last.1, last.2) == look)
+            {
+                continue;
+            }
+            runs.push((t.offset, look.0, look.1));
+        }
+        runs
+    }
+
+    /// The encoded tokens of the line (`getLineTokens`), under `theme`. `model_language` is the encoded id of
+    /// the model's language, which a token without the balanced-brackets bit takes its metadata from.
+    fn encoded(&self, reg: &Registry, theme: &TokenTheme, model_language: u32) -> LineTokens {
+        if self.blank || self.tokens.is_empty() {
+            return LineTokens::default_for_language(self.len, model_language);
+        }
+        let mut out: Vec<u32> = Vec::new();
+        let mut last_metadata: Option<u32> = None;
+        for (i, t) in self.tokens.iter().enumerate() {
+            let metadata = if self.balanced_at(i) {
+                theme.match_token(reg.encode_language_id(&t.language), &t.token_type)
+                    | BALANCED_BRACKETS_MASK
+            } else {
+                model_language | DEFAULT_METADATA
+            };
+            if last_metadata == Some(metadata) && !self.seams.contains(&i) {
+                continue;
+            }
+            last_metadata = Some(metadata);
+            out.push(t.offset as u32);
+            out.push(metadata);
+        }
+        LineTokens::from_start_offsets(out, self.len)
     }
 }
 
@@ -312,6 +347,7 @@ fn delete(line: Option<Rc<LineTokenList>>, from: usize, to: usize) -> Option<Rc<
     let delta = to - from;
     let mut out: Vec<Token> = Vec::with_capacity(line.tokens.len());
     let mut seams = Vec::new();
+    let mut unbalanced = Vec::new();
     let mut last_end = 0;
     // Whether Monaco has the token apart from the last one that is left.
     let mut is_apart = false;
@@ -329,6 +365,9 @@ fn delete(line: Option<Rc<LineTokenList>>, from: usize, to: usize) -> Option<Rc<
             if is_apart && out.last().is_some_and(|last| looks_like(last, t)) {
                 seams.push(out.len());
             }
+            if !line.balanced_at(i) {
+                unbalanced.push(out.len());
+            }
             is_apart = false;
             out.push(Token {
                 offset: last_end,
@@ -342,7 +381,7 @@ fn delete(line: Option<Rc<LineTokenList>>, from: usize, to: usize) -> Option<Rc<
         blank: out.is_empty(),
         tokens: out,
         len: line.len.saturating_sub(delta),
-        balanced: line.balanced,
+        unbalanced,
         seams,
     }))
 }
@@ -368,6 +407,8 @@ fn append(
         }
     }
     seams.extend(other.seams.iter().map(|i| i + count));
+    let mut unbalanced = line.unbalanced.clone();
+    unbalanced.extend(other.unbalanced.iter().map(|i| i + count));
     let mut tokens = line.tokens.clone();
     tokens.extend(other.tokens.iter().map(|t| Token {
         offset: t.offset + line.len,
@@ -377,7 +418,7 @@ fn append(
     Some(Rc::new(LineTokenList {
         tokens,
         len: line.len + other.len,
-        balanced: line.balanced && other.balanced,
+        unbalanced,
         blank: false,
         seams,
     }))
@@ -425,6 +466,11 @@ impl TextModel {
         Some(old)
     }
 
+    /// `todo_resetTokenization`: the tokens are dropped and made again, as when the theme changes.
+    pub fn reset_tokenization(&mut self) {
+        self.reset_tokens();
+    }
+
     /// `todo_resetTokenization(false)` for a new text.
     pub(crate) fn reset_tokens(&mut self) {
         self.tokens.flush();
@@ -467,6 +513,44 @@ impl TextModel {
                 language: self.tokens.language_id.clone(),
             }],
         })
+    }
+
+    /// Monaco's `getLineTokens(lineNumber)`: the encoded tokens of a line, tokenizing the lines before it as
+    /// needed. A line with no tokens of its own has the default metadata of the model's language.
+    pub fn encoded_line_tokens(
+        &mut self,
+        reg: &Registry,
+        line: usize,
+        theme: &TokenTheme,
+    ) -> Result<LineTokens, MonarchError> {
+        if line == 0 || line > self.line_count() {
+            return Err(MonarchError::Definition(format!(
+                "line {line} is out of range"
+            )));
+        }
+        self.force_tokenization(reg, line)?;
+        let len = self.line_content_units(line).map_or(0, |t| t.len());
+        let model_language = reg.encode_language_id(&self.tokens.language_id);
+        Ok(match self.tokens.current(line - 1) {
+            Some(list) => list.encoded(reg, theme, model_language),
+            None => LineTokens::default_for_language(len, model_language),
+        })
+    }
+
+    /// The encoded tokens of a line as they are now, without forcing them, for drawing: a line that was never
+    /// tokenized has the default metadata.
+    pub fn current_encoded_line_tokens(
+        &self,
+        reg: &Registry,
+        line: usize,
+        theme: &TokenTheme,
+    ) -> LineTokens {
+        let len = self.line_content_units(line).map_or(0, |t| t.len());
+        let model_language = reg.encode_language_id(&self.tokens.language_id);
+        match self.tokens.current(line - 1) {
+            Some(list) => list.encoded(reg, theme, model_language),
+            None => LineTokens::default_for_language(len, model_language),
+        }
     }
 
     /// `forceTokenization(line)`: tokenizes the invalid lines up to `line` (1-based).
@@ -650,17 +734,24 @@ impl TextModel {
     ) -> (LineTokenList, LineState) {
         let language = &self.tokens.language_id;
         match reg.tokenize_line(language, text, has_eol, state) {
-            Ok((tokens, end)) => (
-                LineTokenList {
-                    blank: text.is_empty()
-                        && tokens.first().is_none_or(|t| t.language == *language),
-                    tokens,
-                    len: text.len(),
-                    balanced: !reg.is_too_long(language, text.len()),
-                    seams: Vec::new(),
-                },
-                end,
-            ),
+            Ok((tokens, seams, end)) => {
+                let unbalanced = if reg.is_too_long(language, text.len()) {
+                    (0..tokens.len()).collect()
+                } else {
+                    Vec::new()
+                };
+                (
+                    LineTokenList {
+                        blank: text.is_empty()
+                            && tokens.first().is_none_or(|t| t.language == *language),
+                        tokens,
+                        len: text.len(),
+                        unbalanced,
+                        seams,
+                    },
+                    end,
+                )
+            }
             Err(_) => (
                 LineTokenList {
                     tokens: vec![Token {
@@ -669,7 +760,7 @@ impl TextModel {
                         language: language.clone(),
                     }],
                     len: text.len(),
-                    balanced: false,
+                    unbalanced: vec![0],
                     blank: text.is_empty(),
                     seams: Vec::new(),
                 },
@@ -849,5 +940,49 @@ mod tests {
         model.force_tokenization(&reg, 1).unwrap();
         assert!(!model.has_accurate_tokens(&reg, 2).unwrap());
         assert!(model.is_cheap_to_tokenize(&reg, 2).unwrap());
+    }
+    #[test]
+    fn encoded_tokens_join_by_metadata_and_keep_embedded_seams() {
+        let reg = bundled_registry();
+        let theme = token_theme::current_token_theme();
+        let mut model = TextModel::new("const x = 1;");
+        model.set_language_id("javascript");
+        let encoded = model.encoded_line_tokens(&reg, 1, &theme).unwrap();
+        // End offsets cover the line, and every token has the balanced-brackets bit.
+        assert_eq!(encoded.end_offset(encoded.count() - 1), 12);
+        for i in 0..encoded.count() {
+            assert_ne!(encoded.metadata(i) & BALANCED_BRACKETS_MASK, 0);
+            assert_eq!(
+                token_theme::metadata_language_id(encoded.metadata(i)),
+                reg.encode_language_id("javascript")
+            );
+        }
+        // The classic tokens joined by metadata are the encoded tokens.
+        let classic = model.line_tokens(&reg, 1).unwrap();
+        assert!(encoded.count() <= classic.len());
+
+        let mut model = TextModel::new("<script>let a = 1;</script>");
+        model.set_language_id("html");
+        let encoded = model.encoded_line_tokens(&reg, 1, &theme).unwrap();
+        let languages: Vec<u32> = (0..encoded.count())
+            .map(|i| token_theme::metadata_language_id(encoded.metadata(i)))
+            .collect();
+        assert!(languages.contains(&reg.encode_language_id("javascript")));
+        assert!(languages.contains(&reg.encode_language_id("html")));
+        assert_eq!(encoded.end_offset(encoded.count() - 1), 27);
+    }
+
+    #[test]
+    fn a_line_without_a_tokenizer_has_the_default_metadata() {
+        let reg = bundled_registry();
+        let theme = token_theme::current_token_theme();
+        let mut model = TextModel::new("plain text");
+        let encoded = model.encoded_line_tokens(&reg, 1, &theme).unwrap();
+        assert_eq!(encoded.count(), 1);
+        assert_eq!(encoded.end_offset(0), 10);
+        assert_eq!(
+            encoded.metadata(0),
+            1 | DEFAULT_METADATA | BALANCED_BRACKETS_MASK
+        );
     }
 }

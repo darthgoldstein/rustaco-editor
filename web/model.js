@@ -365,6 +365,7 @@ export class TextModel {
         let more = this.#core.tokenizeSome(20);
         while (more && performance.now() - start <= 1) more = this.#core.tokenizeSome(20);
         for (const event of this.#core.takeEvents()) this.#fire(event);
+        for (const view of [...this.#views]) view.tokensChanged?.();
         if (Date.now() < end) setTimeout(step);
         else this.#tokenizeInIdleTime();
       };

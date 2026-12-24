@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Rustaco theme conformance page</title>
+<script type="module">
+  // Theme conformance, Rustaco side: the same `monaco` namespace shape as the Monaco page.
+  import { ready, monaco } from '../../web/rustaco.js';
+  window.monaco = monaco;
+  window.ready = ready();
+  window.encodedTokens = function (model, line) {
+    const raw = model.core.encodedLineTokens(line);
+    const tokens = [];
+    for (let i = 0; i + 1 < raw.length; i += 2) tokens.push([raw[i], raw[i + 1]]);
+    return tokens;
+  };
+</script>

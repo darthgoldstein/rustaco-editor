@@ -125,6 +125,7 @@ seed and count (see the head of each file).
 | `snapshot-run.cjs` | snapshots and `getNearestChunk` | 614 of 614 steps |
 | `tokens-run.cjs` | `monaco.editor.tokenize` | 2024 of 2024 tokenizations |
 | `model-tokens-run.cjs` | the tokens of a model through edits | 29 of 29 steps |
+| `theme-run.cjs` | `defineTheme`, `setTheme`, `colorize`, `colorizeModelLine`, `colorizeElement`, encoded line tokens, token CSS, drawn token spans | 57 of 57 cases |
 | `model-run.cjs` | models shared by two editors: the API of the models, every event in order, bracket colours, background tokenization, scrolling | 88 of 88 cases, and 840 more random cases (seeds 540 to 1019 and 50000 to 50359, less those not compared) |
 | `api-run.cjs` | the declarations of milestones 1 and 4: that they exist, enum values, numbers of arguments, members | 203 of 203 |
 
@@ -433,17 +434,48 @@ divergences.
      language and its cached line tokens (`line_tokens`, invalidated from the first changed line on), `\p{...}` in
      `js_regex`, and the wasm model bindings (`createModel` with a language, `setModelLanguage`, `setModelValue`,
      `applyModelEdit`, `modelLineTokens`). Verified by:
-     `tests/conformance/tokens-run.cjs`: 1001 of 1001 tokenizations match `monaco.editor.tokenize` (91 registered
-     languages, including `plaintext` and `json`, over 11 corpus files of real source); and
+     `tests/conformance/tokens-run.cjs`: 2024 of 2024 tokenizations match `monaco.editor.tokenize` (92 registered
+     languages, including `plaintext` and `json`, over 11 corpus files of real source, before and after the first
+     JSON model); and
      `tests/conformance/model-tokens-run.cjs`: 29 of 29 model steps match, where each step's tokens for every line
      equal the Monaco oracle over the whole text, and the language-change events match.
      Known gaps, recorded: the corpus has no sample for most languages' less common constructs, so a difference in
      one of them would not show; `\p{Script=...}` and other properties outside the general categories and the
      listed binary properties are rejected; `\p` under `i` does not canonicalise members; log actions produce no
-     output (Monaco writes them to the console); Monaco's own internal `LineTokens` (the encoded metadata) is
-     not ported, and the model comparison uses the classic tokens of the whole text, which
-     is what Monaco's lazy tokenization must equal.
-   - Milestone 5 remaining: themes, and the modern (encoded) token collector used by the renderer.
+     output (Monaco writes them to the console); and the model comparison uses the classic tokens of the whole
+     text, which is what Monaco's lazy tokenization must equal.
+   - Milestone 5 slice C, done (`token_theme.rs`, `data/themes.json`, `scripts/gen-themes.cjs`): the token
+     theme (rule parsing, the trie, the colour map, standard token types), the four built-in themes extracted
+     from Monaco's `themes.js` with their colour ids resolved, and the standalone theme service: `defineTheme`
+     and `setTheme` with Monaco's validation, unknown-name fallback, refresh on redefining the current theme,
+     inheritance, `encodedTokensColors`, the injected `editor.foreground`/`editor.background` rule (including
+     Monaco's write into a base theme's rules), and high-contrast auto-detection from `forced-colors`.
+   - Milestone 5 slice D, done (`monarch.rs`, `line_tokens.rs`, `model_tokens.rs`): the modern encoded token
+     collector and `LineTokens`. Encoded metadata carries the language id (`LanguageIdCodec`: `plaintext` 1,
+     `json` 2, then the Monarch definitions in registration order), the standard token type, the
+     balanced-brackets bit per token, the font style and the colour-map indices. A model's encoded tokens are
+     derived from its classic tokens with the seams an embedded region leaves, the default metadata for a
+     blank or untokenized line, and the null tokenization of a too-long line. A change of theme resets every
+     model's tokenization, as Monaco's colour-map change does.
+   - Milestone 5 slice E, done (`colorize.rs`, `web/theme.js`, `web/rustaco.js`): `colorize`,
+     `colorizeModelLine` and `colorizeElement` with Monaco's line renderer (tab expansion, escaping, RTL
+     isolation, splitting long tokens), the `.monaco-colors` stylesheet, the editor `theme` and
+     `autoDetectHighContrast` options, and drawing the visible lines as `mtk` token spans. The demo opens in
+     `vs-dark` with the `rust` language. Verified by `tests/conformance/theme-run.cjs`: 57 of 57 cases match
+     Monaco, covering the built-in and defined themes, illegal names, bases and token colours, redefining the
+     current theme, `encodedTokensColors`, colorize over edge-case text, encoded line tokens of JavaScript,
+     HTML, Rust, JSON, plaintext and a too-long line, a theme change resetting a model's tokens, the token
+     CSS, and the drawn spans and root class of an editor before and after `updateOptions({theme})`.
+     Known gaps, recorded: the registered colour defaults (439 colours in the full `editor.main` graph) and
+     the theming participants' CSS rules are not ported, so `.monaco-colors` holds only the colours a theme
+     defines, as `--vscode-…` variables, and the token classes; a colour only a default would give (selection
+     and cursor colours among them) falls back to a fixed value in the browser layer. The codicon stylesheet
+     that prefixes Monaco's `.monaco-colors` is milestone 8. `editor.remeasureFonts` (owner 5 in
+     `docs/api-declarations.json`) is not ported; it belongs with the view's font measurement in milestone 6.
+     The HTML text of a copy (`copyWithSyntaxHighlighting`) is still not ported: its generation needs the
+     encoded tokens and colour map, which now exist, and its clipboard write path is milestone 6. A theme
+     data object whose `rules` hold a non-object entry, or whose `colors` hold a non-string value, is read
+     leniently where Monaco throws.
 6. **View and input.** DOM renderer, scrolling, wrapping, folding, line numbers, gutters, decorations,
    keyboard, mouse, IME, clipboard, drag-and-drop, ARIA tree. Gates: section 4 gates, zero divergences.
 7. **Contrib features**, one at a time, in the order of their usage: find and replace, folding, suggest,
@@ -526,7 +558,7 @@ behaviours are reproduced and not approximated: the piece tree searches the raw 
 moving it out of a surrogate pair.
 
 Snapshots and `getNearestChunk` are ported too (`Snapshot` in `piece_tree.rs`, `tests/conformance/snapshot-run.cjs`:
-2400 of 2400 steps match over 600 cases with BOMs, CRLF, surrogate pairs and edits). Matching them needed the piece
+614 of 614 steps match over the default cases with BOMs, CRLF, surrogate pairs and edits). Matching them needed the piece
 tree's search cache (`PieceTreeSearchCache` with limit 1), which decides the node an insert at a piece boundary
 joins, and the `_lastVisitedLine` cache of `getLineContent`; both are ported with their validate and reset points.
 Still open in `js_regex`: ignore-case property classes use the single-character case variants and a small table of
@@ -535,5 +567,5 @@ multi-character simple folds (`ß`/`ẞ`, `s`/`ſ`), not the full case-folding t
 Moved with the owner's approval: the cursor moves that depend on the view (wrapped lines, folded lines and the
 viewport) belong to milestone 6, which owns the view model they need.
 
-Milestones 0 to 4 are done, apart from the gaps recorded in their entries above. Next is the rest of milestone 5: themes
-(`defineTheme`, `setTheme`, `colorize`) and drawing the tokens. Milestone 6, the view and its input, follows it.
+Milestones 0 to 5 are done, apart from the gaps recorded in their entries above. Next is milestone 6, the view
+and its input.

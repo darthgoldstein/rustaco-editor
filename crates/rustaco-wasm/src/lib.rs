@@ -2393,3 +2393,209 @@ fn search_dto(f: rustaco_core::text_search::FindMatch) -> SearchDto {
         }),
     }
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Themes (`standaloneThemeService.js` and `colorizer.js`, through the core)
+// ---------------------------------------------------------------------------------------------------------------
+
+thread_local! {
+    /// Monaco's standalone theme service, one per page.
+    static THEMES: RefCell<rustaco_core::token_theme::ThemeService> =
+        RefCell::new(rustaco_core::token_theme::ThemeService::new());
+}
+
+/// What the JavaScript layer needs to apply a theme: its name and colours, and the token CSS.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ThemeInfoDto {
+    changed: bool,
+    name: String,
+    id: String,
+    base: String,
+    scheme: &'static str,
+    /// Colour id and CSS value, for the colours the theme defines.
+    colors: Vec<(String, String)>,
+    /// The colour map by id, CSS values with `null` at 0.
+    color_map: Vec<Option<String>>,
+    token_css: String,
+}
+
+/// The current theme as the JavaScript layer applies it. Computing its token theme can throw, as Monaco's
+/// does when the theme is set; the theme is current either way.
+fn theme_info(changed: bool) -> Result<JsValue, JsValue> {
+    THEMES.with(|themes| {
+        let mut themes = themes.borrow_mut();
+        let token_theme = themes
+            .current_token_theme()
+            .map_err(|e| JsValue::from_str(&e))?;
+        rustaco_core::token_theme::set_current_token_theme(token_theme.clone());
+        let current = themes.current().clone();
+        let colors = current
+            .colors(themes.builtin())
+            .into_iter()
+            .map(|(id, color)| (id, color.css()))
+            .collect();
+        to_js_nulls(&ThemeInfoDto {
+            changed,
+            name: current.name.clone(),
+            id: current.id.clone(),
+            base: current.base().to_string(),
+            scheme: current.scheme(),
+            colors,
+            color_map: token_theme
+                .color_map()
+                .iter()
+                .map(|color| color.map(|c| c.css()))
+                .collect(),
+            token_css: rustaco_core::token_theme::generate_tokens_css(token_theme.color_map()),
+        })
+    })
+}
+
+/// A theme data object as Monaco reads it: only the fields it looks at, with their types checked the way the
+/// theme service checks them.
+fn theme_data_from_js(data: &JsValue) -> Result<rustaco_core::token_theme::ThemeData, JsValue> {
+    use rustaco_core::token_theme::{ThemeData, TokenThemeRule};
+    if data.is_null() || data.is_undefined() {
+        return Err(JsValue::from_str(&format!(
+            "Cannot read properties of {} (reading 'base')",
+            if data.is_null() { "null" } else { "undefined" }
+        )));
+    }
+    let get = |name: &str| Reflect::get(data, &JsValue::from_str(name)).unwrap_or(JsValue::UNDEFINED);
+    let text = |value: JsValue| value.as_string();
+    let rules = {
+        let value = get("rules");
+        if value.is_array() {
+            let array = Array::from(&value);
+            let mut rules = Vec::new();
+            for entry in array.iter() {
+                let field = |name: &str| {
+                    Reflect::get(&entry, &JsValue::from_str(name))
+                        .ok()
+                        .and_then(|v| v.as_string())
+                };
+                rules.push(TokenThemeRule {
+                    token: field("token").unwrap_or_default(),
+                    foreground: field("foreground"),
+                    background: field("background"),
+                    font_style: field("fontStyle"),
+                });
+            }
+            Some(rules)
+        } else {
+            None
+        }
+    };
+    let colors = {
+        let value = get("colors");
+        if value.is_object() {
+            let mut colors = Vec::new();
+            for key in Object::keys(&Object::from(value)).iter() {
+                if let Some(id) = key.as_string() {
+                    let color = Reflect::get(&get("colors"), &key).unwrap_or(JsValue::UNDEFINED);
+                    colors.push((id, color.as_string().unwrap_or_default()));
+                }
+            }
+            Some(colors)
+        } else {
+            None
+        }
+    };
+    let encoded_tokens_colors = {
+        let value = get("encodedTokensColors");
+        if value.is_array() {
+            Some(
+                Array::from(&value)
+                    .iter()
+                    .filter_map(|v| v.as_string())
+                    .collect(),
+            )
+        } else {
+            None
+        }
+    };
+    Ok(ThemeData {
+        base: text(get("base")).unwrap_or_default(),
+        inherit: !get("inherit").is_falsy(),
+        rules,
+        encoded_tokens_colors,
+        colors,
+    })
+}
+
+/// Monaco's `editor.defineTheme(themeName, themeData)`. Answers the theme to apply when the defined theme is
+/// the current one and Monaco refreshes it, else nothing.
+#[wasm_bindgen(js_name = defineTheme)]
+pub fn define_theme(name: &str, data: JsValue) -> Result<JsValue, JsValue> {
+    let data = theme_data_from_js(&data)?;
+    let changed = THEMES
+        .with(|themes| themes.borrow_mut().define_theme(name, data))
+        .map_err(|e| JsValue::from_str(&e))?;
+    if changed {
+        theme_info(true)
+    } else {
+        Ok(JsValue::NULL)
+    }
+}
+
+/// Monaco's `editor.setTheme(themeName)`. Answers the theme to apply, with whether it changed.
+#[wasm_bindgen(js_name = setTheme)]
+pub fn set_theme(name: &str) -> Result<JsValue, JsValue> {
+    let changed = THEMES.with(|themes| themes.borrow_mut().set_theme(name));
+    theme_info(changed)
+}
+
+/// The current theme, for the first editor or colorize call of a page.
+#[wasm_bindgen(js_name = currentTheme)]
+pub fn current_theme() -> Result<JsValue, JsValue> {
+    theme_info(false)
+}
+
+/// `setAutoDetectHighContrast`, with whether the operating system wants high contrast.
+#[wasm_bindgen(js_name = setAutoDetectHighContrast)]
+pub fn set_auto_detect_high_contrast(auto_detect: bool, wants_high_contrast: bool) -> Result<JsValue, JsValue> {
+    let changed = THEMES.with(|themes| {
+        themes
+            .borrow_mut()
+            .set_auto_detect_high_contrast(auto_detect, wants_high_contrast)
+    });
+    theme_info(changed)
+}
+
+/// The operating system's colour scheme changed, with whether it now wants high contrast.
+#[wasm_bindgen(js_name = osSchemeChanged)]
+pub fn os_scheme_changed(wants_high_contrast: bool) -> Result<JsValue, JsValue> {
+    let changed = THEMES.with(|themes| themes.borrow_mut().os_scheme_changed(wants_high_contrast));
+    theme_info(changed)
+}
+
+/// The current token theme, for tokenizing. Throws as Monaco's does when the theme's rules are illegal.
+pub(crate) fn current_token_theme(
+) -> Result<std::rc::Rc<rustaco_core::token_theme::TokenTheme>, JsValue> {
+    THEMES.with(|themes| {
+        themes
+            .borrow_mut()
+            .current_token_theme()
+            .map_err(|e| JsValue::from_str(&e))
+    })
+}
+
+/// Monaco's `editor.colorize(text, languageId, options)`, without the promise.
+#[wasm_bindgen(js_name = colorize)]
+pub fn colorize(text: JsString, language_id: &str, tab_size: f64) -> Result<JsString, JsValue> {
+    let units = js_units(&text);
+    let has_tokenizer = MONARCH.with(|reg| {
+        reg.is_registered(language_id) && reg.has_tokenizer(language_id).unwrap_or(false)
+    });
+    // A fake colorize does not read the theme, so an illegal theme does not stop it.
+    let theme = if has_tokenizer {
+        current_token_theme()?
+    } else {
+        rustaco_core::token_theme::current_token_theme()
+    };
+    let html = MONARCH
+        .with(|reg| rustaco_core::colorize::colorize(reg, &theme, &units, language_id, tab_size))
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    Ok(to_js_string(&html))
+}

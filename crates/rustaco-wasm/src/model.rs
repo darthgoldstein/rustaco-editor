@@ -529,6 +529,56 @@ impl RustacoModel {
             .map_err(js_error)
     }
 
+    /// The encoded tokens of a line, end offset and metadata pairs, tokenizing up to it as needed.
+    #[wasm_bindgen(js_name = encodedLineTokens)]
+    pub fn encoded_line_tokens(&self, line: usize) -> Result<Vec<u32>, JsValue> {
+        let theme = crate::current_token_theme()?;
+        MONARCH
+            .with(|reg| {
+                self.model
+                    .borrow_mut()
+                    .encoded_line_tokens(reg, line, &theme)
+                    .map(|tokens| tokens.raw().to_vec())
+            })
+            .map_err(js_error)
+    }
+
+    /// The encoded tokens of a line as they are now, for drawing it.
+    #[wasm_bindgen(js_name = currentEncodedLineTokens)]
+    pub fn current_encoded_line_tokens(&self, line: usize) -> Vec<u32> {
+        let theme = rustaco_core::token_theme::current_token_theme();
+        MONARCH.with(|reg| {
+            self.model
+                .borrow()
+                .current_encoded_line_tokens(reg, line, &theme)
+                .raw()
+                .to_vec()
+        })
+    }
+
+    /// Monaco's `editor.colorizeModelLine(model, lineNumber, tabSize)` for this model.
+    #[wasm_bindgen(js_name = colorizeLine)]
+    pub fn colorize_line(&self, line: usize, tab_size: f64) -> Result<JsString, JsValue> {
+        let theme = crate::current_token_theme()?;
+        let (text, tokens) = MONARCH
+            .with(|reg| {
+                let mut model = self.model.borrow_mut();
+                let tokens = model.encoded_line_tokens(reg, line, &theme)?;
+                let text = model.line_content_units(line).unwrap_or_default();
+                Ok::<_, rustaco_core::monarch::MonarchError>((text, tokens))
+            })
+            .map_err(js_error)?;
+        Ok(to_js_string(&rustaco_core::colorize::render_line_html(
+            &text, &tokens, tab_size,
+        )))
+    }
+
+    /// Drops the tokens, as a change of theme does.
+    #[wasm_bindgen(js_name = resetTokenization)]
+    pub fn reset_tokenization(&self) {
+        self.model.borrow_mut().reset_tokenization();
+    }
+
     // Editing
 
     #[wasm_bindgen(js_name = setValue)]

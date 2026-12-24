@@ -12,8 +12,9 @@ import { DeliveryQueue, Emitter } from './events.js';
 import { KeyCode, KeyMod } from './keys.js';
 import { flatSelections, FindMatch, modelApi, modelService, TextModelResolvedOptions, whenIdle } from './model.js';
 import { CursorEvent, OutgoingEvent, OutgoingEvents } from './outgoing.js';
-import init, { RustacoEditor as Core, languageOfMimeType } from './pkg/rustaco_wasm.js';
+import init, { RustacoEditor as Core, languageOfMimeType, monarchTokenize } from './pkg/rustaco_wasm.js';
 import { heightBeyondLastLine, RevealType, scrollTopToReveal } from './reveal.js';
+import { applyThemeOptions, colorize, colorizeElement, colorizeModelLine, currentThemeInfo, defineTheme, onDidChangeTheme, registerEditorContainer, setTheme } from './theme.js';
 import { Position, Range, Selection, Token, URI } from './types.js';
 
 export { Position, Range, Selection, URI as Uri };
@@ -136,6 +137,8 @@ export class StandaloneEditor {
   #scrollPending = false;
   #resizeObserver = null;
   #highlightTimer = undefined;
+  #themeRegistration = null;
+  #themeListener = null;
   #highlights = false;
   static OVERSCAN = 30;
   static SCROLL_MARGIN = 6;
@@ -162,6 +165,16 @@ export class StandaloneEditor {
     this.#core.setReadOnly(!!this.#options.readOnly);
 
     this.#buildDom(container);
+    this.#themeRegistration = registerEditorContainer(container);
+    applyThemeOptions(options);
+    this.#applyTheme(currentThemeInfo());
+    this.#themeListener = onDidChangeTheme((info) => {
+      this.#applyTheme(info);
+      this.#tokenizedLines = '';
+      this.#render();
+      this.#renderSelections();
+      this.#visibleLinesChanged();
+    });
     this.#applyOptions();
     this.#bindEvents();
     editors.add(this);
@@ -330,6 +343,11 @@ export class StandaloneEditor {
       if (reveals) this.#revealCursors('modelChange');
     },
     /** The text that the decorations add to the lines has changed. */
+    /** Background tokenization has drawn new tokens. */
+    tokensChanged: () => {
+      this.#render();
+      this.#renderSelections();
+    },
     injectedTextChanged: () => {
       this.#recoverViewport(this.hasTextFocus());
       this.#visibleLinesChanged();
@@ -398,6 +416,10 @@ export class StandaloneEditor {
       this.#tokenizedLines = `${first}-${last}`;
       this.#model.core.refreshLines(first, last);
       this.#model.flushEvents();
+      if (!this.#disposed) {
+        this.#render();
+        this.#renderSelections();
+      }
     }, 50);
   }
 
@@ -714,6 +736,7 @@ export class StandaloneEditor {
     const changed = Object.keys(options)
       .filter((name) => JSON.stringify(options[name]) !== JSON.stringify(previous[name]));
     modelService.updateSettings(options);
+    applyThemeOptions(options);
     this.#applyOptions();
     if (changed.some((name) => !NOT_EDITOR_OPTIONS.has(name))) this.#core.configurationChanged();
     this.#syncWindow(true);
@@ -889,6 +912,8 @@ export class StandaloneEditor {
   dispose() {
     if (this.#disposed) return;
     editors.delete(this);
+    this.#themeListener?.dispose();
+    this.#themeRegistration?.dispose();
     this.#cleanUpModel(this.#detachModel());
     this.#disposed = true;
     this.#disposeEmitter.fire();
@@ -913,7 +938,7 @@ export class StandaloneEditor {
 
   #buildDom(container) {
     const root = document.createElement('div');
-    root.className = 'rustaco-editor';
+    root.className = 'rustaco-editor monaco-editor showUnused showDeprecated';
     root.style.cssText =
       'position:relative;overflow:hidden;width:100%;height:100%;display:flex;flex-direction:column;';
 
@@ -967,11 +992,21 @@ export class StandaloneEditor {
     style.id = 'rustaco-styles';
     style.textContent = `
       .rustaco-line { white-space: pre; }
-      .rustaco-selection { position:absolute; background: rgba(38,79,120,.55); }
-      .rustaco-cursor { position:absolute; width:2px; background:#aeafad; animation: rustaco-blink 1.06s step-end infinite; }
+      .rustaco-selection { position:absolute; background: var(--vscode-editor-selectionBackground, rgba(38,79,120,.55)); }
+      .rustaco-cursor { position:absolute; width:2px; background: var(--vscode-editorCursor-foreground, #aeafad); animation: rustaco-blink 1.06s step-end infinite; }
       @keyframes rustaco-blink { 50% { opacity: 0; } }
     `;
     document.head.append(style);
+  }
+
+  /** The theme on this editor: the selector class of its base, and the editor colours. */
+  #applyTheme(info) {
+    for (const base of ['vs', 'vs-dark', 'hc-black', 'hc-light']) {
+      this.#root.classList.toggle(base, base === info.base);
+    }
+    const colors = new Map(info.colors);
+    this.#root.style.background = colors.get('editor.background') || '';
+    this.#root.style.color = colors.get('editor.foreground') || '';
   }
 
   #applyOptions() {
@@ -1005,8 +1040,9 @@ export class StandaloneEditor {
         this.#model?.flushEvents();
       }, { capture: true, passive: true });
     }
-    listen(this.#input, 'focus', () => this.#core.textFocused());
+    listen(this.#input, 'focus', () => { this.#root.classList.add('focused'); this.#core.textFocused(); });
     listen(this.#input, 'blur', () => {
+      this.#root.classList.remove('focused');
       this.#core.textBlurred();
       // Without a `compositionend`, the composition ends here.
       if (this.#composedLength !== null) this.#endComposition();
@@ -1068,7 +1104,7 @@ export class StandaloneEditor {
       el.dataset.line = String(n);
       el.style.height = `${lh}px`;
       const text = this.#core.getLineContent(n);
-      if (text) el.append(document.createTextNode(text));
+      if (text) this.#appendLineTokens(el, n, text);
       frag.append(el);
       this.#lineEls.push(el);
     }
@@ -1076,6 +1112,33 @@ export class StandaloneEditor {
     this.#first = first;
     this.#last = last;
     this.#readDecorations();
+  }
+
+  /** Draws a line as token spans of the theme's classes, from the model's encoded tokens as they are now. */
+  #appendLineTokens(el, lineNumber, text) {
+    const raw = this.#model ? this.#model.core.currentEncodedLineTokens(lineNumber) : null;
+    if (!raw?.length) {
+      el.append(document.createTextNode(text));
+      return;
+    }
+    const colorMap = currentThemeInfo().colorMap;
+    let start = 0;
+    for (let i = 0; i + 1 < raw.length; i += 2) {
+      const end = Math.min(raw[i], text.length);
+      const metadata = raw[i + 1];
+      const span = document.createElement('span');
+      const fontStyle = (metadata >> 11) & 0xf;
+      span.className = `mtk${(metadata >> 15) & 0x1ff}`
+        + (fontStyle & 1 ? ' mtki' : '') + (fontStyle & 2 ? ' mtkb' : '')
+        + (fontStyle & 4 ? ' mtku' : '') + (fontStyle & 8 ? ' mtks' : '');
+      const background = colorMap[(metadata >> 24) & 0xff];
+      if (background && ((metadata >> 24) & 0xff) !== 2) span.style.backgroundColor = background;
+      span.append(document.createTextNode(text.slice(start, end)));
+      el.append(span);
+      start = end;
+      if (start >= text.length) break;
+    }
+    if (start < text.length) el.append(document.createTextNode(text.slice(start)));
   }
 
   /** Reads the decorations of the visible lines before the next frame, as Monaco does to draw them. */
@@ -1169,16 +1232,29 @@ export class StandaloneEditor {
     return el ? el.getBoundingClientRect() : null;
   }
 
+  /** The text node and offset of a 1-based column in a rendered line of token spans. */
+  #textPosition(el, column) {
+    let remaining = column - 1;
+    let last = null;
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      last = node;
+      if (remaining <= node.length) return [node, remaining];
+      remaining -= node.length;
+    }
+    return last ? [last, last.length] : [null, 0];
+  }
+
   /** Viewport box of the caret at a 1-based line and UTF-16 column. */
   #caretBox(lineNumber, column) {
     const el = this.#lineEl(lineNumber);
     if (!el) return null;
     const line = el.getBoundingClientRect();
-    const node = el.firstChild;
+    const [node, offset] = this.#textPosition(el, column);
     let left = line.left;
     if (node) {
       const r = document.createRange();
-      r.setStart(node, Math.min(column - 1, node.length));
+      r.setStart(node, offset);
       r.collapse(true);
       const rects = r.getClientRects();
       if (rects.length) left = rects[0].left;
@@ -1189,14 +1265,15 @@ export class StandaloneEditor {
   #selectionBoxes(lineNumber, fromCol, toCol, continuesToNextLine) {
     const el = this.#lineEl(lineNumber);
     if (!el) return [];
-    const node = el.firstChild;
     const line = el.getBoundingClientRect();
-    if (!node) {
+    const [fromNode, fromOffset] = this.#textPosition(el, fromCol);
+    if (!fromNode) {
       return [{ left: line.left, top: line.top, width: 6, height: line.height }];
     }
+    const [toNode, toOffset] = this.#textPosition(el, Math.max(toCol, fromCol));
     const r = document.createRange();
-    r.setStart(node, Math.min(fromCol - 1, node.length));
-    r.setEnd(node, Math.min(Math.max(toCol - 1, fromCol - 1), node.length));
+    r.setStart(fromNode, fromOffset);
+    r.setEnd(toNode, toOffset);
     const boxes = [...r.getClientRects()]
       .filter((rc) => rc.width > 0)
       .map((rc) => ({ left: rc.left, top: line.top, width: rc.width, height: line.height }));
@@ -1291,7 +1368,12 @@ export class StandaloneEditor {
     if (lineEl && this.#linesEl.contains(lineEl)) {
       const lineNumber = Number(lineEl.dataset.line);
       if (node.nodeType === Node.TEXT_NODE) {
-        return new Position(lineNumber, offset + 1);
+        let column = offset + 1;
+        const walker = document.createTreeWalker(lineEl, NodeFilter.SHOW_TEXT);
+        for (let text = walker.nextNode(); text && text !== node; text = walker.nextNode()) {
+          column += text.length;
+        }
+        return new Position(lineNumber, column);
       }
       return new Position(lineNumber, offset === 0 ? 1 : this.#core.getLineMaxColumn(lineNumber));
     }
@@ -1437,6 +1519,13 @@ export const monaco = {
     getEditors: () => [...editors],
     onDidCreateEditor: (listener) => editorAdded.event((editor) => listener(editor)),
     ...modelApi,
+    defineTheme,
+    setTheme,
+    tokenize: (text, languageId) => monarchTokenize(String(languageId), String(text))
+      .map((line) => line.map((t) => new Token(t.offset, t.type, t.language))),
+    colorize,
+    colorizeElement,
+    colorizeModelLine,
     CursorChangeReason,
     DefaultEndOfLine: enums.DefaultEndOfLine,
     EndOfLinePreference: enums.EndOfLinePreference,

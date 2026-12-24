@@ -17,7 +17,7 @@ use crate::model::{Edit, TextModel};
 use crate::model_tokens::LineTokenList;
 use crate::monarch::{MonarchError, Registry};
 use crate::position::{Position, Range};
-use crate::token_theme::{self, Metadata, STD_OTHER};
+use crate::token_theme::{self, DEFAULT_METADATA, STD_OTHER};
 
 /// `strings.getLeadingWhitespace`: the leading spaces and tabs.
 pub(crate) fn leading_whitespace(text: &[u16]) -> Vec<u16> {
@@ -52,14 +52,14 @@ fn units(s: &str) -> Vec<u16> {
 pub(crate) struct Tok {
     pub start: usize,
     pub end: usize,
-    pub meta: Metadata,
+    pub meta: u32,
     pub language: String,
 }
 
 impl Tok {
     /// The standard token type.
     pub fn std(&self) -> u8 {
-        self.meta.std
+        token_theme::metadata_standard_type(self.meta)
     }
 }
 
@@ -127,7 +127,7 @@ impl Line {
             toks.push(Tok {
                 start: 0,
                 end: text.len(),
-                meta: Metadata::DEFAULT,
+                meta: DEFAULT_METADATA,
                 language: model_language.to_string(),
             });
         }
@@ -136,7 +136,7 @@ impl Line {
             text,
             toks,
             first_language,
-            balanced: list.is_none_or(|l| l.balanced),
+            balanced: list.is_none_or(|l| l.unbalanced.is_empty()),
         }
     }
 
@@ -147,7 +147,7 @@ impl Line {
             toks: vec![Tok {
                 start: 0,
                 end: 0,
-                meta: Metadata::DEFAULT,
+                meta: DEFAULT_METADATA,
                 language: String::new(),
             }],
             first_language: String::new(),
@@ -227,7 +227,7 @@ impl Line {
             toks.push(Tok {
                 start: 0,
                 end: 0,
-                meta: Metadata::DEFAULT,
+                meta: DEFAULT_METADATA,
                 language: first_language.clone(),
             });
         }

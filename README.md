@@ -69,7 +69,7 @@ Legend: ✅ implemented and tested · 🟡 partial · ❌ not started
 | Bracket pair colours | ✅ | As decorations of the model, from Monaco's incremental tree. They are not drawn yet. |
 | Auto-indent, auto-close, surround, overtype, Tab, outdent | ✅ | With the rules of every bundled language. |
 | Line, indentation, case, transpose and word deletion actions | ✅ | The commands of ten contribution folders. Comment toggling is not ported. |
-| Tokenizers (Monarch) | 🟡 | Every bundled definition gives Monaco's tokens. They are not drawn yet. |
+| Tokenizers (Monarch) | ✅ | Every bundled definition gives Monaco's tokens, classic and encoded. |
 
 ### Editor surface (JavaScript)
 
@@ -88,15 +88,15 @@ Legend: ✅ implemented and tested · 🟡 partial · ❌ not started
 | Clipboard: copy, cut, paste | 🟡 | Whole lines, column selections and several cursors work as in Monaco. A copy has no HTML text. |
 | Mouse: click, drag selection, double-click word | ✅ | Triple-click line selection is not implemented. |
 | IME / composition | 🟡 | The text goes into the document while it is composed. The input field does not follow the caret yet, so an input method may show its window in the wrong place. |
-| Rendering | 🟡 | Only the lines near the viewport are in the DOM. |
+| Rendering | 🟡 | Only the lines near the viewport are in the DOM, drawn as token spans. |
 | `addCommand`, keybinding registry | ❌ | |
 | Scroll beyond last line | ✅ | |
 | Word wrap, minimap, gutter, line numbers, glyph margin | ❌ | |
 | Whitespace and control-character rendering | ❌ | |
 | Find / replace widget | ❌ | |
 | Folding, bracket matching and colorization, indent guides | ❌ | |
-| Themes (`defineTheme`, `setTheme`) | ❌ | Styling is via CSS on `.rustaco-editor`. |
-| Syntax highlighting | ❌ | The tokens exist in the core, and are not drawn. |
+| Themes (`defineTheme`, `setTheme`) | 🟡 | The four built-in themes and defined themes colour the tokens and the editor. The registered colour defaults and the theming participants' CSS rules are not ported yet, so `.monaco-colors` holds only the colours a theme defines and the token classes. |
+| Syntax highlighting | ✅ | Drawn from the encoded tokens, in the theme's `mtk` classes. `colorize`, `colorizeModelLine` and `colorizeElement` give Monaco's HTML. |
 | Language services: hover, completion, signature help, diagnostics, formatting, definitions, references, rename, code actions | ❌ | The largest gap. Monaco's features come from language workers, which Rustaco has not started. |
 | `monaco.editor.createModel`, `getModel(s)`, `setModelLanguage`, `setModelMarkers`, `getModelMarkers`, `removeAllMarkers`, and their events | ✅ | |
 | `monaco.languages` | ❌ | The bundled languages are built in. |

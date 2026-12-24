@@ -12,7 +12,7 @@
     header button { background: #0e639c; color: #fff; border: 0; border-radius: 3px; padding: 4px 10px; cursor: pointer; }
     #status { margin-left: auto; font-family: ui-monospace, Menlo, Consolas, monospace; opacity: .75; }
     #editor { flex: 1; min-height: 0; padding: 8px 0 8px 12px; box-sizing: border-box; }
-    .rustaco-editor { height: 100%; color: #d4d4d4; background: #1e1e1e; }
+    .rustaco-editor { height: 100%; }
     .rustaco-line { padding-left: 4px; }
   </style>
 </head>
@@ -43,6 +43,8 @@
 
     const editor = monaco.editor.create(document.getElementById('editor'), {
       value: SAMPLE,
+      language: 'rust',
+      theme: 'vs-dark',
       fontSize: 14,
       lineHeight: 20,
       tabSize: 4,

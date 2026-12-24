@@ -12,7 +12,7 @@ use crate::model::{ContentChange, TextModel};
 use crate::model_tokens::LineTokenList;
 use crate::monarch::Registry;
 use crate::position::{Position, Range};
-use crate::token_theme::{self, Metadata, STD_OTHER};
+use crate::token_theme::{self, STD_OTHER};
 
 /// `parseChild`: an opening bracket at a level above this is text.
 const MAX_PARSE_LEVEL: usize = 300;
@@ -781,7 +781,7 @@ impl Line {
             (t.language.as_str(), &t.token_type)
         };
         let (language, token_type) = look(*index);
-        let meta: Metadata = token_theme::metadata(token_type);
+        let meta = token_theme::metadata(token_type);
         while *index + 1 < list.tokens.len() {
             let next = look(*index + 1);
             let same = next.0 == language
@@ -797,7 +797,7 @@ impl Line {
                 .get(*index + 1)
                 .map_or(list.len, |next| next.offset) as i64,
             language,
-            has_brackets: list.balanced && meta.std == STD_OTHER,
+            has_brackets: list.balanced_at(*index) && token_theme::metadata_standard_type(meta) == STD_OTHER,
         }
     }
 }

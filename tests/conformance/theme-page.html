@@ -1,0 +1,16 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Monaco theme conformance page</title>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script>
+  // Theme conformance, Monaco side.
+  window.ready = new Promise((resolve) => {
+    require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+    require(['vs/editor/editor.main'], () => resolve());
+  });
+  window.encodedTokens = function (model, line) {
+    model.tokenization.forceTokenization(line);
+    const tokens = model.tokenization.getLineTokens(line);
+    return Array.from({ length: tokens.getCount() }, (_, i) => [tokens.getEndOffset(i), tokens.getMetadata(i)]);
+  };
+</script>

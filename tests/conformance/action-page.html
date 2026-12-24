@@ -89,7 +89,14 @@
         else if (step.do === 'paste') editor.trigger('keyboard', 'paste', { text: step.text, pasteOnNewLine: false, multicursorText: null });
         else if (step.do === 'options') editor.updateOptions(step.options);
         else if (step.do === 'language') monaco.editor.setModelLanguage(model, step.language);
-        else if (step.do === 'idle') await sleep(300);
+        else if (step.do === 'idle') {
+          // Monaco creates its BeforeFirstInteraction contributions, `AutoIndentOnPaste` among them, in an idle
+          // callback with no timeout, so a busy machine can starve it past any fixed sleep. The step means the
+          // idle time has come, as `contributionsReady` does on the Rustaco side, so wait for the contributions
+          // themselves (index 2 is BeforeFirstInteraction) instead of guessing a duration.
+          await sleep(300);
+          while (!editor._contributions._finishedInstantiation[2]) await sleep(5);
+        }
         else editor.trigger('keyboard', step.do === 'action' ? step.id : step.do, step.args ? { ...step.args } : null);
       } catch (e) {
         threw = true;

@@ -19,6 +19,7 @@ use crate::js_regex::Regex;
 use crate::json_tokens::{self, JsonState};
 use crate::language_detection::Associations;
 use crate::language_support::LanguageSupport;
+use crate::token_theme::{TokenTheme, BALANCED_BRACKETS_MASK, DEFAULT_METADATA};
 
 /// The `maxTokenizationLineLength` default of the standalone editor.
 pub const DEFAULT_MAX_TOKENIZATION_LINE_LENGTH: usize = 20_000;
@@ -1104,33 +1105,207 @@ pub struct Token {
 
 pub struct TokenizeResult {
     pub tokens: Vec<Token>,
+    /// The tokens an embedded region kept apart from their neighbours: the first token of a nested
+    /// tokenization, and the first one after it. Monaco's collectors reset there, so such a token is not
+    /// joined with the one before it even when they look the same.
+    pub seams: Vec<usize>,
     pub end_state: LineState,
 }
 
-/// `MonarchClassicTokensCollector`: a token is skipped when it has the same type and language as the one before.
-#[derive(Default)]
+/// The encoded tokens of a line: start offset and metadata pairs, as `tokenizeEncoded` answers them.
+pub struct EncodedTokenizeResult {
+    pub tokens: Vec<u32>,
+    pub end_state: LineState,
+}
+
+enum CollectorKind {
+    /// `MonarchClassicTokensCollector`: a token is skipped when it has the same type and language as the one
+    /// before.
+    Classic {
+        tokens: Vec<Token>,
+        last: Option<(String, Option<String>)>,
+        language: Option<String>,
+    },
+    /// `MonarchModernTokensCollector`: a token is skipped when its metadata is the same as the one before.
+    Modern {
+        theme: Rc<TokenTheme>,
+        prepend: Vec<u32>,
+        tokens: Vec<u32>,
+        language: u32,
+        last_metadata: u32,
+    },
+}
+
 struct Collector {
-    tokens: Vec<Token>,
-    last: Option<(String, Option<String>)>,
-    language: Option<String>,
+    kind: CollectorKind,
+    seams: Vec<usize>,
+    /// The next classic token starts after an embedded region, and is kept apart from the one before it.
+    seam_next: bool,
 }
 
 impl Collector {
-    fn enter_language(&mut self, id: &str) {
-        self.language = Some(id.to_string());
+    fn classic() -> Collector {
+        Collector {
+            kind: CollectorKind::Classic {
+                tokens: Vec::new(),
+                last: None,
+                language: None,
+            },
+            seams: Vec::new(),
+            seam_next: false,
+        }
+    }
+
+    fn modern(theme: Rc<TokenTheme>) -> Collector {
+        Collector {
+            kind: CollectorKind::Modern {
+                theme,
+                prepend: Vec::new(),
+                tokens: Vec::new(),
+                language: 0,
+                last_metadata: 0,
+            },
+            seams: Vec::new(),
+            seam_next: false,
+        }
+    }
+
+    fn enter_language(&mut self, reg: &Registry, id: &str) {
+        match &mut self.kind {
+            CollectorKind::Classic { language, .. } => *language = Some(id.to_string()),
+            CollectorKind::Modern { language, .. } => *language = reg.encode_language_id(id),
+        }
     }
 
     fn emit(&mut self, offset: usize, token_type: String) {
-        let key = (token_type.clone(), self.language.clone());
-        if self.last.as_ref() == Some(&key) {
-            return;
+        match &mut self.kind {
+            CollectorKind::Classic {
+                tokens,
+                last,
+                language,
+            } => {
+                let key = (token_type.clone(), language.clone());
+                if last.as_ref() == Some(&key) {
+                    return;
+                }
+                *last = Some(key);
+                if self.seam_next && !tokens.is_empty() {
+                    self.seams.push(tokens.len());
+                }
+                self.seam_next = false;
+                tokens.push(Token {
+                    offset,
+                    token_type,
+                    language: language.clone().unwrap_or_default(),
+                });
+            }
+            CollectorKind::Modern {
+                theme,
+                tokens,
+                language,
+                last_metadata,
+                ..
+            } => {
+                let metadata = theme.match_token(*language, &token_type) | BALANCED_BRACKETS_MASK;
+                if *last_metadata == metadata {
+                    return;
+                }
+                *last_metadata = metadata;
+                tokens.push(offset as u32);
+                tokens.push(metadata);
+            }
         }
-        self.last = Some(key);
-        self.tokens.push(Token {
-            offset,
-            token_type,
-            language: self.language.clone().unwrap_or_default(),
-        });
+    }
+
+    /// `nestedLanguageTokenize` of both collectors. Returns the nested language's end state, or `None` when
+    /// the nested language has no tokenizer (`NullState`).
+    fn nested(
+        &mut self,
+        reg: &Registry,
+        line: &[u16],
+        has_eol: bool,
+        emb: &Embedded,
+        offset_delta: usize,
+    ) -> Result<Option<LineState>, MonarchError> {
+        let Some(state) = reg.embedded_state(emb)? else {
+            self.enter_language(reg, &emb.language_id);
+            self.emit(offset_delta, String::new());
+            return Ok(emb.state.as_deref().cloned());
+        };
+        match &mut self.kind {
+            CollectorKind::Classic {
+                tokens,
+                last,
+                language,
+            } => {
+                let (nested, nested_seams, end_state) =
+                    reg.tokenize_line(&emb.language_id, line, has_eol, &state)?;
+                if !tokens.is_empty() && !nested.is_empty() {
+                    self.seams.push(tokens.len());
+                }
+                let base = tokens.len();
+                self.seams.extend(nested_seams.iter().map(|i| i + base));
+                for t in nested {
+                    tokens.push(Token {
+                        offset: t.offset + offset_delta,
+                        token_type: t.token_type,
+                        language: t.language,
+                    });
+                }
+                *last = None;
+                *language = None;
+                self.seam_next = true;
+                Ok(Some(end_state))
+            }
+            CollectorKind::Modern {
+                theme,
+                prepend,
+                tokens,
+                language,
+                last_metadata,
+            } => {
+                let (mut nested, end_state) =
+                    reg.tokenize_line_encoded(&emb.language_id, line, has_eol, &state, theme)?;
+                if offset_delta != 0 {
+                    for i in (0..nested.len()).step_by(2) {
+                        nested[i] += offset_delta as u32;
+                    }
+                }
+                // `_merge(prepend, tokens, nested)`, which is the three lists in order.
+                prepend.append(tokens);
+                prepend.append(&mut nested);
+                *language = 0;
+                *last_metadata = 0;
+                Ok(Some(end_state))
+            }
+        }
+    }
+
+    fn finish_classic(self, end_state: LineState) -> TokenizeResult {
+        let CollectorKind::Classic { tokens, .. } = self.kind else {
+            unreachable!("a classic collector finishes classic tokens");
+        };
+        TokenizeResult {
+            tokens,
+            seams: self.seams,
+            end_state,
+        }
+    }
+
+    fn finish_modern(self, end_state: LineState) -> EncodedTokenizeResult {
+        let CollectorKind::Modern {
+            mut prepend,
+            mut tokens,
+            ..
+        } = self.kind
+        else {
+            unreachable!("a modern collector finishes encoded tokens");
+        };
+        prepend.append(&mut tokens);
+        EncodedTokenizeResult {
+            tokens: prepend,
+            end_state,
+        }
     }
 }
 
@@ -1178,15 +1353,37 @@ impl Lexer {
                     token_type: String::new(),
                     language: self.language_id.clone(),
                 }],
+                seams: Vec::new(),
                 end_state: state.clone(),
             });
         }
-        let mut c = Collector::default();
+        let mut c = Collector::classic();
         let end = self.tokenize_dispatch(reg, line, has_eol, state, 0, &mut c)?;
-        Ok(TokenizeResult {
-            tokens: c.tokens,
-            end_state: end,
-        })
+        Ok(c.finish_classic(end))
+    }
+
+    /// Monaco's `tokenizeEncoded(line, hasEOL, lineState)`, under the theme the editor has.
+    pub fn tokenize_encoded(
+        &self,
+        reg: &Registry,
+        line: &[u16],
+        has_eol: bool,
+        state: &LineState,
+        max_line_length: usize,
+        theme: &Rc<TokenTheme>,
+    ) -> Result<EncodedTokenizeResult, MonarchError> {
+        if line.len() >= max_line_length {
+            return Ok(EncodedTokenizeResult {
+                tokens: vec![
+                    0,
+                    reg.encode_language_id(&self.language_id) | DEFAULT_METADATA,
+                ],
+                end_state: state.clone(),
+            });
+        }
+        let mut c = Collector::modern(theme.clone());
+        let end = self.tokenize_dispatch(reg, line, has_eol, state, 0, &mut c)?;
+        Ok(c.finish_modern(end))
     }
 
     /// Monaco's `_tokenize`: inside an embedded region the nested language tokenizes, else this one does.
@@ -1266,7 +1463,7 @@ impl Lexer {
         let pop = self.find_leaving_nested_offset(line, state)?;
         if pop == -1 {
             // Tokenization does not leave the nested language.
-            let end = nested_language_tokenize(reg, c, line, has_eol, emb, offset_delta)?;
+            let end = c.nested(reg, line, has_eol, emb, offset_delta)?;
             return Ok(LineState {
                 stack: state.stack.clone(),
                 embedded: Some(Embedded {
@@ -1278,7 +1475,7 @@ impl Lexer {
         }
         let pop = pop as usize;
         if pop > 0 {
-            nested_language_tokenize(reg, c, &line[..pop], false, emb, offset_delta)?;
+            c.nested(reg, &line[..pop], false, emb, offset_delta)?;
         }
         self.my_tokenize(reg, &line[pop..], has_eol, state, offset_delta + pop, c)
     }
@@ -1293,7 +1490,7 @@ impl Lexer {
         offset_delta: usize,
         c: &mut Collector,
     ) -> Result<LineState, MonarchError> {
-        c.enter_language(&self.language_id);
+        c.enter_language(reg, &self.language_id);
         let line_without_lf_len = line_without_lf.len();
         let line: Vec<u16> = if has_eol && self.include_lf {
             let mut v = line_without_lf.to_vec();
@@ -1688,34 +1885,6 @@ fn action_has_embedded_pop(a: &Action) -> bool {
     }
 }
 
-/// Monaco's `MonarchClassicTokensCollector.nestedLanguageTokenize`. Returns the nested language's end state, or
-/// `None` when the nested language has no tokenizer (`NullState`).
-fn nested_language_tokenize(
-    reg: &Registry,
-    c: &mut Collector,
-    line: &[u16],
-    has_eol: bool,
-    emb: &Embedded,
-    offset_delta: usize,
-) -> Result<Option<LineState>, MonarchError> {
-    let Some(state) = reg.embedded_state(emb)? else {
-        c.enter_language(&emb.language_id);
-        c.emit(offset_delta, String::new());
-        return Ok(emb.state.as_deref().cloned());
-    };
-    let (tokens, end_state) = reg.tokenize_line(&emb.language_id, line, has_eol, &state)?;
-    for t in tokens {
-        c.tokens.push(Token {
-            offset: t.offset + offset_delta,
-            token_type: t.token_type,
-            language: t.language,
-        });
-    }
-    c.last = None;
-    c.language = None;
-    Ok(Some(end_state))
-}
-
 struct GroupMatching {
     rule_name: String,
     matches: Matches,
@@ -1746,6 +1915,8 @@ pub struct Registry {
     confs: HashMap<String, Value>,
     /// Every registered language id (`ModesRegistry`), with or without a tokenizer.
     registered: std::collections::HashSet<String>,
+    /// The registered language ids in registration order, which is what `LanguageIdCodec` numbers them by.
+    order: Vec<String>,
     /// Lower-cased alias to language id (`_lowercaseNameMap`).
     names: HashMap<String, String>,
     /// MIME type to language id (`_mimeTypesMap`).
@@ -1824,6 +1995,7 @@ impl Registry {
             }
             reg.associations.register(&id, &e);
             reg.registered.insert(id.clone());
+            reg.order.push(id.clone());
             if let Some(conf) = e.get("conf").filter(|v| !v.is_null()) {
                 reg.confs.insert(id.clone(), conf.clone());
             }
@@ -1831,6 +2003,13 @@ impl Registry {
                 reg.definitions.insert(id, language.clone());
             }
         }
+        // Monaco registers `plaintext` and then `json` (from the JSON language feature) before the Monarch
+        // definitions, which is the order `LanguageIdCodec` numbers and `getLanguages` answers.
+        reg.order.sort_by_key(|id| match id.as_str() {
+            "plaintext" => 0,
+            "json" => 1,
+            _ => 2,
+        });
         Ok(reg)
     }
 
@@ -1840,6 +2019,7 @@ impl Registry {
             definitions: HashMap::new(),
             confs: HashMap::new(),
             registered: Default::default(),
+            order: Vec::new(),
             names: HashMap::new(),
             mimes: HashMap::new(),
             associations: Associations::default(),
@@ -1956,19 +2136,48 @@ impl Registry {
         })
     }
 
-    /// Tokenizes one line in a language, as a model does: the classic tokens and the end state. A language with no
-    /// tokenizer gives one empty token, as Monaco's `nullTokenize`, and keeps the state.
+    /// `LanguageIdCodec.encodeLanguageId`: `plaintext` is 1, the other registered languages follow in
+    /// registration order, and a language that is not registered is 0.
+    pub fn encode_language_id(&self, language_id: &str) -> u32 {
+        if language_id == "plaintext" {
+            return 1;
+        }
+        self.order
+            .iter()
+            .filter(|id| *id != "plaintext")
+            .position(|id| id == language_id)
+            .map_or(0, |i| i as u32 + 2)
+    }
+
+    /// `LanguageIdCodec.decodeLanguageId`.
+    pub fn decode_language_id(&self, language_id: u32) -> String {
+        match language_id {
+            0 => "vs.editor.nullLanguage".to_string(),
+            1 => "plaintext".to_string(),
+            n => self
+                .order
+                .iter()
+                .filter(|id| *id != "plaintext")
+                .nth(n as usize - 2)
+                .cloned()
+                .unwrap_or_else(|| "vs.editor.nullLanguage".to_string()),
+        }
+    }
+
+    /// Tokenizes one line in a language, as a model does: the classic tokens, the seams an embedded region
+    /// left between them, and the end state. A language with no tokenizer gives one empty token, as Monaco's
+    /// `nullTokenize`, and keeps the state.
     pub fn tokenize_line(
         &self,
         language_id: &str,
         line: &[u16],
         has_eol: bool,
         state: &LineState,
-    ) -> Result<(Vec<Token>, LineState), MonarchError> {
+    ) -> Result<(Vec<Token>, Vec<usize>, LineState), MonarchError> {
         if language_id == JSON && json_requested() {
             let json = state.json.clone().unwrap_or_default();
             let (tokens, end) = json_tokens::tokenize(line, &json);
-            return Ok((tokens, LineState::from_json(end)));
+            return Ok((tokens, Vec::new(), LineState::from_json(end)));
         }
         match self.language(language_id)? {
             Some(lexer) => {
@@ -1979,7 +2188,7 @@ impl Registry {
                     state,
                     DEFAULT_MAX_TOKENIZATION_LINE_LENGTH,
                 )?;
-                Ok((r.tokens, r.end_state))
+                Ok((r.tokens, r.seams, r.end_state))
             }
             None => Ok((
                 vec![Token {
@@ -1987,6 +2196,64 @@ impl Registry {
                     token_type: String::new(),
                     language: language_id.to_string(),
                 }],
+                Vec::new(),
+                state.clone(),
+            )),
+        }
+    }
+
+    /// Tokenizes one line in a language as encoded tokens, as a model does: start offset and metadata pairs.
+    /// A language with no tokenizer gives `nullTokenizeEncoded`, and keeps the state.
+    pub fn tokenize_line_encoded(
+        &self,
+        language_id: &str,
+        line: &[u16],
+        has_eol: bool,
+        state: &LineState,
+        theme: &Rc<TokenTheme>,
+    ) -> Result<(Vec<u32>, LineState), MonarchError> {
+        if language_id == JSON && json_requested() {
+            // The JSON tokenizer is a classic tokens provider, which Monaco adapts with
+            // `TokenizationSupportAdapter._toBinaryTokens`.
+            let json = state.json.clone().unwrap_or_default();
+            let (tokens, end) = json_tokens::tokenize(line, &json);
+            let encoded = self.encode_language_id(language_id);
+            let mut out: Vec<u32> = Vec::new();
+            let mut previous_start = 0usize;
+            for (i, token) in tokens.iter().enumerate() {
+                let metadata =
+                    theme.match_token(encoded, &token.token_type) | BALANCED_BRACKETS_MASK;
+                if out.last() == Some(&metadata) {
+                    continue;
+                }
+                let start = if i == 0 {
+                    0
+                } else {
+                    token.offset.max(previous_start)
+                };
+                out.push(start as u32);
+                out.push(metadata);
+                previous_start = start;
+            }
+            return Ok((out, LineState::from_json(end)));
+        }
+        match self.language(language_id)? {
+            Some(lexer) => {
+                let r = lexer.tokenize_encoded(
+                    self,
+                    line,
+                    has_eol,
+                    state,
+                    DEFAULT_MAX_TOKENIZATION_LINE_LENGTH,
+                    theme,
+                )?;
+                Ok((r.tokens, r.end_state))
+            }
+            None => Ok((
+                vec![
+                    0,
+                    self.encode_language_id(language_id) | DEFAULT_METADATA,
+                ],
                 state.clone(),
             )),
         }
@@ -2003,7 +2270,7 @@ impl Registry {
         let mut out = Vec::new();
         for line in text.split('\n') {
             let units: Vec<u16> = line.encode_utf16().collect();
-            let (tokens, end) = self.tokenize_line(language_id, &units, true, &state)?;
+            let (tokens, _, end) = self.tokenize_line(language_id, &units, true, &state)?;
             out.push(tokens);
             state = end;
         }
@@ -2090,5 +2357,20 @@ mod tests {
         assert!(reg.is_registered("json"));
         assert!(reg.language("json").unwrap().is_none());
         assert!(!reg.is_registered("no-such-language"));
+    }
+    #[test]
+    fn language_ids_are_numbered_in_registration_order() {
+        let reg = Registry::bundled().unwrap();
+        assert_eq!(reg.encode_language_id("plaintext"), 1);
+        assert_eq!(reg.encode_language_id("json"), 2);
+        assert_eq!(reg.encode_language_id("abap"), 3);
+        assert_eq!(reg.encode_language_id("javascript"), 37);
+        assert_eq!(reg.encode_language_id("no-such-language"), 0);
+        assert_eq!(reg.decode_language_id(1), "plaintext");
+        assert_eq!(reg.decode_language_id(2), "json");
+        assert_eq!(reg.decode_language_id(3), "abap");
+        assert_eq!(reg.decode_language_id(0), "vs.editor.nullLanguage");
+        let json = reg.encode_language_id("json");
+        assert_eq!(reg.decode_language_id(json), "json");
     }
 }
