@@ -441,6 +441,18 @@ impl TextModel {
         }
     }
 
+    /// The content of a 1-based line in a buffer the caller reuses, for a scan of many lines. Answers whether the
+    /// line is in the model; the buffer is cleared when it is not.
+    pub(crate) fn line_content_units_into(&self, line: usize, out: &mut Vec<u16>) -> bool {
+        if line >= 1 && line <= self.line_count() {
+            self.tree.get_line_content_into(line as i64, out);
+            true
+        } else {
+            out.clear();
+            false
+        }
+    }
+
     /// Lossy string form of `line_content_units`.
     pub fn line_content(&self, line: usize) -> Option<String> {
         self.line_content_units(line).map(|u| units_to_string(&u))

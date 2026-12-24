@@ -342,14 +342,42 @@ impl Editor {
     ) -> Result<(), EditError> {
         let registry = bundled_registry();
         let config = self.config.clone();
-        // Monaco has tokenized the whole document in the background by the time a key is typed. It does not catch
-        // up between the characters of one call, so with several characters the tokens are made now.
+        // Monaco tokenizes in the background and does not catch up between the characters of one call, so with
+        // several characters the tokens are made now. For a small document that is the whole document, as the
+        // unmatched-bracket question the interceptors ask needs accurate tokens throughout. For a large one it
+        // is only up to the lines the typing reaches, and only when the background tokenization is already
+        // near them: forcing the rest of a large file on a keystroke is the cost this avoids, and that question
+        // is then answered as Monaco answers it before its background tokenization gets there. A model whose
+        // tokens are taken as complete still finishes them where a bracket query needs them.
         self.model.assume_background_complete();
         let first = next_grapheme_length(text, 0);
         if first < text.len() {
-            self.model
-                .force_tokenization(&registry, self.model.line_count())
-                .map_err(|e| EditError::Language(e.to_string()))?;
+            let cursor_line = self
+                .cursors
+                .selections()
+                .iter()
+                .map(|s| s.range().end.line)
+                .max()
+                .unwrap_or(1);
+            let typed_lines = text
+                .iter()
+                .filter(|&&unit| unit == u16::from(b'\n') || unit == u16::from(b'\r'))
+                .count();
+            let small = self.model.length() <= 16_384;
+            let up_to = if small {
+                self.model.line_count()
+            } else {
+                (cursor_line + typed_lines).min(self.model.line_count())
+            };
+            let gap = self
+                .model
+                .first_invalid_line()
+                .map_or(0, |first| up_to.saturating_sub(first) + 1);
+            if small || gap <= 1000 {
+                self.model
+                    .force_tokenization(&registry, up_to)
+                    .map_err(|e| EditError::Language(e.to_string()))?;
+            }
         }
         let mut offset = 0;
         while offset < text.len() {

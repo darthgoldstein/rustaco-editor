@@ -55,6 +55,118 @@ pub(crate) struct TreeBrackets {
     pub(crate) regex: Option<Regex>,
     /// The brackets by their text, each with its node in the tree.
     pub(crate) tokens: HashMap<String, (Rc<Kind>, Rc<Node>)>,
+    /// A direct scan for the brackets, when every bracket text is ASCII. It finds what `regex` finds, in the same
+    /// order, without running the regex interpreter over every position of a large file.
+    pub(crate) scan: Option<BracketScan>,
+}
+
+/// One bracket text of a `BracketScan`, lower-cased, with the word boundaries its regex piece carries and the token
+/// a match of it resolves to. The token is `None` when the configuration has capital letters the lower-cased match
+/// does not find, as in the regex path.
+struct Alternative {
+    text: Vec<u16>,
+    lead_boundary: bool,
+    trail_boundary: bool,
+    token: Option<(Rc<Kind>, Rc<Node>)>,
+}
+
+/// The bracket texts of a language as a table by their first unit, for finding the next bracket in a text. The
+/// alternatives of one first unit keep the order of the regex alternation, so at each position the same alternative
+/// wins as in the regex: the first whose literal text matches case-insensitively and whose word boundaries hold.
+/// That is exact for ASCII bracket texts: the regex is case-insensitive without the unicode flag, so a non-ASCII
+/// unit of the text never matches an ASCII bracket text, and `\b` is the ASCII word characters.
+pub(crate) struct BracketScan {
+    /// The range of `alternatives` for each lower-cased ASCII first unit.
+    buckets: [(u32, u32); 128],
+    alternatives: Vec<Alternative>,
+}
+
+fn lower_ascii(unit: u16) -> u16 {
+    if (u16::from(b'A')..=u16::from(b'Z')).contains(&unit) {
+        unit + 32
+    } else {
+        unit
+    }
+}
+
+fn is_word_unit(unit: u16) -> bool {
+    unit < 128 && is_word_char(char::from(unit as u8))
+}
+
+impl BracketScan {
+    /// The brackets of `texts`, in regex alternation order, or `None` when one of them is not ASCII.
+    fn new(texts: &[&String], tokens: &HashMap<String, (Rc<Kind>, Rc<Node>)>) -> Option<BracketScan> {
+        if texts.is_empty() || texts.iter().any(|t| !t.is_ascii()) {
+            return None;
+        }
+        let mut by_first: Vec<Vec<Alternative>> = (0..128).map(|_| Vec::new()).collect();
+        for text in texts {
+            let word = |c: Option<char>| c.is_some_and(|c| is_word_char(c) || c == ' ');
+            let alternative = Alternative {
+                text: text.bytes().map(|b| u16::from(b.to_ascii_lowercase())).collect(),
+                lead_boundary: word(text.chars().next()),
+                trail_boundary: word(text.chars().last()),
+                token: tokens.get(&text.to_lowercase()).cloned(),
+            };
+            by_first[alternative.text[0] as usize].push(alternative);
+        }
+        let mut buckets = [(0, 0); 128];
+        let mut alternatives = Vec::new();
+        for (unit, bucket) in by_first.into_iter().enumerate() {
+            buckets[unit] = (alternatives.len() as u32, bucket.len() as u32);
+            alternatives.extend(bucket);
+        }
+        Some(BracketScan {
+            buckets,
+            alternatives,
+        })
+    }
+
+    /// The first bracket at or after `from`: its start and end in `text`, and the token it resolves to, which is
+    /// `None` for a match the token lookup does not find. The word boundaries see only `text`, as the regex does.
+    pub(crate) fn find(
+        &self,
+        text: &[u16],
+        from: usize,
+    ) -> Option<(usize, usize, Option<&(Rc<Kind>, Rc<Node>)>)> {
+        for at in from..text.len() {
+            let unit = text[at];
+            if unit >= 128 {
+                continue;
+            }
+            let (start, count) = self.buckets[lower_ascii(unit) as usize];
+            if count == 0 {
+                continue;
+            }
+            for alternative in &self.alternatives[start as usize..(start + count) as usize] {
+                let end = at + alternative.text.len();
+                if end > text.len() {
+                    continue;
+                }
+                // The first unit already matches by the bucket; the rest compare lower-cased.
+                let matches = alternative.text[1..]
+                    .iter()
+                    .zip(&text[at + 1..end])
+                    .all(|(&want, &got)| lower_ascii(got) == want);
+                if !matches {
+                    continue;
+                }
+                if alternative.lead_boundary
+                    && is_word_unit(text[at]) == (at > 0 && is_word_unit(text[at - 1]))
+                {
+                    continue;
+                }
+                if alternative.trail_boundary
+                    && is_word_unit(text[end - 1])
+                        == text.get(end).is_some_and(|&u| is_word_unit(u))
+                {
+                    continue;
+                }
+                return Some((at, end, alternative.token.as_ref()));
+            }
+        }
+        None
+    }
 }
 
 impl TreeBrackets {
@@ -137,11 +249,13 @@ impl TreeBrackets {
             let source: Vec<u16> = source.encode_utf16().collect();
             Some(Regex::new(&source, "gi").map_err(|e| e.0)?)
         };
+        let scan = BracketScan::new(&texts, &tokens);
         Ok(TreeBrackets {
             opening,
             closing,
             regex,
             tokens,
+            scan,
         })
     }
 }
@@ -191,7 +305,9 @@ pub(crate) fn has_unmatched_closing_bracket_after(
         return Ok(false);
     };
     let from = length_at(position.line, position.column);
-    let Some(tree) = model.bracket_pairs(reg)? else {
+    // This query reads the tree with tokens, so its queued edits are absorbed here even while the initial tree
+    // is still the one shown. It is only reached with accurate tokens for the whole text.
+    let Some(tree) = model.bracket_pairs_with_tokens(reg)? else {
         return Ok(false);
     };
     let mut nodes = vec![(tree.with_tokens().clone(), 0)];
@@ -414,6 +530,60 @@ mod tests {
             Some((1, 3))
         );
         assert_eq!(matching("javascript", "a (\n  ", 2, 3), None);
+    }
+
+    /// The direct scan finds the brackets the regex finds, for every bundled language.
+    #[test]
+    fn the_scan_finds_what_the_regex_finds() {
+        let reg = bundled_registry();
+        let mut languages = reg.language_ids();
+        languages.push("plaintext".to_string());
+        for language in languages {
+            let support = LanguageSupport::get(&reg, &language).unwrap();
+            let (Some(scan), Some(regex)) = (&support.tree.scan, &support.tree.regex) else {
+                continue;
+            };
+            let mut texts: Vec<&String> = support.tree.tokens.keys().collect();
+            texts.sort();
+            let mut samples = vec![
+                "fn f(a) { return [a, {b: (1)}]; } // (x) <tag> <!-- --> {{ }} {% %} #} %}".to_string(),
+                "ſ K K é (begin) END end_if xend endx For FOR for".to_string(),
+            ];
+            for text in &texts {
+                samples.push(format!("{text} {text}"));
+                samples.push(format!("x{text}y {text}z a{text}"));
+                samples.push(format!(" {} ", text.to_uppercase()));
+                samples.push(format!("({text})[{text}]"));
+            }
+            samples.push(texts.iter().map(|t| t.as_str()).collect::<Vec<_>>().join(" "));
+            samples.push(texts.iter().map(|t| t.as_str()).collect::<Vec<_>>().join(""));
+            for sample in &samples {
+                let text = units(sample);
+                let (mut at_scan, mut at_regex) = (0, 0);
+                loop {
+                    let scanned = scan
+                        .find(&text, at_scan)
+                        .map(|(s, e, t)| (s, e, t.map(|(kind, _)| kind.text.clone())));
+                    let matched = regex.exec(&text, at_regex).map(|m| {
+                        let found = String::from_utf16_lossy(&text[m.start..m.end]);
+                        let token = support
+                            .tree
+                            .tokens
+                            .get(&found.to_lowercase())
+                            .map(|(kind, _)| kind.text.clone());
+                        (m.start, m.end, token)
+                    });
+                    assert_eq!(scanned, matched, "{language} in {sample:?}");
+                    match scanned {
+                        Some((_, end, _)) => {
+                            at_scan = end;
+                            at_regex = end;
+                        }
+                        None => break,
+                    }
+                }
+            }
+        }
     }
 
     #[test]

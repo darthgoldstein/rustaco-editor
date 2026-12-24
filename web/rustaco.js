@@ -173,8 +173,16 @@ export class StandaloneEditor {
   #decorationsCache = [];
   #decorationsWindow = "";
   #decorationsDirty = true;
+  // Goes up each time the decorations cache is read again, for the render key.
+  #decorationsVersion = 0;
+  // Whether the scheduled frame must read the decorations before it renders.
+  #frameReadsDecorations = false;
   #lastRenderKey = "";
-  #tokenRenderFrame = 0;
+  // Goes up each time the theme changes, for the render key.
+  #themeVersion = 0;
+  // The token spans of a line by line number, with the encoded tokens they were made from: a line whose tokens
+  // did not change keeps its spans across renders.
+  #spanCache = new Map();
   #resizeObserver = null;
   #highlightTimer = undefined;
   #themeRegistration = null;
@@ -218,6 +226,7 @@ export class StandaloneEditor {
     applyThemeOptions(options);
     this.#applyTheme(currentThemeInfo());
     this.#themeListener = onDidChangeTheme((info) => {
+      this.#themeVersion++;
       this.#applyTheme(info);
       this.#tokenizedLines = '';
       this.#render();
@@ -288,6 +297,10 @@ export class StandaloneEditor {
 
   #attachModel(model) {
     this.#model = model ?? null;
+    // Another model's text, tokens and decorations are not the last render's, whatever its versions say.
+    this.#lastRenderKey = "";
+    this.#spanCache.clear();
+    this.#decorationsDirty = true;
     if (!model) {
       this.#render();
       this.#renderSelections();
@@ -395,13 +408,9 @@ export class StandaloneEditor {
     /** The text that the decorations add to the lines has changed. */
     /** Background tokenization has drawn new tokens. */
     tokensChanged: () => {
-      // Background tokenization can fire many times per frame on a large
-      // file; coalesce to one forced render per animation frame.
-      if (this.#tokenRenderFrame) return;
-      this.#tokenRenderFrame = requestAnimationFrame(() => {
-        this.#tokenRenderFrame = 0;
-        if (!this.#disposed) this.#render(true);
-      });
+      // Background tokenization can fire many times per frame on a large file, and a keystroke also queues a
+      // decorations read: both share one animation frame and one render (see #scheduleFrame).
+      this.#scheduleFrame();
     },
     injectedTextChanged: () => {
       this.#recoverViewport(this.hasTextFocus());
@@ -1151,7 +1160,7 @@ export class StandaloneEditor {
     };
   }
   writeScreenReaderContent(reason) { return undefined; }
-  render(forceRedraw) { this.#render(!!forceRedraw); }
+  render(forceRedraw) { this.#render(!!forceRedraw, !!forceRedraw); }
   handleAccessibilityHelp() { return undefined; }
   showAccessibilityHelp() { return undefined; }
   getTargetAtClientPoint(clientX, clientY) {
@@ -1392,21 +1401,38 @@ export class StandaloneEditor {
     return segments;
   }
 
-  #render(force = false) {
+  // `force` is an internal request from the decorations or tokens frame: it renders unless everything the render
+  // reads is as it was at the last one. `bypass` is the public `render(true)`, which redraws regardless.
+  #render(force = false, bypass = false) {
     if (this.#disposed || !this.#rustView) return;
-    if (!force && this.#model) {
-      // One edit typically requests several renders (content, selections,
-      // reveal); skip duplicates with identical observable state.
+    const selections = this.#model ? this.#core.getSelections() : [];
+    if (this.#model && !bypass) {
+      // One edit typically requests several renders (content, selections, reveal), and the frame after it one
+      // more for the decorations and tokens: skip a render whose observable state is identical to the last.
+      // The key holds everything the render below reads: the text and token versions, the decorations cache
+      // version, the scroll and viewport, the selections, the theme, and the options it consults.
+      const o = this.#options;
       const key = [
-        this.#model.getVersionId(), this.#scroller.scrollTop, this.#scroller.scrollLeft,
-        this.hasTextFocus(), this.#themeInfo?.base,
-        JSON.stringify(this.#core.getSelections()),
-        this.#decorationsWindow, this.#options.fontSize, this.#options.lineHeight,
-        this.#options.lineNumbers, this.#options.wordWrap,
+        this.#model.getVersionId(), this.#model.core.tokenEpoch(),
+        this.#decorationsVersion, this.#decorationsWindow,
+        this.#scroller.scrollTop, this.#scroller.scrollLeft,
+        this.#scroller.clientHeight, this.#scroller.clientWidth,
+        this.hasTextFocus(), this.#themeVersion, this.#themeInfo?.base, this.#tabSize,
+        JSON.stringify(selections),
+        JSON.stringify([
+          o.fontSize, o.lineHeight, o.lineNumbers, o.wordWrap, o.wordWrapColumn, o.renderWhitespace,
+          o.glyphMargin, o.minimap, o.folding, o.showFoldingControls, o.cursorStyle, o.cursorBlinking,
+          o.fontFamily, o.letterSpacing, o.ariaLabel, o.readOnly, o.domReadOnly, o.stickyScroll,
+          o.contextMenu, o.scrollBeyondLastLine,
+        ]),
       ].join('|');
-      if (key === this.#lastRenderKey) return;
+      if (key === this.#lastRenderKey) {
+        // A decorations read may still be owed; it schedules the shared frame if so.
+        this.#readDecorations();
+        return;
+      }
       this.#lastRenderKey = key;
-    } else if (force) {
+    } else if (bypass) {
       this.#lastRenderKey = "";
     }
     const count = this.#model ? this.#core.getLineCount() : 0;
@@ -1433,7 +1459,6 @@ export class StandaloneEditor {
         byLine.get(ln).push(d);
       }
     }
-    const selections = this.#model ? this.#core.getSelections() : [];
     const currentLine = selections[0]?.positionLineNumber;
     const colorMap = currentThemeInfo().colorMap;
     const lines = [];
@@ -1443,17 +1468,29 @@ export class StandaloneEditor {
       const text = this.#core.getLineContent(n);
       maxWidth = Math.max(maxWidth, text.length);
       const raw = this.#model ? this.#model.core.currentEncodedLineTokens(n) : null;
-      const spans = [];
-      if (raw?.length) {
-        for (let i = 0; i + 1 < raw.length; i += 2) {
-          const metadata = raw[i + 1];
-          const fontStyle = (metadata >> 11) & 0xf;
-          const cls = `mtk${(metadata >> 15) & 0x1ff}`
-            + (fontStyle & 1 ? ' mtki' : '') + (fontStyle & 2 ? ' mtkb' : '')
-            + (fontStyle & 4 ? ' mtku' : '') + (fontStyle & 8 ? ' mtks' : '');
-          const bgIndex = (metadata >> 24) & 0xff;
-          spans.push([Math.min(raw[i], text.length), cls, bgIndex !== 2 ? (colorMap[bgIndex] || '') : '']);
+      // The spans are a pure function of the encoded tokens, the line length and the colour map, so a line
+      // whose tokens did not change reuses the spans of the last render.
+      const cachedSpans = this.#spanCache.get(n);
+      let spans;
+      if (cachedSpans && cachedSpans.textLength === text.length && cachedSpans.colorMap === colorMap
+        && cachedSpans.raw.length === (raw?.length || 0)
+        && cachedSpans.raw.every((value, i) => value === raw[i])) {
+        spans = cachedSpans.spans;
+      } else {
+        spans = [];
+        if (raw?.length) {
+          for (let i = 0; i + 1 < raw.length; i += 2) {
+            const metadata = raw[i + 1];
+            const fontStyle = (metadata >> 11) & 0xf;
+            const cls = `mtk${(metadata >> 15) & 0x1ff}`
+              + (fontStyle & 1 ? ' mtki' : '') + (fontStyle & 2 ? ' mtkb' : '')
+              + (fontStyle & 4 ? ' mtku' : '') + (fontStyle & 8 ? ' mtks' : '');
+            const bgIndex = (metadata >> 24) & 0xff;
+            spans.push([Math.min(raw[i], text.length), cls, bgIndex !== 2 ? (colorMap[bgIndex] || '') : '']);
+          }
         }
+        if (this.#spanCache.size > 1000) this.#spanCache.clear();
+        this.#spanCache.set(n, { raw: raw || [], textLength: text.length, colorMap, spans });
       }
       const lineClasses = [];
       const marginClasses = [];
@@ -1544,16 +1581,31 @@ export class StandaloneEditor {
   }
 
   #readDecorations() {
-    if (this.#frame || !this.#model) return;
+    if (!this.#model) return;
     const windowKey = `${this.#first}-${this.#last}`;
     if (!this.#decorationsDirty && this.#decorationsWindow === windowKey) return;
+    this.#frameReadsDecorations = true;
+    this.#scheduleFrame();
+  }
+
+  // The one animation frame after an edit, a decorations change or new tokens: it reads the decorations when
+  // they are owed and renders once. A keystroke used to queue a decorations frame and a tokens frame, each
+  // rebuilding the whole window, on top of the synchronous content render.
+  #scheduleFrame() {
+    if (this.#frame) return;
     this.#frame = requestAnimationFrame(() => {
       this.#frame = 0;
+      const readsDecorations = this.#frameReadsDecorations;
+      this.#frameReadsDecorations = false;
       if (!this.#model || this.#disposed) return;
-      this.#updateViewportStart();
-      this.#decorationsCache = this.#model.getLinesDecorations(this.#first, this.#last, this.#id);
-      this.#decorationsWindow = `${this.#first}-${this.#last}`;
-      this.#decorationsDirty = false;
+      const windowKey = `${this.#first}-${this.#last}`;
+      if (readsDecorations || this.#decorationsDirty || this.#decorationsWindow !== windowKey) {
+        this.#updateViewportStart();
+        this.#decorationsCache = this.#model.getLinesDecorations(this.#first, this.#last, this.#id);
+        this.#decorationsWindow = windowKey;
+        this.#decorationsDirty = false;
+        this.#decorationsVersion++;
+      }
       this.#render(true);
     });
   }

@@ -4,6 +4,7 @@
 //! The parts are kept even where a parse of the whole text would give other brackets, because the tokens of a line may
 //! have changed without a word to the tree. The colours right after an edit depend on it.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::brackets::{Kind, TreeBrackets};
@@ -667,24 +668,25 @@ impl FastTokenizer {
         let mut tokens = Vec::new();
         let mut last = 0;
         let end = length_of(model.end_position());
-        if let Some(regex) = &brackets.regex {
+        if brackets.regex.is_some() {
+            // One buffer for every line: a large file is scanned line by line without allocating per line.
+            let mut text = Vec::new();
             'text: for line in 1..=model.line_count() {
-                let text = model.line_content_units(line).unwrap_or_default();
+                model.line_content_units_into(line, &mut text);
                 let mut at = 0;
-                while let Some(m) = regex.exec(&text, at) {
-                    let start = length_at(line, m.start + 1);
+                while let Some((found_start, found_end, token)) = brackets.find(&text, at) {
+                    let start = length_at(line, found_start + 1);
                     if last != start {
                         tokens.push(Token::text(diff(last, start)));
                     }
-                    let found = String::from_utf16_lossy(&text[m.start..m.end]);
                     // A bracket whose configuration has capital letters is not found, and ends the text.
-                    let Some(token) = brackets.token(&found) else {
+                    let Some(token) = token else {
                         return FastTokenizer { tokens, next: 0 };
                     };
                     tokens.push(token);
-                    last = length_at(line, m.end + 1);
-                    at = m.end;
-                    if m.end == m.start {
+                    last = length_at(line, found_end + 1);
+                    at = found_end;
+                    if found_end == found_start {
                         break 'text;
                     }
                 }
@@ -713,6 +715,24 @@ impl TreeBrackets {
             node: node.clone(),
             kind: Some(kind.clone()),
         })
+    }
+
+    /// The first bracket at or after `from` in `text`, as the regex finds it: its start and end, and its token,
+    /// which is `None` when the configuration has capital letters the lower-cased match does not find. The direct
+    /// scan answers when the bracket texts are ASCII, which every bundled language's are.
+    fn find(&self, text: &[u16], from: usize) -> Option<(usize, usize, Option<Token>)> {
+        if let Some(scan) = &self.scan {
+            return scan.find(text, from).map(|(start, end, token)| {
+                let token = token.map(|(kind, node)| Token {
+                    node: node.clone(),
+                    kind: Some(kind.clone()),
+                });
+                (start, end, token)
+            });
+        }
+        let m = self.regex.as_ref()?.exec(text, from)?;
+        let found = String::from_utf16_lossy(&text[m.start..m.end]);
+        Some((m.start, m.end, self.token(&found)))
     }
 }
 
@@ -818,6 +838,11 @@ struct TextTokenizer<'a> {
     token: usize,
     /// The bracket after the text that was read last.
     bracket: Option<Token>,
+    /// The language support of the last token read, which most tokens share. Looking it up by name for every
+    /// token of a large file is a hash of the language id each time.
+    support: RefCell<Option<Rc<LanguageSupport>>>,
+    /// The text buffer of a line the reader skipped past, for the next line it loads.
+    spare_text: Vec<u16>,
 }
 
 impl<'a> TextTokenizer<'a> {
@@ -835,15 +860,30 @@ impl<'a> TextTokenizer<'a> {
             content: None,
             token: 0,
             bracket: None,
+            support: RefCell::new(None),
+            spare_text: Vec::new(),
         }
     }
 
-    fn load(&self) -> Line {
+    /// The line the reader is on, in a text buffer reused from the line before it.
+    fn load(&self, mut text: Vec<u16>) -> Line {
         let line = self.line as usize;
+        self.model.line_content_units_into(line + 1, &mut text);
         Line {
-            text: self.model.line_content_units(line + 1).unwrap_or_default(),
+            text,
             tokens: self.model.tokens.current(line),
         }
+    }
+
+    fn support(&self, language: &str) -> Result<Rc<LanguageSupport>, String> {
+        if let Some(support) = self.support.borrow().as_ref() {
+            if support.id == language {
+                return Ok(support.clone());
+            }
+        }
+        let support = LanguageSupport::get(self.reg, language)?;
+        *self.support.borrow_mut() = Some(support.clone());
+        Ok(support)
     }
 
     fn end_of_text(&self) -> Length {
@@ -860,18 +900,16 @@ impl<'a> TextTokenizer<'a> {
         if !token.has_brackets || self.column >= end {
             return Ok(None);
         }
-        let support = LanguageSupport::get(self.reg, token.language)?;
-        let Some(regex) = &support.tree.regex else {
+        let support = self.support(token.language)?;
+        if support.tree.regex.is_none() {
             return Ok(None);
-        };
+        }
         // The pattern sees only the rest of the token, so a word can start at its start.
         let rest = &text[self.column as usize..end as usize];
-        let Some(m) = regex.exec(rest, 0) else {
+        let Some((start, _, bracket)) = support.tree.find(rest, 0) else {
             return Ok(None);
         };
-        let found = String::from_utf16_lossy(&rest[m.start..m.end]);
-        let bracket = support.tree.token(&found);
-        Ok(bracket.map(|b| (self.column + m.start as i64, b)))
+        Ok(bracket.map(|b| (self.column + start as i64, b)))
     }
 
     /// `NonPeekableTextBufferTokenizer.read`.
@@ -887,7 +925,8 @@ impl<'a> TextTokenizer<'a> {
         let mut content = match self.content.take() {
             Some(content) => content,
             None => {
-                let content = self.load();
+                let spare = std::mem::take(&mut self.spare_text);
+                let content = self.load(spare);
                 self.token = if self.column == 0 {
                     0
                 } else {
@@ -923,7 +962,7 @@ impl<'a> TextTokenizer<'a> {
                 self.line += 1;
                 self.column = 0;
                 self.token = 0;
-                content = self.load();
+                content = self.load(std::mem::take(&mut content.text));
                 work += 33;
                 if work > 1000 {
                     break;
@@ -975,7 +1014,9 @@ impl Tokenizer for TextTokenizer<'_> {
         let (line, column) = (lines_of(self.offset), columns_of(self.offset));
         if line != self.line {
             self.line = line;
-            self.content = None;
+            if let Some(content) = self.content.take() {
+                self.spare_text = content.text;
+            }
         }
         self.column = column;
         if let Some(content) = &self.content {
@@ -1120,22 +1161,55 @@ impl BracketPairsTree {
         }
     }
 
-    /// `flushQueue`.
-    pub(crate) fn flush(&mut self, model: &TextModel, reg: &Registry) -> Result<(), String> {
-        let again = |edits: &[TextEdit], old: &Rc<Node>| {
-            parse(TextTokenizer::new(model, reg), edits, Some(old.clone()))
-        };
-        if !self.edits.is_empty() {
-            self.with_tokens = again(&self.edits, &self.with_tokens)?;
-            self.edits.clear();
-        }
-        if !self.edits_for_initial.is_empty() {
-            if let Some(initial) = &self.initial {
-                self.initial = Some(again(&self.edits_for_initial, initial)?);
+    fn reparse(
+        &self,
+        model: &TextModel,
+        reg: &Registry,
+        edits: &[TextEdit],
+        old: &Rc<Node>,
+    ) -> Result<Rc<Node>, String> {
+        parse(TextTokenizer::new(model, reg), edits, Some(old.clone()))
+    }
+
+    /// `flushQueue` for the tree that is shown. While the initial tree is shown, the edits queued for the tree
+    /// with tokens stay queued: colours and bracket matching read the initial tree, and absorbing every batch of
+    /// new tokens into the other tree on each decorations read rescans the tokenized region for a tree nobody
+    /// looks at. Those edits are absorbed when the tokenization completes and the shown tree becomes the tree
+    /// with tokens, or when a query asks for that tree itself (`flush_with_tokens`).
+    pub(crate) fn flush_shown(&mut self, model: &TextModel, reg: &Registry) -> Result<(), String> {
+        if self.initial.is_some() {
+            if !self.edits_for_initial.is_empty() {
+                let initial = self.initial.as_ref().expect("the initial tree is shown");
+                let reparsed = self.reparse(model, reg, &self.edits_for_initial, initial)?;
+                self.initial = Some(reparsed);
+                self.edits_for_initial.clear();
             }
+        } else {
             self.edits_for_initial.clear();
+            self.flush_with_tokens(model, reg)?;
         }
         Ok(())
+    }
+
+    /// `flushQueue` for the tree with tokens, for a query that reads it rather than the tree that is shown.
+    pub(crate) fn flush_with_tokens(
+        &mut self,
+        model: &TextModel,
+        reg: &Registry,
+    ) -> Result<(), String> {
+        if !self.edits.is_empty() {
+            let reparsed = self.reparse(model, reg, &self.edits, &self.with_tokens)?;
+            self.with_tokens = reparsed;
+            self.edits.clear();
+        }
+        Ok(())
+    }
+
+    /// The initial tree is shown no longer: the tree with tokens is the shown tree from now on. Answers whether
+    /// the initial tree was shown.
+    pub(crate) fn show_with_tokens(&mut self) -> bool {
+        self.edits_for_initial.clear();
+        self.initial.take().is_some()
     }
 
     /// The tree that is shown.
@@ -1223,6 +1297,35 @@ mod tests {
             assert_eq!(got.length, fresh.length, "step {step}");
             assert_eq!(pairs(&got), pairs(&fresh), "step {step}");
         }
+    }
+
+    /// While the initial tree is shown, reading it leaves the edits of the tree with tokens queued; only a query
+    /// for that tree absorbs them.
+    #[test]
+    fn the_shown_tree_does_not_flush_the_tree_with_tokens() {
+        let reg = bundled_registry();
+        let mut model = TextModel::new(&"f(a);\n".repeat(20));
+        model.set_language_id("javascript");
+        model.tokenize_live();
+        model.request_brackets();
+        let tree = model.bracket_pairs(&reg).unwrap().unwrap();
+        assert!(tree.initial.is_some() && tree.edits.is_empty());
+
+        // New tokens queue edits for the tree with tokens alone.
+        model.force_tokenization(&reg, 5).unwrap();
+        let tree = model.bracket_pairs(&reg).unwrap().unwrap();
+        assert!(!tree.edits.is_empty() && tree.edits_for_initial.is_empty());
+
+        // A text edit queues for both; reading the shown tree absorbs only its own.
+        let at = Position::new(1, 1);
+        model
+            .apply_edits(&[Edit::new(Range::new(at, at), "(")], false, &[])
+            .unwrap();
+        let tree = model.bracket_pairs(&reg).unwrap().unwrap();
+        assert!(!tree.edits.is_empty() && tree.edits_for_initial.is_empty());
+
+        let tree = model.bracket_pairs_with_tokens(&reg).unwrap().unwrap();
+        assert!(tree.edits.is_empty());
     }
 
     #[test]

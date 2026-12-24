@@ -380,6 +380,9 @@ impl Trie {
 
 /// Monaco's `TokenTheme`: the rules of a theme resolved into a trie, with its colour map.
 pub struct TokenTheme {
+    /// Which theme this is, for caches of encoded tokens: two themes may give one token type different metadata,
+    /// and a theme's metadata never changes once it is made.
+    id: u64,
     color_map: Vec<Option<Color>>,
     root: Trie,
     /// Metadata without the language bits, by token type.
@@ -426,11 +429,18 @@ impl TokenTheme {
             let background = color_map.get_id(rule.background.as_deref())?;
             root.insert(&rule.token, rule.font_style, foreground, background);
         }
+        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Ok(TokenTheme {
+            id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             color_map: color_map.id_to_color,
             root,
             cache: RefCell::new(HashMap::new()),
         })
+    }
+
+    /// Which theme this is, for caches keyed by theme.
+    pub(crate) fn id(&self) -> u64 {
+        self.id
     }
 
     /// `getColorMap`: the colours by id, with no colour at 0.

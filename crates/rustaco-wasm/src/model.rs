@@ -543,6 +543,12 @@ impl RustacoModel {
             .map_err(js_error)
     }
 
+    /// How many times a line has got new tokens, for the editor's render cache.
+    #[wasm_bindgen(js_name = tokenEpoch)]
+    pub fn token_epoch(&self) -> f64 {
+        self.model.borrow().token_epoch() as f64
+    }
+
     /// The encoded tokens of a line as they are now, for drawing it.
     #[wasm_bindgen(js_name = currentEncodedLineTokens)]
     pub fn current_encoded_line_tokens(&self, line: usize) -> Vec<u32> {

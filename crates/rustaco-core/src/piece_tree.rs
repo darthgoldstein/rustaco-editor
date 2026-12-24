@@ -1875,10 +1875,10 @@ impl PieceTree {
     }
 
     /// `getLineRawContent(lineNumber, endOffset)`.
-    fn get_line_raw_content(&self, line_number: i64, end_offset: i64) -> Vec<u16> {
+    fn get_line_raw_content(&self, line_number: i64, end_offset: i64, ret: &mut Vec<u16>) {
         let mut line_number = line_number;
         let mut x = self.root;
-        let mut ret: Vec<u16> = Vec::new();
+        ret.clear();
         if let Some(cache) = self.cache_get2(line_number) {
             x = cache.node;
             let piece = self.nodes[x].piece;
@@ -1887,15 +1887,18 @@ impl PieceTree {
             let buffer = &self.buffers[piece.buffer_index].buffer;
             let start_offset = self.offset_in_buffer(piece.buffer_index, piece.start);
             if cache.node_start_line_number + piece.line_feed_cnt == line_number {
-                ret = buffer[(start_offset + prev_accumulated) as usize
-                    ..(start_offset + piece.length) as usize]
-                    .to_vec();
+                ret.extend_from_slice(
+                    &buffer[(start_offset + prev_accumulated) as usize
+                        ..(start_offset + piece.length) as usize],
+                );
             } else {
                 let accumulated =
                     self.get_accumulated_value(x, line_number - cache.node_start_line_number);
-                return buffer[(start_offset + prev_accumulated) as usize
-                    ..(start_offset + accumulated - end_offset) as usize]
-                    .to_vec();
+                ret.extend_from_slice(
+                    &buffer[(start_offset + prev_accumulated) as usize
+                        ..(start_offset + accumulated - end_offset) as usize],
+                );
+                return;
             }
         } else {
             let mut node_start_offset = 0;
@@ -1918,18 +1921,21 @@ impl PieceTree {
                         node_start_line_number: original_line_number
                             - (line_number - 1 - n.lf_left),
                     });
-                    return buffer[(start_offset + prev_accumulated) as usize
-                        ..(start_offset + accumulated - end_offset) as usize]
-                        .to_vec();
+                    ret.extend_from_slice(
+                        &buffer[(start_offset + prev_accumulated) as usize
+                            ..(start_offset + accumulated - end_offset) as usize],
+                    );
+                    return;
                 } else if n.lf_left + n.piece.line_feed_cnt == line_number - 1 {
                     let prev_accumulated =
                         self.get_accumulated_value(x, line_number - n.lf_left - 2);
                     let piece = n.piece;
                     let buffer = &self.buffers[piece.buffer_index].buffer;
                     let start_offset = self.offset_in_buffer(piece.buffer_index, piece.start);
-                    ret = buffer[(start_offset + prev_accumulated) as usize
-                        ..(start_offset + piece.length) as usize]
-                        .to_vec();
+                    ret.extend_from_slice(
+                        &buffer[(start_offset + prev_accumulated) as usize
+                            ..(start_offset + piece.length) as usize],
+                    );
                     break;
                 } else {
                     line_number -= n.lf_left + n.piece.line_feed_cnt;
@@ -1951,7 +1957,7 @@ impl PieceTree {
                     &buffer
                         [start_offset as usize..(start_offset + accumulated - end_offset) as usize],
                 );
-                return ret;
+                return;
             } else {
                 let start_offset = self.offset_in_buffer(piece.buffer_index, piece.start);
                 ret.extend_from_slice(
@@ -1960,7 +1966,6 @@ impl PieceTree {
             }
             x = self.next(x);
         }
-        ret
     }
 
     /// `getLineContent(lineNumber)`, answered from `_lastVisitedLine` when it holds the line.
@@ -1969,15 +1974,24 @@ impl PieceTree {
             return self.last_visited.borrow().1.clone();
         }
         self.last_visited.borrow_mut().0 = line_number;
-        let value = if line_number == self.line_cnt {
-            self.get_line_raw_content(line_number, 0)
-        } else if self.eol_normalized {
-            self.get_line_raw_content(line_number, self.eol_length())
-        } else {
-            strip_trailing_break(self.get_line_raw_content(line_number, 0))
-        };
+        let mut value = Vec::new();
+        self.get_line_content_into(line_number, &mut value);
         self.last_visited.borrow_mut().1 = value.clone();
         value
+    }
+
+    /// The content of a line, as `get_line_content` answers it, written into a buffer the caller reuses for the
+    /// next line. A scan of a whole file then allocates once, for its longest line, instead of once per line. The
+    /// `_lastVisitedLine` cache is left as it is.
+    pub fn get_line_content_into(&self, line_number: i64, out: &mut Vec<u16>) {
+        if line_number == self.line_cnt {
+            self.get_line_raw_content(line_number, 0, out);
+        } else if self.eol_normalized {
+            self.get_line_raw_content(line_number, self.eol_length(), out);
+        } else {
+            self.get_line_raw_content(line_number, 0, out);
+            strip_trailing_break(out);
+        }
     }
 
     /// `getLineCharCode(lineNumber, index)` with a 0-based index. Out-of-range reads give 0.
@@ -2032,13 +2046,12 @@ impl PieceTree {
 }
 
 /// `text.replace(/(\r\n|\r|\n)$/, '')`.
-fn strip_trailing_break(mut text: Vec<u16>) -> Vec<u16> {
+fn strip_trailing_break(text: &mut Vec<u16>) {
     if text.len() >= 2 && text[text.len() - 2] == CR && text[text.len() - 1] == LF {
         text.truncate(text.len() - 2);
     } else if matches!(text.last(), Some(&CR) | Some(&LF)) {
         text.pop();
     }
-    text
 }
 
 /// Compares two cursors in document order, for tests and assertions.

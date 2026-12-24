@@ -1910,6 +1910,8 @@ fn find_bracket(lexer: &Lexer, matched: &[u16]) -> Option<(String, i8)> {
 
 /// The Monarch languages of one registry: definitions compiled on first use, and the names that resolve to them.
 pub struct Registry {
+    /// Which registry this is, for caches of encoded tokens: the language numbers are this registry's.
+    id: u64,
     definitions: HashMap<String, Value>,
     /// Each language's `conf` object, for languages with or without a tokenizer (`LanguageConfigurationRegistry`).
     confs: HashMap<String, Value>,
@@ -1917,6 +1919,9 @@ pub struct Registry {
     registered: std::collections::HashSet<String>,
     /// The registered language ids in registration order, which is what `LanguageIdCodec` numbers them by.
     order: Vec<String>,
+    /// The `LanguageIdCodec` number of each registered language id but `plaintext`, which is 1. Encoding a token
+    /// asks for this per token, so it is a map rather than a scan of `order`.
+    encoded_ids: HashMap<String, u32>,
     /// Lower-cased alias to language id (`_lowercaseNameMap`).
     names: HashMap<String, String>,
     /// MIME type to language id (`_mimeTypesMap`).
@@ -2010,16 +2015,22 @@ impl Registry {
             "json" => 1,
             _ => 2,
         });
+        for (index, id) in reg.order.iter().filter(|id| *id != "plaintext").enumerate() {
+            reg.encoded_ids.entry(id.clone()).or_insert(index as u32 + 2);
+        }
         Ok(reg)
     }
 
     /// A registry with no languages, for a lexer that never enters another one.
     pub fn empty() -> Registry {
+        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Registry {
+            id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             definitions: HashMap::new(),
             confs: HashMap::new(),
             registered: Default::default(),
             order: Vec::new(),
+            encoded_ids: HashMap::new(),
             names: HashMap::new(),
             mimes: HashMap::new(),
             associations: Associations::default(),
@@ -2027,6 +2038,11 @@ impl Registry {
             supports: RefCell::new(HashMap::new()),
             bracket_keys: RefCell::new(HashMap::new()),
         }
+    }
+
+    /// Which registry this is, for caches keyed by registry.
+    pub(crate) fn id(&self) -> u64 {
+        self.id
     }
 
     /// The `conf` object of a language (`LanguageConfigurationRegistry`), or `None` when it has none.
@@ -2142,11 +2158,7 @@ impl Registry {
         if language_id == "plaintext" {
             return 1;
         }
-        self.order
-            .iter()
-            .filter(|id| *id != "plaintext")
-            .position(|id| id == language_id)
-            .map_or(0, |i| i as u32 + 2)
+        self.encoded_ids.get(language_id).copied().unwrap_or(0)
     }
 
     /// `LanguageIdCodec.decodeLanguageId`.

@@ -222,7 +222,7 @@ impl TextModel {
     /// The background tokenization has completed.
     pub(crate) fn bracket_tokens_completed(&mut self) {
         let showed_initial = match &mut self.brackets.tree {
-            Some(tree) => tree.initial.take().is_some(),
+            Some(tree) => tree.show_with_tokens(),
             None => self.brackets.exists,
         };
         if showed_initial {
@@ -233,7 +233,7 @@ impl TextModel {
     /// The tokens are taken as complete from now on, which is no event.
     pub(crate) fn assume_bracket_tokens_completed(&mut self) {
         if let Some(tree) = &mut self.brackets.tree {
-            tree.initial = None;
+            tree.show_with_tokens();
         }
     }
 
@@ -250,10 +250,27 @@ impl TextModel {
         self.update_bracket_tree();
     }
 
-    /// The tree with the last changes, or `None` when there is none.
+    /// The tree with the last changes to the tree that is shown, or `None` when there is none. While the initial
+    /// tree is shown and the tokens are still coming, the tree with tokens is left with its edits queued.
     pub(crate) fn bracket_pairs(
         &mut self,
         reg: &Registry,
+    ) -> Result<Option<&BracketPairsTree>, String> {
+        self.bracket_pairs_flushed(reg, false)
+    }
+
+    /// The tree with the last changes absorbed into the tree with tokens, for a query that reads that tree.
+    pub(crate) fn bracket_pairs_with_tokens(
+        &mut self,
+        reg: &Registry,
+    ) -> Result<Option<&BracketPairsTree>, String> {
+        self.bracket_pairs_flushed(reg, true)
+    }
+
+    fn bracket_pairs_flushed(
+        &mut self,
+        reg: &Registry,
+        with_tokens: bool,
     ) -> Result<Option<&BracketPairsTree>, String> {
         if !self.brackets.exists {
             return Ok(None);
@@ -261,7 +278,11 @@ impl TextModel {
         self.finish_assumed_tokens(reg).map_err(|e| e.to_string())?;
         let tree = match self.brackets.tree.take() {
             Some(mut tree) => {
-                let result = tree.flush(self, reg);
+                let result = if with_tokens {
+                    tree.flush_with_tokens(self, reg)
+                } else {
+                    tree.flush_shown(self, reg)
+                };
                 self.brackets.tree = Some(tree);
                 result?;
                 return Ok(self.brackets.tree.as_ref());

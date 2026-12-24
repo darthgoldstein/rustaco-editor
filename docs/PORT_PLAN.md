@@ -541,6 +541,30 @@ divergences.
    `BareFontInfo` and `EditorZoom` are not exported as Monaco's classes (`getFontInfo` returns a plain
    object); diff/multi-diff editors and `createWebWorker` throw or return empty, deferred to
    milestone 8.
+   Performance, measured (`tests/bench/RESULTS.md`, 50,000-line JavaScript document, 5 reps, medians;
+   before is the milestone 6 run, after is `muse/large-file-perf` at `056ffa8`): the large-file fixes
+   (brackets scanned directly instead of through the bracket regex; the bracket-tree flush split so
+   reading the shown tree no longer flushes the tree with tokens while the initial tree is shown;
+   post-edit renders coalesced into one shared frame with encoded tokens cached per line; token-store
+   allocations dropped on the typing path; the tokenization a multi-character type forces bounded to
+   the lines typing reaches in large documents, with whole-document tokenization kept for documents of
+   at most 16K units) moved initial render from 845.9 ms to 215.4 ms (Monaco 190.6 ms in the after
+   run, 193.2 ms before), typing busy per keystroke from 47.12 ms to 36.83 ms median and 56.71 ms to
+   44.83 ms p95 (Monaco 15.14 ms and 64.46 ms after), and keydown-to-painted from 35.1 ms to 28.3 ms
+   median and 39.5 ms to 33.0 ms p95 (Monaco 24.9 ms and 60.2 ms after); module/WASM load stayed
+   104.5 ms against Monaco's 344.3 ms. Scroll did not improve: sync `setScrollTop` is 4.80 ms median
+   and 8.51 ms p95 per 400px step (4.70 ms and 6.86 ms before) against Monaco's 0.20 ms and 0.60 ms,
+   while frame-interval p95 (24.24 ms against 80.21 ms), frames over 33 ms (0 against 41) and
+   main-thread busy per step (17.60 ms against 33.57 ms) remain better than Monaco's; the sync
+   keydown+input handler is likewise still slower (8.40 ms median against 3.55 ms), and DOM nodes in
+   the editor subtree rose from 547 to 683 against Monaco's 392 at the same 37 rendered `.view-line`
+   elements. An adaptive background-tokenization batch (scheduling time-box) was tried and reverted:
+   smaller `tokenizeSome` batches split the token-change notification into more
+   `onDidChangeDecorations` events, so the batch size is observable in the event stream and the fixed
+   twenty-line batch stays until the event granularity can be preserved. Remaining performance gaps,
+   recorded: tokenization still runs on the main thread where Monaco's runs in its editor worker
+   (worker tokenization not done), which is behind the typing-busy and sync scroll/handler costs
+   above; and the pixel gate above (0 of 11 pixel-exact) is unchanged by these fixes.
 7. **Contrib features**, one at a time, in the order of their usage: find and replace, folding, suggest,
    hover, code actions, rename, formatting, and the rest of `esm/vs/editor/contrib`. Gates: per-feature
    cases and event traces identical.

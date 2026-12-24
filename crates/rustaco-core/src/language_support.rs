@@ -26,6 +26,8 @@ pub(crate) fn lower(text: &[u16]) -> Vec<u16> {
 
 /// The language support of one language id. A language with no configuration has the support of an empty one.
 pub(crate) struct LanguageSupport {
+    /// The language id this support was built for.
+    pub id: String,
     pub enter: Option<EnterSupport>,
     pub indent: Option<IndentRules>,
     /// The pattern of every bracket of `bracketsNew`.
@@ -48,6 +50,7 @@ impl LanguageSupport {
         let empty = Value::Object(Default::default());
         let conf = reg.conf(language).unwrap_or(&empty);
         let support = Rc::new(LanguageSupport {
+            id: language.to_string(),
             enter: EnterSupport::from_conf(conf)?,
             indent: IndentRules::from_conf(conf)?,
             brackets: bracket_regex(conf)?,

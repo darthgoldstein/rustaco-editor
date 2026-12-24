@@ -10,6 +10,7 @@
 //! Monaco's typing code asks (`has_accurate_tokens`, `is_cheap_to_tokenize`) first calls `assume_background_complete`,
 //! which stands for the state Monaco reaches when it is left alone.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ops::Range as IndexRange;
 use std::rc::Rc;
@@ -28,7 +29,7 @@ const LARGE_FILE_SIZE: usize = 20 * 1024 * 1024;
 const LARGE_FILE_LINES: usize = 300_000;
 
 /// The tokens of a line as the store keeps them.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct LineTokenList {
     pub tokens: Vec<Token>,
     /// The end of the last token, which is the line's length.
@@ -42,6 +43,23 @@ pub(crate) struct LineTokenList {
     /// The tokens that look like the one before them, and are still apart from it in Monaco: an embedded
     /// region began or ended there, an edit has joined two lines there, or has deleted what was between them.
     pub seams: Vec<usize>,
+    /// The encoded tokens of this line under one theme and registry, for the renderer, which asks for the same
+    /// lines on every frame. A new list for the line, as an edit or a tokenization makes, starts without one.
+    encoded_cache: RefCell<Option<(u64, u64, u32, LineTokens)>>,
+}
+
+impl Clone for LineTokenList {
+    fn clone(&self) -> LineTokenList {
+        LineTokenList {
+            tokens: self.tokens.clone(),
+            len: self.len,
+            unbalanced: self.unbalanced.clone(),
+            blank: self.blank,
+            seams: self.seams.clone(),
+            // The clone may be edited into another line's tokens, as `insert` does.
+            encoded_cache: RefCell::new(None),
+        }
+    }
 }
 
 impl LineTokenList {
@@ -55,27 +73,25 @@ impl LineTokenList {
         if self.blank || new.blank {
             return self.blank && new.blank;
         }
-        self.len == new.len && self.runs() == new.runs()
+        self.len == new.len && self.runs().eq(new.runs())
     }
 
     /// The tokens as the encoded collector leaves them: neighbouring tokens of equal metadata and language
-    /// joined, unless a seam keeps them apart.
-    fn runs(&self) -> Vec<(usize, u32, &str)> {
-        let mut runs: Vec<(usize, u32, &str)> = Vec::new();
-        for (i, t) in self.tokens.iter().enumerate() {
+    /// joined, unless a seam keeps them apart. An iterator, so comparing two lines allocates nothing.
+    fn runs(&self) -> impl Iterator<Item = (usize, u32, &str)> {
+        let mut last: Option<(u32, &str)> = None;
+        self.tokens.iter().enumerate().filter_map(move |(i, t)| {
             let mut meta = token_theme::metadata(&t.token_type);
             if self.balanced_at(i) {
                 meta |= BALANCED_BRACKETS_MASK;
             }
             let look = (meta, t.language.as_str());
-            if !self.seams.contains(&i)
-                && runs.last().is_some_and(|last| (last.1, last.2) == look)
-            {
-                continue;
+            if !self.seams.contains(&i) && last == Some(look) {
+                return None;
             }
-            runs.push((t.offset, look.0, look.1));
-        }
-        runs
+            last = Some(look);
+            Some((t.offset, look.0, look.1))
+        })
     }
 
     /// The encoded tokens of the line (`getLineTokens`), under `theme`. `model_language` is the encoded id of
@@ -83,6 +99,11 @@ impl LineTokenList {
     fn encoded(&self, reg: &Registry, theme: &TokenTheme, model_language: u32) -> LineTokens {
         if self.blank || self.tokens.is_empty() {
             return LineTokens::default_for_language(self.len, model_language);
+        }
+        if let Some((theme_id, registry_id, language, encoded)) = &*self.encoded_cache.borrow() {
+            if *theme_id == theme.id() && *registry_id == reg.id() && *language == model_language {
+                return encoded.clone();
+            }
         }
         let mut out: Vec<u32> = Vec::new();
         let mut last_metadata: Option<u32> = None;
@@ -100,7 +121,10 @@ impl LineTokenList {
             out.push(t.offset as u32);
             out.push(metadata);
         }
-        LineTokens::from_start_offsets(out, self.len)
+        let encoded = LineTokens::from_start_offsets(out, self.len);
+        *self.encoded_cache.borrow_mut() =
+            Some((theme.id(), reg.id(), model_language, encoded.clone()));
+        encoded
     }
 }
 
@@ -253,10 +277,20 @@ impl ModelTokens {
         // the new state equals it, the lines after it are still right.
         let old_count = last - first + 1;
         let end_state = self.entries[last].end_state.take();
-        let mut replacement = vec![Entry::default(); eol_count + 1];
-        replacement[0].tokens = tokens;
-        replacement[eol_count].end_state = end_state;
-        self.entries.splice(first..=last, replacement);
+        if eol_count + 1 == old_count {
+            // The line count is unchanged, as for a keystroke: the entries are replaced where they stand instead
+            // of splicing, which would move every entry after the edit in a large file.
+            for entry in &mut self.entries[first..=last] {
+                *entry = Entry::default();
+            }
+            self.entries[first].tokens = tokens;
+            self.entries[last].end_state = end_state;
+        } else {
+            let mut replacement = vec![Entry::default(); eol_count + 1];
+            replacement[0].tokens = tokens;
+            replacement[eol_count].end_state = end_state;
+            self.entries.splice(first..=last, replacement);
+        }
         self.invalidate_and_resize(first, last + 1, eol_count + 1, old_count);
     }
 
@@ -274,6 +308,10 @@ impl ModelTokens {
             start,
             end: start + new_length,
         };
+        if self.invalid.is_empty() {
+            self.invalid.push(merged);
+            return;
+        }
         let mut out = Vec::with_capacity(self.invalid.len() + 1);
         let mut after = Vec::new();
         for r in self.invalid.drain(..) {
@@ -383,6 +421,7 @@ fn delete(line: Option<Rc<LineTokenList>>, from: usize, to: usize) -> Option<Rc<
         len: line.len.saturating_sub(delta),
         unbalanced,
         seams,
+        encoded_cache: RefCell::new(None),
     }))
 }
 
@@ -421,6 +460,7 @@ fn append(
         unbalanced,
         blank: false,
         seams,
+        encoded_cache: RefCell::new(None),
     }))
 }
 
@@ -442,6 +482,21 @@ fn insert(line: Option<Rc<LineTokenList>>, at: usize, length: usize) -> Option<R
 }
 
 impl TextModel {
+    /// How many times a line has got new tokens, for a renderer that caches what it drew: it changes whenever
+    /// the encoded tokens of some line may have changed without the text changing.
+    pub fn token_epoch(&self) -> u64 {
+        self.tokens.epoch
+    }
+
+    /// The first line (1-based) whose tokens are not accurate, or `None` when every line's are. A model whose
+    /// token store was never made has no accurate line.
+    pub(crate) fn first_invalid_line(&self) -> Option<usize> {
+        if self.tokens.entries.is_empty() {
+            return Some(1);
+        }
+        self.tokens.first_invalid().map(|index| index + 1)
+    }
+
     /// Monaco's `getLanguageId()`.
     pub fn language_id(&self) -> &str {
         &self.tokens.language_id
@@ -529,7 +584,7 @@ impl TextModel {
             )));
         }
         self.force_tokenization(reg, line)?;
-        let len = self.line_content_units(line).map_or(0, |t| t.len());
+        let len = self.line_max_column(line).map_or(0, |c| c - 1);
         let model_language = reg.encode_language_id(&self.tokens.language_id);
         Ok(match self.tokens.current(line - 1) {
             Some(list) => list.encoded(reg, theme, model_language),
@@ -545,7 +600,7 @@ impl TextModel {
         line: usize,
         theme: &TokenTheme,
     ) -> LineTokens {
-        let len = self.line_content_units(line).map_or(0, |t| t.len());
+        let len = self.line_max_column(line).map_or(0, |c| c - 1);
         let model_language = reg.encode_language_id(&self.tokens.language_id);
         match self.tokens.current(line - 1) {
             Some(list) => list.encoded(reg, theme, model_language),
@@ -584,9 +639,11 @@ impl TextModel {
 
     /// `ContiguousTokensStore.setTokens`, for a 0-based line.
     fn set_line_tokens(&mut self, index: usize, list: LineTokenList, changes: &mut Changes) {
-        let old = self.tokens.entries[index]
-            .tokens
-            .replace(Rc::new(list.clone()));
+        // The list moves into its `Rc`; the comparison below reads it through the `Rc` instead of a deep clone.
+        // It stays lazy: `Changes::add` only asks when the line is not part of the run before it, and a line
+        // with no tokens before compares nothing.
+        let list = Rc::new(list);
+        let old = self.tokens.entries[index].tokens.replace(list.clone());
         changes.add(index, || old.is_some_and(|old| old.same(&list)));
         self.tokens.has_tokens = true;
         self.tokens.epoch += 1;
@@ -748,6 +805,7 @@ impl TextModel {
                         len: text.len(),
                         unbalanced,
                         seams,
+                        encoded_cache: RefCell::new(None),
                     },
                     end,
                 )
@@ -763,6 +821,7 @@ impl TextModel {
                     unbalanced: vec![0],
                     blank: text.is_empty(),
                     seams: Vec::new(),
+                    encoded_cache: RefCell::new(None),
                 },
                 state.clone(),
             ),
