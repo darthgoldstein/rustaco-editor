@@ -1435,6 +1435,18 @@ fn is_space(c: u32) -> bool {
 /// character never maps to an ASCII one. Unicode: the lowercase single character (an approximation, see the
 /// module note).
 fn canonicalize(c: u32, flags: Flags) -> u32 {
+    // ASCII fast path: canonicalize is called per character during
+    // ignore-case matching, and the Unicode case tables dominate
+    // tokenization of large ASCII files without it.
+    if c < 128 {
+        return if flags.unicode {
+            if (65..=90).contains(&c) { c + 32 } else { c }
+        } else if (97..=122).contains(&c) {
+            c - 32
+        } else {
+            c
+        };
+    }
     let Some(ch) = char::from_u32(c) else {
         return c;
     };

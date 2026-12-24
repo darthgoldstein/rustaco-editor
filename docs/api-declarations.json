@@ -207,13 +207,13 @@
    "path": "editor.create",
    "kind": "function",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.onDidCreateEditor",
    "kind": "function",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.onDidCreateDiffEditor",
@@ -225,7 +225,7 @@
    "path": "editor.getEditors",
    "kind": "function",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.getDiffEditors",
@@ -255,13 +255,13 @@
    "path": "editor.addCommand",
    "kind": "function",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.addEditorAction",
    "kind": "function",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IKeybindingRule",
@@ -273,13 +273,13 @@
    "path": "editor.addKeybindingRule",
    "kind": "function",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.addKeybindingRules",
    "kind": "function",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.createModel",
@@ -399,7 +399,7 @@
    "path": "editor.registerCommand",
    "kind": "function",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.ILinkOpener",
@@ -411,7 +411,7 @@
    "path": "editor.registerLinkOpener",
    "kind": "function",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.ICodeEditorOpener",
@@ -423,7 +423,7 @@
    "path": "editor.registerEditorOpener",
    "kind": "function",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.BuiltinTheme",
@@ -569,7 +569,7 @@
    "path": "editor.ScrollbarVisibility",
    "kind": "enum",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.ThemeColor",
@@ -600,13 +600,13 @@
    "path": "editor.OverviewRulerLane",
    "kind": "enum",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.GlyphMarginLane",
    "kind": "enum",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IGlyphMarginLanesModel",
@@ -618,13 +618,13 @@
    "path": "editor.MinimapPosition",
    "kind": "enum",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.MinimapSectionHeaderStyle",
    "kind": "enum",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IDecorationOptions",
@@ -664,7 +664,7 @@
    "path": "editor.TextDirection",
    "kind": "enum",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.InjectedTextOptions",
@@ -676,7 +676,7 @@
    "path": "editor.InjectedTextCursorStops",
    "kind": "enum",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IModelDeltaDecoration",
@@ -736,7 +736,7 @@
    "path": "editor.TextModelResolvedOptions",
    "kind": "class",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.BracketPairColorizationOptions",
@@ -755,7 +755,7 @@
    "path": "editor.FindMatch",
    "kind": "class",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.TrackedRangeStickiness",
@@ -781,7 +781,7 @@
    "path": "editor.PositionAffinity",
    "kind": "enum",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IChange",
@@ -902,7 +902,7 @@
    "path": "editor.ScrollType",
    "kind": "enum",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IEditor",
@@ -926,7 +926,7 @@
    "path": "editor.EditorType",
    "kind": "const",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IModelLanguageChangedEvent",
@@ -979,7 +979,7 @@
    "path": "editor.CursorChangeReason",
    "kind": "enum",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.ICursorPositionChangedEvent",
@@ -997,7 +997,7 @@
    "path": "editor.AccessibilitySupport",
    "kind": "enum",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.EditorAutoClosingStrategy",
@@ -1021,7 +1021,7 @@
    "path": "editor.EditorAutoIndentStrategy",
    "kind": "enum",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IEditorOptions",
@@ -1051,7 +1051,7 @@
    "path": "editor.ConfigurationChangedEvent",
    "kind": "class",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IComputedEditorOptions",
@@ -1069,7 +1069,7 @@
    "path": "editor.ApplyUpdateResult",
    "kind": "class",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IEditorCommentsOptions",
@@ -1081,13 +1081,13 @@
    "path": "editor.TextEditorCursorBlinkingStyle",
    "kind": "enum",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.TextEditorCursorStyle",
    "kind": "enum",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IEditorFindOptions",
@@ -1129,7 +1129,7 @@
    "path": "editor.RenderMinimap",
    "kind": "enum",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.EditorLayoutInfo",
@@ -1147,7 +1147,7 @@
    "path": "editor.ShowLightbulbIconMode",
    "kind": "enum",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IEditorLightbulbOptions",
@@ -1213,7 +1213,7 @@
    "path": "editor.RenderLineNumbersType",
    "kind": "enum",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.InternalEditorRenderLineNumbersOptions",
@@ -1291,7 +1291,7 @@
    "path": "editor.WrappingIndent",
    "kind": "enum",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.EditorWrappingInfo",
@@ -1315,13 +1315,13 @@
    "path": "editor.EditorOption",
    "kind": "enum",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.EditorOptions",
    "kind": "const",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.EditorOptionsType",
@@ -1375,7 +1375,7 @@
    "path": "editor.ContentWidgetPositionPreference",
    "kind": "enum",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IContentWidgetPosition",
@@ -1399,7 +1399,7 @@
    "path": "editor.OverlayWidgetPositionPreference",
    "kind": "enum",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IOverlayWidgetPositionCoordinates",
@@ -1435,7 +1435,7 @@
    "path": "editor.MouseTargetType",
    "kind": "enum",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IBaseMouseTarget",

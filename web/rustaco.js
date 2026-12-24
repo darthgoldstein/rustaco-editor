@@ -1,5 +1,6 @@
-// Browser layer for Rustaco. Rust owns the document, cursors and history;
-// this module owns the DOM, keyboard/mouse input, and the events of the editor.
+// Browser shell for Rustaco. Rust owns the document, cursors, history and
+// the DOM view (web-sys, crates/rustaco-wasm/src/view.rs); this module
+// exposes the Monaco-shaped API and orchestrates models and events.
 // The text models are in `model.js`.
 //
 // The API is shaped after Monaco's standalone editor (`monaco.editor.create`,
@@ -12,8 +13,9 @@ import { DeliveryQueue, Emitter } from './events.js';
 import { KeyCode, KeyMod } from './keys.js';
 import { flatSelections, FindMatch, modelApi, modelService, TextModelResolvedOptions, whenIdle } from './model.js';
 import { CursorEvent, OutgoingEvent, OutgoingEvents } from './outgoing.js';
-import init, { RustacoEditor as Core, languageOfMimeType, monarchTokenize } from './pkg/rustaco_wasm.js';
+import init, { RustacoEditor as Core, RustacoView, languageOfMimeType, monarchTokenize, monacoCss } from './pkg/rustaco_wasm.js';
 import { heightBeyondLastLine, RevealType, scrollTopToReveal } from './reveal.js';
+import { ApplyUpdateResult, ConfigurationChangedEvent, EditorOption, EditorOptions } from './editor-options.js';
 import { applyThemeOptions, colorize, colorizeElement, colorizeModelLine, currentThemeInfo, defineTheme, onDidChangeTheme, registerEditorContainer, setTheme } from './theme.js';
 import { Position, Range, Selection, Token, URI } from './types.js';
 
@@ -57,6 +59,32 @@ const IS_FIREFOX = navigator.userAgent.includes('Firefox');
 
 /** The last copied text and what is known about it, for clipboards that only keep the text. */
 let lastCopy = null;
+let commandCount = 0;
+let viewZoneCount = 0;
+const keybindings = new Map();
+const globalCommands = new Map();
+const globalActions = [];
+const linkOpeners = [];
+const editorOpeners = [];
+const escapeHtml = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+function keybindingFor(e) {
+  // Monaco keybinding encoding: KeyMod bits | KeyCode. Approximate mapping
+  // for the common chords; full keybinding service is recorded in PORT_PLAN.
+  const code = e.code || '';
+  let keyCode = 0;
+  if (/^Key[A-Z]$/.test(code)) keyCode = 31 + (code.charCodeAt(3) - 65);
+  else if (/^Digit[0-9]$/.test(code)) keyCode = 21 + Number(code[5]);
+  else if (code === 'Slash') keyCode = 85;
+  else if (code === 'Enter') keyCode = 3;
+  else if (code === 'Escape') keyCode = 9;
+  else if (code === 'Tab') keyCode = 2;
+  if (!keyCode) return null;
+  let binding = keyCode;
+  if (e.ctrl || e.meta) binding |= 2048;
+  if (e.shift) binding |= 1024;
+  if (e.alt) binding |= 512;
+  return keybindings.get(binding) ?? null;
+}
 
 /** What the editor that copied `text` noted about it, or null. */
 function clipboardMetadata(data, text) {
@@ -94,11 +122,17 @@ export class StandaloneEditor {
   #core;
   #root;
   #scroller;
-  #content;
-  #linesEl;
-  #overlay;
   #input;
-  #lineEls = [];
+  #rustView = null;
+  #themeInfo = null;
+  #tabSize = 4;
+  #commands = new Map();
+  #actions = new Map();
+  #contributions = new Map();
+  #viewZones = new Map();
+  #contentWidgets = new Map();
+  #overlayWidgets = new Map();
+  #glyphMarginWidgets = new Map();
   #options;
   #id = ++editorCount;
   #model = null;
@@ -125,6 +159,7 @@ export class StandaloneEditor {
   #emitters = Object.fromEntries([
     'content', 'language', 'languageConfiguration', 'options', 'decorations', 'willChangeModel', 'model', 'position',
     'selection', 'attemptReadOnlyEdit', 'compositionStart', 'compositionEnd',
+    'focus', 'blur', 'mouseDown', 'mouseMove', 'mouseUp', 'contextMenu', 'scroll', 'paste', 'configuration',
   ].map((name) => [name, new Emitter({ deliveryQueue: this.#queue })]));
   #disposeEmitter = new Emitter();
   // The length of the text that the open composition has typed, or null without a composition.
@@ -135,13 +170,18 @@ export class StandaloneEditor {
   #first = 0;
   #last = -1;
   #scrollPending = false;
+  #decorationsCache = [];
+  #decorationsWindow = "";
+  #decorationsDirty = true;
+  #lastRenderKey = "";
+  #tokenRenderFrame = 0;
   #resizeObserver = null;
   #highlightTimer = undefined;
   #themeRegistration = null;
   #themeListener = null;
   #highlights = false;
-  static OVERSCAN = 30;
-  static SCROLL_MARGIN = 6;
+  static OVERSCAN = 5;
+  static SCROLL_MARGIN = 2;
 
   constructor(container, options = {}) {
     if (!initPromise) {
@@ -150,8 +190,17 @@ export class StandaloneEditor {
     this.#options = {
       readOnly: false,
       fontSize: 14,
-      lineHeight: 20,
-      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+      lineHeight: 0,
+      fontFamily: "Consolas, 'Courier New', monospace",
+      lineNumbers: 'on',
+      glyphMargin: true,
+      minimap: { enabled: true },
+      wordWrap: 'off',
+      renderWhitespace: 'selection',
+      cursorStyle: 'line',
+      cursorBlinking: 'blink',
+      contextmenu: true,
+      copyWithSyntaxHighlighting: true,
       tabSize: 4,
       // As in Monaco's `editor.api.js`. Elsewhere the default is `full`.
       autoIndent: 'advanced',
@@ -178,6 +227,7 @@ export class StandaloneEditor {
     this.#applyOptions();
     this.#bindEvents();
     editors.add(this);
+    for (const descriptor of globalActions) this.addAction(descriptor);
     editorAdded.fire(this);
 
     let { model } = options;
@@ -270,7 +320,7 @@ export class StandaloneEditor {
       this.#applyTabSize();
       this.#renderSelections();
     });
-    listen(model.onDidChangeDecorations, 'decorations');
+    listen(model.onDidChangeDecorations, 'decorations', () => { this.#decorationsDirty = true; this.#readDecorations(); });
     this.#modelListeners.push(model.onWillDispose(() => this.setModel(null)));
 
     this.#applyTabSize();
@@ -345,8 +395,13 @@ export class StandaloneEditor {
     /** The text that the decorations add to the lines has changed. */
     /** Background tokenization has drawn new tokens. */
     tokensChanged: () => {
-      this.#render();
-      this.#renderSelections();
+      // Background tokenization can fire many times per frame on a large
+      // file; coalesce to one forced render per animation frame.
+      if (this.#tokenRenderFrame) return;
+      this.#tokenRenderFrame = requestAnimationFrame(() => {
+        this.#tokenRenderFrame = 0;
+        if (!this.#disposed) this.#render(true);
+      });
     },
     injectedTextChanged: () => {
       this.#recoverViewport(this.hasTextFocus());
@@ -369,7 +424,7 @@ export class StandaloneEditor {
   #updateViewportStart() {
     if (!this.#model) return;
     const [first] = this.#visibleRange();
-    this.#trackViewportStart(first, this.#scroller.scrollTop - (first - 1) * this.#options.lineHeight);
+    this.#trackViewportStart(first, this.#scroller.scrollTop - (first - 1) * this.#lineHeight());
   }
 
   /** When somebody else edits the text, an editor without the focus keeps showing the same lines. */
@@ -378,7 +433,7 @@ export class StandaloneEditor {
     this.#viewportStart.isValid = false;
     if (focused || !isValid || this.#model.getAttachedEditorCount() < 2) return;
     const range = this.#model.core.getDecorationRange(id);
-    if (range) this.#scrollTo((range[0] - 1) * this.#options.lineHeight + delta);
+    if (range) this.#scrollTo((range[0] - 1) * this.#lineHeight() + delta);
   }
 
   #scrollTo(top) {
@@ -398,7 +453,7 @@ export class StandaloneEditor {
   }
 
   #visibleRange() {
-    const lineHeight = this.#options.lineHeight;
+    const lineHeight = this.#lineHeight();
     const top = this.#scroller.scrollTop;
     const count = this.#model.getLineCount();
     const first = Math.min(count, Math.floor(top / lineHeight) + 1);
@@ -515,7 +570,10 @@ export class StandaloneEditor {
 
   deltaDecorations(oldIds, decorations) {
     if (!this.#model || (oldIds.length === 0 && decorations.length === 0)) return [];
-    return this.#model.deltaDecorations(oldIds, decorations, this.#id);
+    const ids = this.#model.deltaDecorations(oldIds, decorations, this.#id);
+    this.#decorationsDirty = true;
+    this.#readDecorations();
+    return ids;
   }
 
   changeDecorations(callback) {
@@ -739,10 +797,16 @@ export class StandaloneEditor {
     applyThemeOptions(options);
     this.#applyOptions();
     if (changed.some((name) => !NOT_EDITOR_OPTIONS.has(name))) this.#core.configurationChanged();
+    this.#emitters.configuration.fire(new ConfigurationChangedEvent(
+      changed.map((name) => EditorOption[name]).filter((id) => id !== undefined)));
     this.#syncWindow(true);
   }
 
   getOption(name) {
+    if (typeof name === 'number') {
+      const optionName = EditorOption[name];
+      return optionName ? this.#options[optionName] : undefined;
+    }
     return this.#options[name];
   }
 
@@ -909,6 +973,197 @@ export class StandaloneEditor {
     return this.#disposeEmitter.event;
   }
 
+  // -- Milestone 6 API surface ------------------------------------------------
+
+  get onDidFocusEditorText() { return this.#emitters.focus.event; }
+  get onDidBlurEditorText() { return this.#emitters.blur.event; }
+  get onMouseDown() { return this.#emitters.mouseDown.event; }
+  get onMouseMove() { return this.#emitters.mouseMove.event; }
+  get onMouseUp() { return this.#emitters.mouseUp.event; }
+  get onContextMenu() { return this.#emitters.contextMenu.event; }
+  get onDidScrollChange() { return this.#emitters.scroll.event; }
+  get onDidPaste() { return this.#emitters.paste.event; }
+  get onDidChangeConfiguration() { return this.#emitters.configuration.event; }
+
+  getRawOptions() { return { ...this.#options }; }
+  getOptions() { return { get: (id) => this.getOption(id) }; }
+  getContentHeight() { return this.#contentHeight; }
+  getScrollHeight() { return this.#contentHeight; }
+  getScrollWidth() { return this.#scroller.scrollWidth; }
+  getScrollLeft() { return this.#model ? this.#scroller.scrollLeft : -1; }
+  setScrollLeft(left) {
+    if (!this.#model) return;
+    if (typeof left !== 'number') throw new Error('Invalid arguments');
+    this.#scroller.scrollLeft = left;
+  }
+  setScrollPosition(position) {
+    if (position.scrollTop !== undefined) this.setScrollTop(position.scrollTop);
+    if (position.scrollLeft !== undefined) this.setScrollLeft(position.scrollLeft);
+  }
+  getLayoutInfo() {
+    const rect = this.#root.getBoundingClientRect();
+    const lh = this.#lineHeight();
+    const glyphMarginWidth = this.#options.glyphMargin !== false ? lh : 0;
+    const lineNumbersWidth = this.#options.lineNumbers === 'off' ? 0 : 5 * (this.#options.fontSize || 14) * 0.6;
+    const decorationsWidth = (this.#options.fontSize || 14) * 0.6;
+    const minimapWidth = this.#options.minimap?.enabled !== false ? 80 : 0;
+    const contentLeft = glyphMarginWidth + lineNumbersWidth + decorationsWidth;
+    return {
+      width: rect.width, height: rect.height,
+      glyphMarginLeft: 0, glyphMarginWidth,
+      lineNumbersLeft: glyphMarginWidth, lineNumbersWidth,
+      decorationsLeft: glyphMarginWidth + lineNumbersWidth, decorationsWidth,
+      contentLeft, contentWidth: Math.max(0, rect.width - contentLeft - minimapWidth - 14),
+      minimap: { minimapLeft: rect.width - minimapWidth - 14, minimapWidth, minimapHeightIsEditorHeight: true, minimapIsSampling: false, minimapScale: 1, minimapLineHeight: 1, minimapCanvasInnerWidth: minimapWidth, minimapCanvasInnerHeight: rect.height, minimapCanvasOuterWidth: minimapWidth, minimapCanvasOuterHeight: rect.height },
+      verticalScrollbarWidth: 14, horizontalScrollbarHeight: 12,
+      overviewRuler: { top: 0, right: 0, width: 14, height: rect.height },
+    };
+  }
+  getVisibleRanges() {
+    if (!this.#model) return [];
+    const [first, last] = this.#visibleRange();
+    return [new Range(first, 1, last, this.#core.getLineMaxColumn(last))];
+  }
+  getScrolledVisiblePosition(position) {
+    const box = this.#caretBox(position.lineNumber, position.column);
+    if (!box) return null;
+    const root = this.#root.getBoundingClientRect();
+    return { top: box.top - root.top, left: box.left - root.left, height: this.#lineHeight() };
+  }
+  saveViewState() {
+    if (!this.#model) return null;
+    return {
+      cursorState: this.getSelections().map((s) => ({
+        inSelectionMode: !(s.startLineNumber === s.endLineNumber && s.startColumn === s.endColumn),
+        selectionStart: { lineNumber: s.selectionStartLineNumber, column: s.selectionStartColumn },
+        position: { lineNumber: s.positionLineNumber, column: s.positionColumn },
+      })),
+      viewState: {
+        scrollTop: this.#scroller.scrollTop, scrollLeft: this.#scroller.scrollLeft,
+        firstPosition: { lineNumber: this.#visibleRange()[0], column: 1 },
+        firstPositionDeltaTop: 0,
+      },
+      contributionsState: {},
+    };
+  }
+  restoreViewState(state) {
+    if (!state || !this.#model) return;
+    if (state.viewState) {
+      this.#scrollTo(state.viewState.scrollTop || 0);
+      this.#scroller.scrollLeft = state.viewState.scrollLeft || 0;
+    }
+    if (state.cursorState?.length) {
+      this.setSelections(state.cursorState.map((c) => new Selection(
+        c.selectionStart.lineNumber, c.selectionStart.column, c.position.lineNumber, c.position.column)));
+    }
+    this.#syncWindow(true);
+  }
+  addCommand(keybinding, handler, context) {
+    const id = `rustaco.command.${++commandCount}`;
+    this.#commands.set(id, handler);
+    if (keybinding) keybindings.set(keybinding, id);
+    return id;
+  }
+  addAction(descriptor) {
+    const action = {
+      id: descriptor.id, label: descriptor.label, alias: descriptor.alias,
+      precondition: descriptor.precondition, keybindings: descriptor.keybindings || [],
+      contextMenuGroupId: descriptor.contextMenuGroupId, contextMenuOrder: descriptor.contextMenuOrder,
+      run: (editor) => descriptor.run(editor ?? this),
+    };
+    this.#actions.set(descriptor.id, action);
+    for (const kb of action.keybindings) keybindings.set(kb, descriptor.id);
+    return { dispose: () => this.#actions.delete(descriptor.id) };
+  }
+  getAction(id) { return this.#actions.get(id) ?? null; }
+  getActions() { return [...this.#actions.values()]; }
+  getSupportedActions() { return this.getActions(); }
+  getContribution(id) { return this.#contributions.get(id) ?? null; }
+  createDecorationsCollection(decorations = []) {
+    let ids = this.deltaDecorations([], decorations);
+    const editor = this;
+    return {
+      onDidChange: editor.onDidChangeModelDecorations,
+      get length() { return ids.length; },
+      getRange(index) { return editor.#model?.getDecorationRange(ids[index]) ?? null; },
+      getRanges() { return ids.map((id) => editor.#model?.getDecorationRange(id)).filter(Boolean); },
+      has(decoration) { return ids.includes(decoration.id ?? decoration); },
+      set(newDecorations) { ids = editor.deltaDecorations(ids, newDecorations); return [...ids]; },
+      append(newDecorations) { const added = editor.deltaDecorations([], newDecorations); ids = [...ids, ...added]; return added; },
+      clear() { editor.deltaDecorations(ids, []); ids = []; },
+    };
+  }
+  changeViewZones(callback) {
+    const accessor = {
+      addZone: (zone) => { const id = ++viewZoneCount; this.#viewZones.set(id, zone); return id; },
+      removeZone: (id) => this.#viewZones.delete(id),
+      layoutZone: () => {},
+    };
+    callback(accessor);
+    this.#render();
+  }
+  addContentWidget(widget) { this.#contentWidgets.set(widget.getId(), widget); this.#layoutWidget(widget, 'content'); }
+  layoutContentWidget(widget) { this.#layoutWidget(widget, 'content'); }
+  removeContentWidget(widget) { widget.getDomNode()?.remove(); this.#contentWidgets.delete(widget.getId()); }
+  addOverlayWidget(widget) { this.#overlayWidgets.set(widget.getId(), widget); this.#layoutWidget(widget, 'overlay'); }
+  layoutOverlayWidget(widget) { this.#layoutWidget(widget, 'overlay'); }
+  removeOverlayWidget(widget) { widget.getDomNode()?.remove(); this.#overlayWidgets.delete(widget.getId()); }
+  addGlyphMarginWidget(widget) { this.#glyphMarginWidgets.set(widget.getId(), widget); this.#layoutWidget(widget, 'glyph'); }
+  layoutGlyphMarginWidget(widget) { this.#layoutWidget(widget, 'glyph'); }
+  removeGlyphMarginWidget(widget) { widget.getDomNode()?.remove(); this.#glyphMarginWidgets.delete(widget.getId()); }
+  #layoutWidget(widget, kind) {
+    const node = widget.getDomNode();
+    if (!node) return;
+    node.style.position = 'absolute';
+    node.style.zIndex = '10';
+    const position = widget.getPosition?.();
+    if (kind === 'overlay') {
+      node.style.top = '0px'; node.style.right = '0px';
+    } else if (position?.position) {
+      const box = this.#caretBox(position.position.lineNumber, position.position.column);
+      const root = this.#root.getBoundingClientRect();
+      if (box) {
+        node.style.left = `${box.left - root.left}px`;
+        node.style.top = `${box.top - root.top + this.#lineHeight()}px`;
+      }
+    }
+    if (!node.parentElement) this.#root.append(node);
+  }
+  setAriaOptions(options) {
+    if (options.ariaLabel) this.updateOptions({ ariaLabel: options.ariaLabel });
+  }
+  applyFontInfo() { this.#render(); }
+  getFontInfo() {
+    const metrics = JSON.parse(this.#rustView.remeasureFonts(
+      this.#options.fontFamily, this.#options.fontSize || 14, this.#options.letterSpacing || 0));
+    return {
+      pixelRatio: window.devicePixelRatio || 1,
+      fontFamily: this.#options.fontFamily, fontWeight: 'normal',
+      fontSize: this.#options.fontSize || 14, fontFeatureSettings: '', fontVariationSettings: '',
+      lineHeight: this.#lineHeight(), letterSpacing: this.#options.letterSpacing || 0,
+      isMonospace: metrics.isMonospace,
+      typicalHalfwidthCharacterWidth: metrics.charWidth,
+      typicalFullwidthCharacterWidth: metrics.charWidth * 2,
+      canUseHalfwidthRightwardsArrow: false,
+      spaceWidth: metrics.spaceWidth, middotWidth: metrics.charWidth,
+      wsmiddotWidth: metrics.charWidth, maxDigitWidth: metrics.digitWidth,
+      getMassagedFontFamily: () => this.#options.fontFamily,
+    };
+  }
+  writeScreenReaderContent(reason) { return undefined; }
+  render(forceRedraw) { this.#render(!!forceRedraw); }
+  handleAccessibilityHelp() { return undefined; }
+  showAccessibilityHelp() { return undefined; }
+  getTargetAtClientPoint(clientX, clientY) {
+    const pos = this.#positionFromPoint(clientX, clientY);
+    if (!pos) return null;
+    return {
+      type: pos.target === 'margin' ? enums.MouseTargetType.GUTTER_LINE_NUMBERS : enums.MouseTargetType.CONTENT_TEXT,
+      position: pos,
+      range: new Range(pos.lineNumber, pos.column, pos.lineNumber, pos.column),
+    };
+  }
+
   dispose() {
     if (this.#disposed) return;
     editors.delete(this);
@@ -923,7 +1178,7 @@ export class StandaloneEditor {
     cancelAnimationFrame(this.#frame);
     this.#disposeEmitter.dispose();
     for (const emitter of Object.values(this.#emitters)) emitter.dispose();
-    this.#root.remove();
+    this.#rustView?.dispose();
   }
 
   // -- Internals --------------------------------------------------------------
@@ -937,76 +1192,150 @@ export class StandaloneEditor {
   }
 
   #buildDom(container) {
-    const root = document.createElement('div');
-    root.className = 'rustaco-editor monaco-editor showUnused showDeprecated';
-    root.style.cssText =
-      'position:relative;overflow:hidden;width:100%;height:100%;display:flex;flex-direction:column;';
-
-    const scroller = document.createElement('div');
-    scroller.className = 'rustaco-scroller';
-    scroller.style.cssText = 'position:relative;flex:1;overflow:auto;';
-
-    const content = document.createElement('div');
-    content.className = 'rustaco-content';
-    content.style.cssText = 'position:relative;min-width:100%;';
-
-    // Height is set in #render() to the full document height; this element holds
-    // only the rendered window, offset by its top.
-    const lines = document.createElement('div');
-    lines.className = 'rustaco-lines';
-    lines.style.cssText = 'position:absolute;left:0;right:0;top:0;white-space:pre;';
-
-    const overlay = document.createElement('div');
-    overlay.className = 'rustaco-overlay';
-    overlay.style.cssText = 'position:absolute;inset:0;pointer-events:none;';
-
-    const input = document.createElement('textarea');
-    input.className = 'rustaco-input';
-    input.setAttribute('autocapitalize', 'off');
-    input.setAttribute('autocomplete', 'off');
-    input.setAttribute('autocorrect', 'off');
-    input.setAttribute('spellcheck', 'false');
-    input.setAttribute('aria-label', 'Editor content');
-    input.setAttribute('aria-multiline', 'true');
-    input.setAttribute('role', 'textbox');
-    input.style.cssText =
-      'position:absolute;top:0;left:0;width:1px;height:1px;opacity:0;padding:0;border:0;resize:none;outline:none;overflow:hidden;';
-
-    content.append(lines, overlay);
-    scroller.append(content);
-    root.append(scroller, input);
-    container.append(root);
-
-    this.#root = root;
-    this.#scroller = scroller;
-    this.#content = content;
-    this.#linesEl = lines;
-    this.#overlay = overlay;
-    this.#input = input;
-    this.#injectStyles();
+    // The DOM is Rust (web-sys); this shell only receives view events.
+    this.#rustView = new RustacoView(container, (event) => this.#onViewEvent(event));
+    this.#root = this.#rustView.getDomNode();
+    this.#input = this.#rustView.getInputNode();
+    this.#scroller = this.#root.querySelector('.monaco-scrollable-element');
   }
 
-  #injectStyles() {
-    if (document.getElementById('rustaco-styles')) return;
-    const style = document.createElement('style');
-    style.id = 'rustaco-styles';
-    style.textContent = `
-      .rustaco-line { white-space: pre; }
-      .rustaco-selection { position:absolute; background: var(--vscode-editor-selectionBackground, rgba(38,79,120,.55)); }
-      .rustaco-cursor { position:absolute; width:2px; background: var(--vscode-editorCursor-foreground, #aeafad); animation: rustaco-blink 1.06s step-end infinite; }
-      @keyframes rustaco-blink { 50% { opacity: 0; } }
-    `;
-    document.head.append(style);
-  }
-
-  /** The theme on this editor: the selector class of its base, and the editor colours. */
-  #applyTheme(info) {
-    for (const base of ['vs', 'vs-dark', 'hc-black', 'hc-light']) {
-      this.#root.classList.toggle(base, base === info.base);
+  #onViewEvent(event) {
+    switch (event.type) {
+      case 'focus':
+        this.#core.textFocused();
+        this.#emitters.focus?.fire?.();
+        return undefined;
+      case 'blur':
+        this.#core.textBlurred();
+        this.#emitters.blur?.fire?.();
+        if (this.#composedLength !== null) this.#endComposition();
+        return undefined;
+      case 'keydown':
+        this.#core.contributionsReady();
+        this.#model?.flushEvents();
+        return this.#onKeyDown(event);
+      case 'input':
+        return this.#onInput(event.text);
+      case 'compositionStart':
+        return this.#onCompositionStart();
+      case 'compositionUpdate':
+        return this.#onCompositionUpdate(event);
+      case 'compositionEnd':
+        return this.#onCompositionEnd(event);
+      case 'copy':
+        return this.#copyData();
+      case 'cut': {
+        const data = this.#copyData();
+        setTimeout(() => { if (!this.#disposed) this.trigger('keyboard', 'cut'); });
+        return data;
+      }
+      case 'paste':
+        return this.#onPaste(event);
+      case 'mousedown':
+        this.#core.contributionsReady();
+        this.#model?.flushEvents();
+        this.#emitters.mouseDown?.fire?.(this.#mouseEvent(event));
+        return this.#onMouseDown(event);
+      case 'mousemove':
+        this.#emitters.mouseMove?.fire?.(this.#mouseEvent(event));
+        return this.#onMouseMove(event);
+      case 'mouseup':
+        this.#dragAnchor = null;
+        this.#emitters.mouseUp?.fire?.(this.#mouseEvent(event));
+        return undefined;
+      case 'contextmenu': {
+        this.#emitters.contextMenu?.fire?.(this.#mouseEvent(event));
+        if (this.#options.contextmenu !== false) this.#showContextMenu(event);
+        return true;
+      }
+      case 'wheel':
+        if (event.ctrl) {
+          // Ctrl+wheel zoom (Monaco mouseWheelZoom).
+          if (this.#options.mouseWheelZoom) {
+            const delta = event.deltaY < 0 ? 1 : -1;
+            this.updateOptions({ fontSize: Math.min(100, Math.max(6, (this.#options.fontSize || 14) + delta)) });
+            return true;
+          }
+        }
+        return undefined;
+      case 'scroll':
+        this.#scrolled();
+        if (!this.#scrollPending) {
+          this.#scrollPending = true;
+          requestAnimationFrame(() => {
+            this.#scrollPending = false;
+            this.#syncWindow();
+            this.#updateViewportStart();
+          });
+        }
+        this.#emitters.scroll?.fire?.({ scrollTop: event.scrollTop, scrollLeft: event.scrollLeft });
+        return undefined;
+      case 'resize':
+        this.#syncWindow(true);
+        return undefined;
+      case 'dragover':
+        return true;
+      case 'drop': {
+        const pos = this.#positionFromPoint(event.x, event.y);
+        if (pos && event.text) {
+          this.#select(pos.lineNumber, pos.column, pos.lineNumber, pos.column);
+          this.#paste({ text: event.text, pasteOnNewLine: false, multicursorText: null, isBlock: false }, 'drop');
+        }
+        return true;
+      }
+      default:
+        return undefined;
     }
-    const colors = new Map(info.colors);
-    this.#root.style.background = colors.get('editor.background') || '';
-    this.#root.style.color = colors.get('editor.foreground') || '';
+  }
+
+  #mouseEvent(event) {
+    const pos = this.#positionFromPoint(event.x, event.y);
+    return {
+      event, target: pos ? { type: pos.target === 'margin' ? 3 : 6, position: pos, range: new Range(pos.lineNumber, pos.column, pos.lineNumber, pos.column) } : { type: 0 },
+    };
+  }
+
+  #showContextMenu(event) {
+    document.querySelector('.rustaco-context-menu')?.remove();
+    const menu = document.createElement('div');
+    menu.className = 'rustaco-context-menu monaco-menu-container';
+    menu.style.cssText = `position:fixed;left:${event.x}px;top:${event.y}px;z-index:1000;background:var(--vscode-menu-background,#252526);color:var(--vscode-menu-foreground,#ccc);border:1px solid var(--vscode-menu-border,#454545);padding:4px 0;min-width:180px;font-size:13px;`;
+    const items = [
+      ['Go to Definition', 'editor.action.revealDefinition'],
+      ['Peek Definition', 'editor.action.peekDefinition'],
+      ['Find All References', 'editor.action.goToReferences'],
+      ['Rename Symbol', 'editor.action.rename'],
+      ['Format Document', 'editor.action.formatDocument'],
+      ['Cut', 'cut'], ['Copy', 'copy'], ['Paste', 'paste'],
+      ['Select All', 'editor.action.selectAll'],
+      ['Command Palette', 'editor.action.quickCommand'],
+    ];
+    for (const [label, id] of items) {
+      const item = document.createElement('div');
+      item.className = 'monaco-menu-item';
+      item.textContent = label;
+      item.style.cssText = 'padding:4px 24px;cursor:pointer;';
+      item.addEventListener('mouseenter', () => { item.style.background = 'var(--vscode-menu-selectionBackground,#04395e)'; });
+      item.addEventListener('mouseleave', () => { item.style.background = ''; });
+      item.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        menu.remove();
+        this.focus();
+        if (id === 'cut' || id === 'copy' || id === 'paste') document.execCommand(id);
+        else this.trigger('contextmenu', id);
+      });
+      menu.append(item);
+    }
+    document.body.append(menu);
+    const close = (e) => {
+      if (!menu.contains(e.target)) { menu.remove(); document.removeEventListener('mousedown', close, true); }
+    };
+    document.addEventListener('mousedown', close, true);
+  }
+
+  /** The theme on this editor, stored for the next render. */
+  #applyTheme(info) {
+    this.#themeInfo = info;
   }
 
   #applyOptions() {
@@ -1014,146 +1343,223 @@ export class StandaloneEditor {
     for (const name of CORE_OPTIONS) {
       if (o[name] !== undefined) this.#core[`set${name[0].toUpperCase()}${name.slice(1)}`](o[name]);
     }
-    this.#root.style.fontFamily = o.fontFamily;
-    this.#root.style.fontSize = `${o.fontSize}px`;
-    this.#root.style.lineHeight = `${o.lineHeight}px`;
-    this.#applyTabSize();
-    this.#input.readOnly = !!(o.readOnly && o.domReadOnly);
   }
 
-  /** The model's tab size, which its text or a command may have changed, sets the width of a tab. */
   #applyTabSize() {
-    const { tabSize } = this.#core.getModelOptions();
-    this.#root.style.tabSize = String(tabSize);
-    this.#linesEl.style.tabSize = String(tabSize);
+    this.#tabSize = this.#core.getModelOptions().tabSize;
   }
 
   #bindEvents() {
-    const listen = (target, type, handler, opts) => {
-      target.addEventListener(type, handler, opts);
-      this.#listenerCleanup.push(() => target.removeEventListener(type, handler, opts));
-    };
-
-    for (const type of ['keydown', 'mousedown', 'mousemove', 'mouseup', 'wheel', 'contextmenu']) {
-      listen(this.#root, type, () => {
-        this.#core.contributionsReady();
-        this.#model?.flushEvents();
-      }, { capture: true, passive: true });
-    }
-    listen(this.#input, 'focus', () => { this.#root.classList.add('focused'); this.#core.textFocused(); });
-    listen(this.#input, 'blur', () => {
-      this.#root.classList.remove('focused');
-      this.#core.textBlurred();
-      // Without a `compositionend`, the composition ends here.
-      if (this.#composedLength !== null) this.#endComposition();
-    });
-    listen(this.#content, 'mousedown', (e) => this.#onMouseDown(e));
-    const onMove = (e) => this.#onMouseMove(e);
-    const onUp = () => {
-      this.#dragAnchor = null;
-    };
-    listen(window, 'mousemove', onMove);
-    listen(window, 'mouseup', onUp);
-
-    // Scroll and resize update the rendered window. Scroll is coalesced to one frame.
-    listen(this.#scroller, 'scroll', () => {
-      this.#scrolled();
-      if (this.#scrollPending) return;
-      this.#scrollPending = true;
-      requestAnimationFrame(() => {
-        this.#scrollPending = false;
-        this.#syncWindow();
-        this.#updateViewportStart();
-      });
-    });
-    this.#resizeObserver = new ResizeObserver(() => this.#syncWindow(true));
-    this.#resizeObserver.observe(this.#scroller);
-
-    listen(this.#input, 'keydown', (e) => this.#onKeyDown(e));
-    listen(this.#input, 'input', (e) => this.#onInput(e));
-    listen(this.#input, 'compositionstart', () => this.#onCompositionStart());
-    listen(this.#input, 'compositionupdate', (e) => this.#onCompositionUpdate(e));
-    listen(this.#input, 'compositionend', (e) => this.#onCompositionEnd(e));
-    listen(this.#input, 'copy', (e) => this.#onCopy(e));
-    listen(this.#input, 'cut', (e) => this.#onCut(e));
-    listen(this.#input, 'paste', (e) => this.#onPaste(e));
+    // Input listeners live in the Rust view; nothing to bind in the shell.
   }
 
   // -- Rendering --------------------------------------------------------------
 
-  /** Rebuilds the DOM for the current window of lines and sizes the scroll height. */
-  #render() {
-    if (this.#disposed) return;
-    const count = this.#core.getLineCount();
-    const lh = this.#options.lineHeight;
-    const height = count * lh + heightBeyondLastLine(this.#options, this.#scroller.clientHeight);
+  #lineHeight() {
+    const o = this.#options;
+    const lh = o.lineHeight || 0;
+    if (!lh) return Math.round(1.5 * (o.fontSize || 14));
+    return Math.round(lh < 8 ? lh * (o.fontSize || 14) : lh);
+  }
+
+  /** Wrapped segments of a line: [startOffset, endOffset] pairs. */
+  #wrapSegments(text) {
+    const o = this.#options;
+    if (!o.wordWrap || o.wordWrap === 'off') return [[0, text.length]];
+    const charWidth = (o.fontSize || 14) * 0.602;
+    const viewport = this.#scroller?.clientWidth || 600;
+    // Monaco wrappingColumn: viewportColumn - 1 (word wrap indicator),
+    // viewportColumn = floor((contentWidth - scrollbar - 2) / charWidth).
+    const viewportColumn = Math.max(1, Math.floor((viewport - 14 - 2) / charWidth) - 1);
+    let budget = o.wordWrap === 'wordWrapColumn' || o.wordWrap === 'bounded'
+      ? (o.wordWrapColumn || 80)
+      : viewportColumn;
+    if (o.wordWrap === 'bounded') budget = Math.min(budget, viewportColumn);
+    budget = Math.max(1, budget);
+    if (text.length <= budget) return [[0, text.length]];
+    const segments = [];
+    let start = 0;
+    while (text.length - start > budget) {
+      const hard = start + budget;
+      let brk = hard;
+      for (let i = hard; i > start + 1; i--) {
+        if (' \t,.;:!?)]}/\\-'.includes(text[i - 1])) { brk = i; break; }
+      }
+      segments.push([start, brk]);
+      start = brk;
+    }
+    segments.push([start, text.length]);
+    return segments;
+  }
+
+  #render(force = false) {
+    if (this.#disposed || !this.#rustView) return;
+    if (!force && this.#model) {
+      // One edit typically requests several renders (content, selections,
+      // reveal); skip duplicates with identical observable state.
+      const key = [
+        this.#model.getVersionId(), this.#scroller.scrollTop, this.#scroller.scrollLeft,
+        this.hasTextFocus(), this.#themeInfo?.base,
+        JSON.stringify(this.#core.getSelections()),
+        this.#decorationsWindow, this.#options.fontSize, this.#options.lineHeight,
+        this.#options.lineNumbers, this.#options.wordWrap,
+      ].join('|');
+      if (key === this.#lastRenderKey) return;
+      this.#lastRenderKey = key;
+    } else if (force) {
+      this.#lastRenderKey = "";
+    }
+    const count = this.#model ? this.#core.getLineCount() : 0;
+    const lh = this.#lineHeight();
+    const viewportHeight = this.#scroller?.clientHeight || 600;
+    const height = count * lh + heightBeyondLastLine({ ...this.#options, lineHeight: lh }, viewportHeight);
     if (height !== this.#contentHeight) {
       this.#contentHeight = height;
-      this.#content.style.height = `${height}px`;
       this.#scrollTo(this.#wantedScrollTop);
     }
-    const { first, last } = this.#windowFor(count, this.#scroller.scrollTop);
-
-    this.#linesEl.style.top = `${(first - 1) * lh}px`;
-
-    const frag = document.createDocumentFragment();
-    this.#lineEls = [];
-    for (let n = first; n <= last; n++) {
-      const el = document.createElement('div');
-      el.className = 'rustaco-line';
-      el.dataset.line = String(n);
-      el.style.height = `${lh}px`;
-      const text = this.#core.getLineContent(n);
-      if (text) this.#appendLineTokens(el, n, text);
-      frag.append(el);
-      this.#lineEls.push(el);
-    }
-    this.#linesEl.replaceChildren(frag);
+    const { first, last } = count ? this.#windowFor(count, this.#scroller.scrollTop) : { first: 1, last: 0 };
     this.#first = first;
     this.#last = last;
+
+    // Decorations are read asynchronously (see #readDecorations): reading
+    // them synchronously here would flush decoration-change events at the
+    // wrong time relative to model/editor events.
+    const decorations = this.#decorationsCache.filter(
+      (d) => d.range.endLineNumber >= first && d.range.startLineNumber <= last);
+    const byLine = new Map();
+    for (const d of decorations) {
+      for (let ln = d.range.startLineNumber; ln <= d.range.endLineNumber; ln++) {
+        if (!byLine.has(ln)) byLine.set(ln, []);
+        byLine.get(ln).push(d);
+      }
+    }
+    const selections = this.#model ? this.#core.getSelections() : [];
+    const currentLine = selections[0]?.positionLineNumber;
+    const colorMap = currentThemeInfo().colorMap;
+    const lines = [];
+    const texts = [];
+    let maxWidth = 0;
+    for (let n = first; n <= last; n++) {
+      const text = this.#core.getLineContent(n);
+      maxWidth = Math.max(maxWidth, text.length);
+      const raw = this.#model ? this.#model.core.currentEncodedLineTokens(n) : null;
+      const spans = [];
+      if (raw?.length) {
+        for (let i = 0; i + 1 < raw.length; i += 2) {
+          const metadata = raw[i + 1];
+          const fontStyle = (metadata >> 11) & 0xf;
+          const cls = `mtk${(metadata >> 15) & 0x1ff}`
+            + (fontStyle & 1 ? ' mtki' : '') + (fontStyle & 2 ? ' mtkb' : '')
+            + (fontStyle & 4 ? ' mtku' : '') + (fontStyle & 8 ? ' mtks' : '');
+          const bgIndex = (metadata >> 24) & 0xff;
+          spans.push([Math.min(raw[i], text.length), cls, bgIndex !== 2 ? (colorMap[bgIndex] || '') : '']);
+        }
+      }
+      const lineClasses = [];
+      const marginClasses = [];
+      const glyphClasses = [];
+      const linesDecorationsClasses = [];
+      const inline = [];
+      for (const d of byLine.get(n) || []) {
+        const opts = d.options;
+        if (opts.className) lineClasses.push(opts.className);
+        if (opts.glyphMarginClassName) glyphClasses.push(opts.glyphMarginClassName);
+        if (opts.linesDecorationsClassName) linesDecorationsClasses.push(opts.linesDecorationsClassName);
+        if (opts.inlineClassName) {
+          inline.push([
+            d.range.startLineNumber === n ? d.range.startColumn - 1 : 0,
+            d.range.endLineNumber === n ? d.range.endColumn - 1 : text.length,
+            opts.inlineClassName,
+          ]);
+        }
+        if (opts.beforeContentClassName) inline.push([d.range.startColumn - 1, d.range.startColumn - 1, opts.beforeContentClassName]);
+        if (opts.afterContentClassName) inline.push([d.range.endColumn - 1, d.range.endColumn - 1, opts.afterContentClassName]);
+      }
+      const segments = this.#wrapSegments(text);
+      segments.forEach(([segStart, segEnd], segIndex) => {
+        lines.push({
+          n,
+          spans: spans.filter(([end]) => end > segStart).map(([end, cls, bg]) => [Math.min(end, segEnd) - segStart, cls, bg]),
+          lineClasses, marginClasses, glyphClasses, linesDecorationsClasses,
+          indent: (text.match(/^[ \t]*/)[0].replace(/\t/g, ' '.repeat(this.#tabSize || 4))).length,
+          inline: inline.map(([a, b, cls]) => [Math.max(0, a - segStart), Math.max(0, b - segStart), cls]),
+          current: n === currentLine,
+          continuation: segIndex > 0,
+        });
+        texts.push(text.slice(segStart, segEnd));
+      });
+    }
+
+    const info = this.#themeInfo || currentThemeInfo();
+    const colors = new Map(info.colors);
+    const o = this.#options;
+    const stickyLines = [];
+    if (o.stickyScroll?.enabled !== false && this.#model && first > 1) {
+      // Enclosing lines: walk up collecting strictly decreasing indents.
+      let minIndent = Infinity;
+      for (let n = first - 1; n >= 1 && stickyLines.length < 5; n--) {
+        const text = this.#core.getLineContent(n);
+        if (!text.trim()) continue;
+        const indent = text.match(/^[ \t]*/)[0].length;
+        if (indent < minIndent) { stickyLines.unshift(n); minIndent = indent; }
+        if (indent === 0) break;
+      }
+    }
+    this.#rustView.render(JSON.stringify({
+      lines,
+      firstLine: first,
+      lineCount: count,
+      lineHeight: lh,
+      contentHeight: height,
+      contentWidth: maxWidth * (o.fontSize || 14) * 0.6 + 50,
+      scrollTop: this.#scroller.scrollTop,
+      scrollLeft: this.#scroller.scrollLeft,
+      selections: selections.map((s) => [s.startLineNumber, s.startColumn, s.endLineNumber, s.endColumn, s.positionLineNumber, s.positionColumn]),
+      focused: this.hasTextFocus(),
+      lineNumbers: typeof o.lineNumbers === 'string' ? o.lineNumbers : 'on',
+      glyphMargin: o.glyphMargin !== false,
+      // Lane count from the rendered window's decorations only: reading
+      // all decorations here would flush decoration-change events early.
+      glyphLanes: o.glyphMargin !== false
+        && decorations.some((d) => d.options?.glyphMarginClassName) ? 1 : 0,
+      folding: o.folding !== false && o.showFoldingControls !== 'never',
+      minimap: o.minimap?.enabled !== false,
+      renderWhitespace: o.renderWhitespace || 'selection',
+      cursorStyle: o.cursorStyle || 'line',
+      cursorBlinking: o.cursorBlinking || 'blink',
+      themeBase: info.base,
+      background: colors.get('editor.background') || '',
+      foreground: colors.get('editor.foreground') || '',
+      fontFamily: o.fontFamily,
+      fontSize: o.fontSize || 14,
+      letterSpacing: o.letterSpacing || 0,
+      tabSize: this.#tabSize || o.tabSize || 4,
+      ariaLabel: o.ariaLabel || 'Editor content',
+      readOnly: !!o.readOnly,
+      domReadOnly: !!o.domReadOnly,
+      stickyLines,
+      contextMenu: o.contextmenu !== false,
+    }), texts);
     this.#readDecorations();
   }
 
-  /** Draws a line as token spans of the theme's classes, from the model's encoded tokens as they are now. */
-  #appendLineTokens(el, lineNumber, text) {
-    const raw = this.#model ? this.#model.core.currentEncodedLineTokens(lineNumber) : null;
-    if (!raw?.length) {
-      el.append(document.createTextNode(text));
-      return;
-    }
-    const colorMap = currentThemeInfo().colorMap;
-    let start = 0;
-    for (let i = 0; i + 1 < raw.length; i += 2) {
-      const end = Math.min(raw[i], text.length);
-      const metadata = raw[i + 1];
-      const span = document.createElement('span');
-      const fontStyle = (metadata >> 11) & 0xf;
-      span.className = `mtk${(metadata >> 15) & 0x1ff}`
-        + (fontStyle & 1 ? ' mtki' : '') + (fontStyle & 2 ? ' mtkb' : '')
-        + (fontStyle & 4 ? ' mtku' : '') + (fontStyle & 8 ? ' mtks' : '');
-      const background = colorMap[(metadata >> 24) & 0xff];
-      if (background && ((metadata >> 24) & 0xff) !== 2) span.style.backgroundColor = background;
-      span.append(document.createTextNode(text.slice(start, end)));
-      el.append(span);
-      start = end;
-      if (start >= text.length) break;
-    }
-    if (start < text.length) el.append(document.createTextNode(text.slice(start)));
-  }
-
-  /** Reads the decorations of the visible lines before the next frame, as Monaco does to draw them. */
   #readDecorations() {
     if (this.#frame || !this.#model) return;
+    const windowKey = `${this.#first}-${this.#last}`;
+    if (!this.#decorationsDirty && this.#decorationsWindow === windowKey) return;
     this.#frame = requestAnimationFrame(() => {
       this.#frame = 0;
+      if (!this.#model || this.#disposed) return;
       this.#updateViewportStart();
-      this.#model?.getLinesDecorations(this.#first, this.#last, this.#id);
+      this.#decorationsCache = this.#model.getLinesDecorations(this.#first, this.#last, this.#id);
+      this.#decorationsWindow = `${this.#first}-${this.#last}`;
+      this.#decorationsDirty = false;
+      this.#render(true);
     });
   }
 
-  /** The line range to render for a given scrollTop, including overscan. */
   #windowFor(count, scrollTop) {
-    const lh = this.#options.lineHeight;
+    const lh = this.#lineHeight();
     const viewport = this.#scroller.clientHeight || 600;
     const O = StandaloneEditor.OVERSCAN;
     const first = Math.max(1, Math.floor(scrollTop / lh) + 1 - O);
@@ -1161,14 +1567,11 @@ export class StandaloneEditor {
     return { first: Math.min(first, count), last: Math.max(last, Math.min(first, count)) };
   }
 
-  /**
-   * Re-renders the window if the visible lines are close to its edge, and
-   * redraws the overlay. Called on scroll, resize and reveal.
-   */
   #syncWindow(force = false) {
     if (this.#disposed) return;
-    const count = this.#core.getLineCount();
-    const lh = this.#options.lineHeight;
+    if (force) { this.#render(); return; }
+    const count = this.#model ? this.#core.getLineCount() : 0;
+    const lh = this.#lineHeight();
     const top = this.#scroller.scrollTop;
     const visFirst = Math.floor(top / lh) + 1;
     const visLast = Math.ceil((top + (this.#scroller.clientHeight || 600)) / lh);
@@ -1176,114 +1579,21 @@ export class StandaloneEditor {
     const covered =
       (this.#first === 1 || this.#first <= visFirst - M) &&
       (this.#last === count || this.#last >= visLast + M);
-    if (force || !covered || this.#lineEls.length === 0) this.#render();
-    this.#renderSelections();
-  }
-
-  /** Element for a 1-based line if it is in the rendered window, else null. */
-  #lineEl(lineNumber) {
-    return lineNumber >= this.#first && lineNumber <= this.#last
-      ? this.#lineEls[lineNumber - this.#first]
-      : null;
+    if (!covered) this.#render();
+    else this.#renderSelections();
   }
 
   #renderSelections() {
-    if (this.#disposed) return;
-    const base = this.#content.getBoundingClientRect();
-    const nodes = [];
-    const lineHeight = this.#options.lineHeight;
-
-    for (const s of this.#core.getSelections()) {
-      if (!(s.startLineNumber === s.endLineNumber && s.startColumn === s.endColumn)) {
-        // Only lines in the rendered window can be measured; the rest are skipped.
-        const visFrom = Math.max(s.startLineNumber, this.#first);
-        const visTo = Math.min(s.endLineNumber, this.#last);
-        for (let ln = visFrom; ln <= visTo; ln++) {
-          const from = ln === s.startLineNumber ? s.startColumn : 1;
-          const maxCol = this.#core.getLineMaxColumn(ln);
-          const to = ln === s.endLineNumber ? s.endColumn : maxCol;
-          for (const box of this.#selectionBoxes(ln, from, to, ln < s.endLineNumber)) {
-            const div = document.createElement('div');
-            div.className = 'rustaco-selection';
-            div.style.left = `${box.left - base.left}px`;
-            div.style.top = `${box.top - base.top}px`;
-            div.style.width = `${box.width}px`;
-            div.style.height = `${box.height || lineHeight}px`;
-            nodes.push(div);
-          }
-        }
-      }
-
-      const caret = this.#caretBox(s.positionLineNumber, s.positionColumn);
-      if (caret) {
-        const div = document.createElement('div');
-        div.className = 'rustaco-cursor';
-        div.style.left = `${caret.left - base.left}px`;
-        div.style.top = `${caret.top - base.top}px`;
-        div.style.height = `${lineHeight}px`;
-        nodes.push(div);
-      }
-    }
-    this.#overlay.replaceChildren(...nodes);
+    // Selections/cursors are painted by the Rust view as part of render;
+    // a selections-only change re-renders the current window.
+    if (!this.#disposed && this.#rustView) this.#render();
   }
 
-  #lineBox(lineNumber) {
-    const el = this.#lineEl(lineNumber);
-    return el ? el.getBoundingClientRect() : null;
-  }
-
-  /** The text node and offset of a 1-based column in a rendered line of token spans. */
-  #textPosition(el, column) {
-    let remaining = column - 1;
-    let last = null;
-    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      last = node;
-      if (remaining <= node.length) return [node, remaining];
-      remaining -= node.length;
-    }
-    return last ? [last, last.length] : [null, 0];
-  }
-
-  /** Viewport box of the caret at a 1-based line and UTF-16 column. */
   #caretBox(lineNumber, column) {
-    const el = this.#lineEl(lineNumber);
-    if (!el) return null;
-    const line = el.getBoundingClientRect();
-    const [node, offset] = this.#textPosition(el, column);
-    let left = line.left;
-    if (node) {
-      const r = document.createRange();
-      r.setStart(node, offset);
-      r.collapse(true);
-      const rects = r.getClientRects();
-      if (rects.length) left = rects[0].left;
-    }
-    return { left, top: line.top, bottom: line.bottom, right: left + 2 };
-  }
-
-  #selectionBoxes(lineNumber, fromCol, toCol, continuesToNextLine) {
-    const el = this.#lineEl(lineNumber);
-    if (!el) return [];
-    const line = el.getBoundingClientRect();
-    const [fromNode, fromOffset] = this.#textPosition(el, fromCol);
-    if (!fromNode) {
-      return [{ left: line.left, top: line.top, width: 6, height: line.height }];
-    }
-    const [toNode, toOffset] = this.#textPosition(el, Math.max(toCol, fromCol));
-    const r = document.createRange();
-    r.setStart(fromNode, fromOffset);
-    r.setEnd(toNode, toOffset);
-    const boxes = [...r.getClientRects()]
-      .filter((rc) => rc.width > 0)
-      .map((rc) => ({ left: rc.left, top: line.top, width: rc.width, height: line.height }));
-    if (continuesToNextLine) {
-      // Show the newline being selected, as Monaco does.
-      const last = boxes[boxes.length - 1];
-      const endLeft = last ? last.left + last.width : line.left;
-      boxes.push({ left: endLeft, top: line.top, width: 6, height: line.height });
-    }
-    return boxes;
+    const box = this.#rustView?.caretBox(lineNumber, column);
+    if (!box) return null;
+    const content = this.#root.querySelector('.lines-content').getBoundingClientRect();
+    return { left: content.left + box.left, top: content.top + box.top, bottom: content.top + box.top + box.height, right: content.left + box.left + 2 };
   }
 
   // -- Input ----------------------------------------------------------------
@@ -1310,28 +1620,45 @@ export class StandaloneEditor {
   }
 
   #onMouseDown(e) {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    if (!this.#model) return;
+    if (e.button !== 0) return undefined;
+    if (!this.#model) return undefined;
     this.focus();
-    const pos = this.#positionFromPoint(e.clientX, e.clientY);
-    if (!pos) return;
-
+    const pos = this.#positionFromPoint(e.x, e.y);
+    if (!pos) return undefined;
+    if (pos.target === 'margin') {
+      this.#select(pos.lineNumber, 1, pos.lineNumber + 1 > this.#core.getLineCount() ? pos.lineNumber : pos.lineNumber + 1, 1);
+      this.#dragAnchor = { lineNumber: pos.lineNumber, column: 1 };
+      return true;
+    }
+    if (e.detail === 3) {
+      const max = this.#core.getLineMaxColumn(pos.lineNumber);
+      this.#select(pos.lineNumber, 1, pos.lineNumber, max);
+      this.#dragAnchor = null;
+      return true;
+    }
     if (e.detail === 2) {
       const word = this.#model.getWordAtPosition(pos);
       const [start, end] = word ? [word.startColumn, word.endColumn] : [pos.column, pos.column];
       this.#select(pos.lineNumber, start, pos.lineNumber, end);
       this.#dragAnchor = null;
-      return;
+      return true;
     }
-
-    if (e.shiftKey) {
+    if (e.alt && !e.shift) {
+      // Multi-cursor modifier (Alt by default): add a cursor.
+      const sels = this.getSelections();
+      sels.push(new Selection(pos.lineNumber, pos.column, pos.lineNumber, pos.column));
+      this.setSelections(sels, 'mouse', CursorChangeReason.Explicit);
+      this.#dragAnchor = null;
+      return true;
+    }
+    if (e.shift) {
       const cur = this.#primary();
       this.#dragAnchor = { lineNumber: cur.selectionStartLineNumber, column: cur.selectionStartColumn };
     } else {
       this.#dragAnchor = pos;
     }
     this.#select(this.#dragAnchor.lineNumber, this.#dragAnchor.column, pos.lineNumber, pos.column);
+    return true;
   }
 
   #select(...ends) {
@@ -1339,169 +1666,169 @@ export class StandaloneEditor {
   }
 
   #onMouseMove(e) {
-    if (!this.#dragAnchor || !this.#model) return;
-    const pos = this.#positionFromPoint(e.clientX, e.clientY);
-    if (!pos) return;
+    if (!this.#dragAnchor || !this.#model) return undefined;
+    const pos = this.#positionFromPoint(e.x, e.y);
+    if (!pos) return undefined;
     this.#select(this.#dragAnchor.lineNumber, this.#dragAnchor.column, pos.lineNumber, pos.column);
+    return undefined;
   }
 
-  /** Maps a viewport point to a document position using the browser's caret hit-testing. */
   #positionFromPoint(x, y) {
-    let node = null;
-    let offset = 0;
-    if (document.caretPositionFromPoint) {
-      const cp = document.caretPositionFromPoint(x, y);
-      if (cp) {
-        node = cp.offsetNode;
-        offset = cp.offset;
-      }
-    } else if (document.caretRangeFromPoint) {
-      const r = document.caretRangeFromPoint(x, y);
-      if (r) {
-        node = r.startContainer;
-        offset = r.startOffset;
-      }
-    }
-
-    const el = node ? (node.nodeType === Node.TEXT_NODE ? node.parentElement : node) : null;
-    const lineEl = el?.closest?.('.rustaco-line');
-    if (lineEl && this.#linesEl.contains(lineEl)) {
-      const lineNumber = Number(lineEl.dataset.line);
-      if (node.nodeType === Node.TEXT_NODE) {
-        let column = offset + 1;
-        const walker = document.createTreeWalker(lineEl, NodeFilter.SHOW_TEXT);
-        for (let text = walker.nextNode(); text && text !== node; text = walker.nextNode()) {
-          column += text.length;
-        }
-        return new Position(lineNumber, column);
-      }
-      return new Position(lineNumber, offset === 0 ? 1 : this.#core.getLineMaxColumn(lineNumber));
-    }
-
-    // Outside any rendered line (below the last line, or in a line not yet
-    // rendered): compute the line from y directly, so this is O(1) in document size.
+    const pos = this.#rustView?.positionFromPoint(x, y);
+    if (!pos) return null;
     const count = this.#core.getLineCount();
-    const lh = this.#options.lineHeight;
-    const contentTop = this.#content.getBoundingClientRect().top;
-    const n = Math.min(count, Math.max(1, Math.floor((y - contentTop) / lh) + 1));
-    const box = this.#lineBox(n);
-    if (!box) return new Position(n, 1);
-    return new Position(n, x > box.right ? this.#core.getLineMaxColumn(n) : 1);
+    const lineNumber = Math.min(count, Math.max(1, pos.lineNumber));
+    const column = Math.min(this.#core.getLineMaxColumn(lineNumber), Math.max(1, pos.column));
+    const result = new Position(lineNumber, column);
+    result.target = pos.target;
+    return result;
   }
 
   #onKeyDown(e) {
-    if (e.isComposing) return;
-    const mod = e.ctrlKey || e.metaKey;
-    const shift = e.shiftKey;
-    let handled = true;
-
-    if (mod && !e.altKey) {
+    if (e.composing) return false;
+    const mod = e.ctrl || e.meta;
+    const shift = e.shift;
+    // Registered commands / keybindings first.
+    const binding = keybindingFor(e);
+    if (binding && this.#commands?.has(binding)) {
+      this.#commands.get(binding)(this);
+      return true;
+    }
+    if (mod && !e.alt) {
       switch (e.key.toLowerCase()) {
-        case 'z':
-          shift ? this.redo() : this.undo();
-          break;
-        case 'y':
-          this.redo();
-          break;
-        case 'a':
-          this.#move('editor.action.selectAll', false, 'keyboard');
-          break;
-        case 'home':
-          this.#move('cursorTop', shift, 'keyboard');
-          break;
-        case 'end':
-          this.#move('cursorBottom', shift, 'keyboard');
-          break;
-        default:
-          handled = false;
-      }
-    } else if (MOVEMENT_BY_KEY[e.key]) {
-      this.#move(MOVEMENT_BY_KEY[e.key], shift, 'keyboard');
-    } else {
-      switch (e.key) {
-        case 'Enter':
-          this.#run(() => this.#core.typeKeyboard('\n'), 'keyboard');
-          break;
-        case 'Tab':
-          // Monaco's Tab command indents, and Shift+Tab outdents, as its keybindings do.
-          if (!this.#options.readOnly) {
-            this.#run(() => (shift ? this.#core.outdent() : this.#core.tab()), shift ? 'outdent' : 'tab');
-          }
-          break;
-        case 'Backspace':
-          this.#run(() => this.#core.deleteLeft(), 'deleteLeft');
-          break;
-        case 'Delete':
-          this.#run(() => this.#core.deleteRight(), 'deleteRight');
-          break;
-        default:
-          handled = false;
+        case 'z': shift ? this.redo() : this.undo(); return true;
+        case 'y': this.redo(); return true;
+        case 'a': this.#move('editor.action.selectAll', false, 'keyboard'); return true;
+        case 'home': this.#move('cursorTop', shift, 'keyboard'); return true;
+        case 'end': this.#move('cursorBottom', shift, 'keyboard'); return true;
+        case 'arrowleft': this.trigger('keyboard', shift ? 'cursorWordStartLeftSelect' : 'cursorWordStartLeft'); return true;
+        case 'arrowright': this.trigger('keyboard', shift ? 'cursorWordEndRightSelect' : 'cursorWordEndRight'); return true;
+        case 'arrowup': this.trigger('keyboard', 'editor.action.moveLinesUpAction'); return true;
+        case 'arrowdown': this.trigger('keyboard', 'editor.action.moveLinesDownAction'); return true;
+        case '/': this.trigger('keyboard', 'editor.action.commentLine'); return true;
+        case 'd': this.trigger('keyboard', 'editor.action.addSelectionToNextFindMatch'); return true;
+        case 'x': case 'c': case 'v': return false; // clipboard events handle these
+        default: return false;
       }
     }
-
-    if (handled) e.preventDefault();
+    if (e.alt && !mod) {
+      switch (e.key) {
+        case 'ArrowUp': this.trigger('keyboard', 'editor.action.moveLinesUpAction'); return true;
+        case 'ArrowDown': this.trigger('keyboard', 'editor.action.moveLinesDownAction'); return true;
+        case 'ArrowLeft': this.trigger('keyboard', 'cursorWordStartLeft'); return true;
+        case 'ArrowRight': this.trigger('keyboard', 'cursorWordEndRight'); return true;
+        default: return false;
+      }
+    }
+    if (MOVEMENT_BY_KEY[e.key]) {
+      this.#move(MOVEMENT_BY_KEY[e.key], shift, 'keyboard');
+      return true;
+    }
+    switch (e.key) {
+      case 'Enter':
+        this.#run(() => this.#core.typeKeyboard('\n'), 'keyboard');
+        return true;
+      case 'Tab':
+        if (!this.#options.readOnly) {
+          this.#run(() => (shift ? this.#core.outdent() : this.#core.tab()), shift ? 'outdent' : 'tab');
+        }
+        return true;
+      case 'Backspace':
+        this.#run(() => this.#core.deleteLeft(), 'deleteLeft');
+        return true;
+      case 'Delete':
+        this.#run(() => this.#core.deleteRight(), 'deleteRight');
+        return true;
+      case 'PageUp':
+        this.trigger('keyboard', shift ? 'cursorPageUpSelect' : 'cursorPageUp');
+        return true;
+      case 'PageDown':
+        this.trigger('keyboard', shift ? 'cursorPageDownSelect' : 'cursorPageDown');
+        return true;
+      case 'Escape':
+        this.trigger('keyboard', 'cancelSelection');
+        return true;
+      default:
+        return false;
+    }
   }
 
-  #onInput() {
-    if (this.#composedLength !== null) return;
-    const text = this.#input.value;
-    this.#input.value = '';
+  #onInput(text) {
+    if (this.#composedLength !== null) return undefined;
     if (text) this.#run(() => this.#core.typeKeyboard(text), 'keyboard');
+    return undefined;
   }
 
   #onCompositionStart() {
     const open = this.#composedLength !== null;
     this.#composedLength = 0;
     if (!open) this.trigger('keyboard', 'compositionStart');
+    return undefined;
   }
 
-  /** Puts the text of the input method into the document, in place of the text it had before. */
   #onCompositionUpdate(e) {
-    if (this.#composedLength === null) return;
+    if (this.#composedLength === null) return undefined;
     const text = e.data ?? '';
     const previous = this.#composedLength;
     this.#composedLength = text.length;
     if (previous) this.#compositionType(text, previous, 0, 0, 'keyboard');
     else if (text) this.#run(() => this.#core.typeKeyboard(text), 'keyboard');
+    return undefined;
   }
 
   #onCompositionEnd(e) {
-    if (this.#composedLength === null) return;
+    if (this.#composedLength === null) return undefined;
     this.#onCompositionUpdate(e);
     this.#endComposition();
+    return undefined;
   }
 
   #endComposition() {
     this.#composedLength = null;
-    this.#input.value = '';
     this.trigger('keyboard', 'compositionEnd');
   }
 
-  #onCopy(e) {
+  /** Copy payload for the Rust view to write to the clipboard. */
+  #copyData() {
     const { text, ...copied } = this.#core.getCopyData(IS_WINDOWS);
     const metadata = { version: 1, id: crypto.randomUUID?.() ?? String(Math.random()), ...copied, mode: null };
-    e.preventDefault();
-    e.clipboardData?.setData('text/plain', text);
-    e.clipboardData?.setData('vscode-editor-data', JSON.stringify(metadata));
-    // Firefox pastes `\n` for a copied `\r\n`.
     lastCopy = { text: IS_FIREFOX ? text.replace(/\r\n/g, '\n') : text, metadata };
+    let html = '';
+    if (this.#options.copyWithSyntaxHighlighting !== false && this.#model) {
+      html = this.#copyHtml(text);
+    }
+    return { text, html, metadata: JSON.stringify(metadata) };
   }
 
-  #onCut(e) {
-    this.#onCopy(e);
-    setTimeout(() => {
-      if (!this.#disposed) this.trigger('keyboard', 'cut');
-    });
+  /** `copyWithSyntaxHighlighting`: Monaco's HTML copy format. */
+  #copyHtml(text) {
+    const info = currentThemeInfo();
+    const colors = new Map(info.colors);
+    const fg = colors.get('editor.foreground') || '#d4d4d4';
+    const bg = colors.get('editor.background') || '#1e1e1e';
+    const o = this.#options;
+    const sel = this.getSelection();
+    const lines = [];
+    for (let ln = sel.startLineNumber; ln <= sel.endLineNumber; ln++) {
+      lines.push(colorizeModelLine(this.#model, ln, { tabSize: this.#tabSize || 4 }));
+    }
+    const body = lines.length ? lines.join('<br>') : escapeHtml(text).replace(/\n/g, '<br>');
+    return `<div style="color: ${fg};background-color: ${bg};font-family: ${o.fontFamily};font-weight: normal;font-size: ${o.fontSize || 14}px;line-height: ${this.#lineHeight()}px;white-space: pre;">${body}</div>`;
   }
 
   #onPaste(e) {
-    e.preventDefault();
-    const text = e.clipboardData?.getData('text/plain');
-    if (!text) return;
-    const { isBlock, isFromEmptySelection, multicursorText } = clipboardMetadata(e.clipboardData, text) ?? {};
+    const text = e.text;
+    if (!text) return undefined;
+    let metadata = null;
+    try { metadata = JSON.parse(e.metadata); } catch { /* not from an editor */ }
+    if (!metadata && lastCopy?.text === text) metadata = lastCopy.metadata;
+    const { isBlock, isFromEmptySelection, multicursorText } = metadata ?? {};
     const pasteOnNewLine = this.#options.emptySelectionClipboard !== false && !!isFromEmptySelection;
     this.#paste({ text, isBlock, pasteOnNewLine, multicursorText }, 'keyboard');
+    this.#emitters.paste?.fire?.({ range: this.getSelection(), languageId: this.#model?.getLanguageId?.() ?? null, clipboardEvent: null });
+    return undefined;
   }
+
 }
 
 /**
@@ -1521,6 +1848,36 @@ export const monaco = {
     ...modelApi,
     defineTheme,
     setTheme,
+    remeasureFonts: () => { for (const editor of editors) editor.render(true); },
+    addCommand: (descriptor) => { globalCommands.set(descriptor.id, descriptor); return { dispose: () => globalCommands.delete(descriptor.id) }; },
+    addEditorAction: (descriptor) => { globalActions.push(descriptor); for (const editor of editors) editor.addAction(descriptor); return { dispose: () => { const i = globalActions.indexOf(descriptor); if (i >= 0) globalActions.splice(i, 1); } }; },
+    addKeybindingRule: (rule) => { if (rule.keybinding) keybindings.set(rule.keybinding, rule.command); },
+    addKeybindingRules: (rules) => { for (const rule of rules) if (rule.keybinding) keybindings.set(rule.keybinding, rule.command); },
+    registerCommand: (id, handler) => { globalCommands.set(id, handler); return { dispose: () => globalCommands.delete(id) }; },
+    registerLinkOpener: (opener) => { linkOpeners.push(opener); return { dispose: () => { const i = linkOpeners.indexOf(opener); if (i >= 0) linkOpeners.splice(i, 1); } }; },
+    registerEditorOpener: (opener) => { editorOpeners.push(opener); return { dispose: () => { const i = editorOpeners.indexOf(opener); if (i >= 0) editorOpeners.splice(i, 1); } }; },
+    createDiffEditor: () => { throw new Error('Diff editor is deferred to milestone 8'); },
+    createMultiFileDiffEditor: () => { throw new Error('Diff editor is deferred to milestone 8'); },
+    getDiffEditors: () => [],
+    onDidCreateDiffEditor: () => ({ dispose() {} }),
+    createWebWorker: () => { throw new Error('Web workers are milestone 8'); },
+    EditorOption,
+    EditorOptions,
+    ConfigurationChangedEvent,
+    ApplyUpdateResult,
+    ScrollbarVisibility: enums.ScrollbarVisibility,
+    AccessibilitySupport: enums.AccessibilitySupport,
+    TextEditorCursorBlinkingStyle: enums.TextEditorCursorBlinkingStyle,
+    TextEditorCursorStyle: enums.TextEditorCursorStyle,
+    RenderMinimap: enums.RenderMinimap,
+    ShowLightbulbIconMode: enums.ShowLightbulbIconMode,
+    RenderLineNumbersType: enums.RenderLineNumbersType,
+    WrappingIndent: enums.WrappingIndent,
+    ScrollType: enums.ScrollType,
+    MouseTargetType: enums.MouseTargetType,
+    ContentWidgetPositionPreference: enums.ContentWidgetPositionPreference,
+    OverlayWidgetPositionPreference: enums.OverlayWidgetPositionPreference,
+    EditorAutoIndentStrategy: enums.EditorAutoIndentStrategy,
     tokenize: (text, languageId) => monarchTokenize(String(languageId), String(text))
       .map((line) => line.map((t) => new Token(t.offset, t.type, t.language))),
     colorize,

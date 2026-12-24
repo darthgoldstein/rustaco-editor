@@ -4,9 +4,10 @@
 //! `{ lineNumber, column }`, ranges are `{ startLineNumber, startColumn,
 //! endLineNumber, endColumn }`, and selections are Monaco's `ISelection`
 //! shape. Content changes match `IModelContentChange`. The JavaScript layer
-//! (see `web/rustaco.js`) owns event dispatch and rendering.
+//! (see `web/rustaco.js`) is the shell; the DOM view is Rust (`view.rs`).
 
 mod model;
+mod view;
 
 use std::cell::{RefCell, RefMut};
 use std::cmp::Ordering;

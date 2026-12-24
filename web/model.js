@@ -357,7 +357,12 @@ export class TextModel {
     whenIdle((deadline) => {
       if (tokenizer !== this.#tokenizer) return;
       this.#tokenizing = false;
-      const end = Date.now() + deadline.timeRemaining();
+      // Cap the slice well below the idle deadline: on a large file the
+      // deadline can be long enough to tokenize for over a second in
+      // setTimeout steps, starving animation frames (the view's first
+      // paint included). Monaco tokenizes in a worker; here the main
+      // thread must yield to frames between slices.
+      const end = Date.now() + Math.min(deadline.timeRemaining(), 8);
       // Works for about a millisecond, and then lets other tasks run.
       const step = () => {
         if (tokenizer !== this.#tokenizer || !this.#hasLinesToTokenize()) return;

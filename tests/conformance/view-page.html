@@ -1,0 +1,76 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>View conformance page</title>
+<div id="monaco" style="width:600px;height:300px"></div>
+<div id="rustaco" style="width:600px;height:300px"></div>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script type="module">
+  // Milestone 6 view gates: DOM snapshot, pixel screenshot and event trace,
+  // Monaco vs Rustaco on one page (view-run.cjs). Font is pinned to a
+  // monospace stack available in the test Chromium; see PORT_PLAN section 4
+  // for what is and is not pinned.
+  import { ready, monaco as rustaco } from '../../web/rustaco.js';
+  const loaded = new Promise((resolve) => {
+    require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+    require(['vs/editor/editor.main'], () => resolve(window.monaco));
+  });
+  const editors = {};
+  let trace = [];
+  window.ready = Promise.all([ready(), loaded]);
+  window.open = async (side, c) => {
+    const [, monaco] = await window.ready;
+    editors[side]?.dispose();
+    const api = side === 'monaco' ? monaco : rustaco;
+    const extra = side === 'monaco'
+      ? { editContext: false, quickSuggestions: false, wordBasedSuggestions: 'off', suggestOnTriggerCharacters: false, pasteAs: { enabled: false }, minimap: { enabled: false } }
+      : { minimap: { enabled: false } };
+    const editor = api.editor.create(document.getElementById(side), {
+      value: c.value, language: c.language ?? 'plaintext',
+      fontFamily: 'monospace', fontSize: 14, lineHeight: 20,
+      theme: c.theme ?? 'vs-dark', ...extra, ...c.options,
+    });
+    editors[side] = editor;
+    if (c.selections) editor.setSelections(c.selections.map(([al, ac, pl, pc]) => new api.Selection(al, ac, pl, pc)));
+    if (c.decorations) {
+      editor.deltaDecorations([], c.decorations.map((d) => ({
+        range: new api.Range(d.range[0], d.range[1], d.range[2], d.range[3]),
+        options: d.options,
+      })));
+    }
+    if (c.scrollTop) editor.setScrollTop(c.scrollTop);
+    trace = [];
+    editor.onDidChangeModelContent(() => trace.push('content'));
+    editor.onDidChangeCursorSelection(() => trace.push('selection'));
+    editor.onDidChangeCursorPosition(() => trace.push('position'));
+    editor.focus();
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  };
+  window.snapshot = (side) => {
+    const root = document.getElementById(side);
+    const editorEl = root.querySelector('.monaco-editor');
+    const rootRect = root.getBoundingClientRect();
+    const visible = (el) => { const r = el.getBoundingClientRect(); return r.bottom > rootRect.top && r.top < rootRect.bottom; };
+    const normText = (t) => t.replace(/\u00a0/g, ' ').replace(/\t/g, '    ');
+    const lines = [...root.querySelectorAll('.view-line')].filter(visible).map((el) => ({
+      text: normText(el.textContent),
+      spans: [...el.querySelectorAll('span')].map((sp) => [sp.className, normText(sp.textContent)])
+        .reduce((acc, sp) => { const last = acc[acc.length - 1];
+          if (last && last[0] === sp[0] && sp[0]) last[1] += sp[1]; else acc.push(sp); return acc; }, []),
+    }));
+    const numbers = [...root.querySelectorAll('.margin .line-numbers')].filter(visible).map((el) => el.textContent);
+    const cursors = root.querySelectorAll('.cursor').length;
+    const selections = [...root.querySelectorAll('.selected-text')].length;
+    const input = root.querySelector('textarea.inputarea, textarea');
+    return {
+      rootClass: editorEl ? editorEl.className.replace(/\s+/g, ' ').trim() : null,
+      role: editorEl?.getAttribute('role') ?? null,
+      lines, numbers, cursors, selections,
+      ariaLabel: input?.getAttribute('aria-label') ?? null,
+      focused: editorEl?.classList.contains('focused') ?? false,
+      value: editors[side].getValue(),
+      sels: editors[side].getSelections().map((s) => [s.selectionStartLineNumber, s.selectionStartColumn, s.positionLineNumber, s.positionColumn]),
+      trace: [...trace],
+    };
+  };
+  window.clearTrace = () => { trace = []; };
+</script>

@@ -46,6 +46,7 @@ pub mod text_search;
 pub mod token_theme;
 mod tracking;
 mod typing;
+pub mod view_model;
 mod unicode_props;
 mod word;
 

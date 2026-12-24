@@ -1,0 +1,32 @@
+{
+  "version": "0.58.0",
+  "files": [
+    "base/browser/ui/aria/aria.css",
+    "base/browser/ui/scrollbar/media/scrollbars.css",
+    "base/browser/ui/contextview/contextview.css",
+    "base/browser/ui/dnd/dnd.css",
+    "editor/browser/widget/codeEditor/editor.css",
+    "editor/browser/controller/editContext/textArea/textAreaEditContext.css",
+    "editor/browser/controller/editContext/native/nativeEditContext.css",
+    "editor/browser/viewParts/viewLines/viewLines.css",
+    "editor/browser/viewParts/viewCursors/viewCursors.css",
+    "editor/browser/viewParts/selections/selections.css",
+    "editor/browser/viewParts/currentLineHighlight/currentLineHighlight.css",
+    "editor/browser/viewParts/lineNumbers/lineNumbers.css",
+    "editor/browser/viewParts/margin/margin.css",
+    "editor/browser/viewParts/glyphMargin/glyphMargin.css",
+    "editor/browser/viewParts/linesDecorations/linesDecorations.css",
+    "editor/browser/viewParts/marginDecorations/marginDecorations.css",
+    "editor/browser/viewParts/decorations/decorations.css",
+    "editor/browser/viewParts/blockDecorations/blockDecorations.css",
+    "editor/browser/viewParts/indentGuides/indentGuides.css",
+    "editor/browser/viewParts/whitespace/whitespace.css",
+    "editor/browser/viewParts/rulers/rulers.css",
+    "editor/browser/viewParts/scrollDecoration/scrollDecoration.css",
+    "editor/browser/viewParts/overlayWidgets/overlayWidgets.css",
+    "editor/browser/viewParts/wordWrapIndicator/wordWrapIndicator.css",
+    "editor/browser/viewParts/minimap/minimap.css",
+    "editor/contrib/dnd/browser/dnd.css",
+    "editor/contrib/stickyScroll/browser/stickyScroll.css"
+  ]
+}
