@@ -21,7 +21,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{CanvasRenderingContext2d, Event, HtmlCanvasElement, HtmlElement, PointerEvent};
 
-use super::{el, n, obj, s};
+use super::{el, inject_lazy_codicons, n, obj, s};
 
 type Closures = Vec<(web_sys::EventTarget, String, Closure<dyn FnMut(Event)>)>;
 type Emit = Rc<dyn Fn(&js_sys::Object) -> JsValue>;
@@ -123,6 +123,7 @@ impl ColorPickerDom {
         let original = el("div", "original-color");
         let _ = header.append_child(&original);
         if sync.standalone {
+            inject_lazy_codicons();
             let close = el("div", "close-button");
             let inner = el("div", "close-button-inner-div");
             let _ = inner.append_child(&el(

@@ -1,0 +1,20 @@
+{
+  "version": "0.58.0",
+  "libraryIcons": 764,
+  "derivedIcons": 32,
+  "aliasIcons": 34,
+  "totalIcons": 823,
+  "lazyIcons": [
+    "color-picker-close"
+  ],
+  "font": "base/browser/ui/codicons/codicon/codicon.ttf",
+  "fontBytes": 154520,
+  "fontSha256": "64027d2f24db48f81abe77f68c82e6aa70ee50e4827e1b6c3dd2b99170100a14",
+  "sources": [
+    "base/common/codiconsLibrary.js",
+    "base/common/codicons.js",
+    "base/browser/ui/codicons/codicon/codicon.css",
+    "base/browser/ui/codicons/codicon/codicon-modifiers.css",
+    "registerIcon aliases across esm/vs"
+  ]
+}

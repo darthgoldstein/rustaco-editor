@@ -1,0 +1,1007 @@
+{
+  "version": "0.58.0",
+  "source": "node_modules/monaco-editor/esm/vs (pinned monaco-editor package)",
+  "fileCount": 244,
+  "totalBytes": 16489152,
+  "split": {
+    "vs/languages/features/typescript/lib/typescriptServices.js": {
+      "bytes": 9075748,
+      "sha256": "499b700ac3277887c5597dfe365cc04d16d852f9cc3f4a6cbef6c74c3d41017b",
+      "parts": [
+        {
+          "path": "vs/languages/features/typescript/lib/typescriptServices.part1.js",
+          "bytes": 3025250,
+          "sha256": "a6b995bb71db79f7b78729b18b30295a91df609f8849d8e07acd19469034877e"
+        },
+        {
+          "path": "vs/languages/features/typescript/lib/typescriptServices.part2.js",
+          "bytes": 3025250,
+          "sha256": "7467079cf98a94a453887b9251ebe0942db6b83484850dad75dc9ae486ecd187"
+        },
+        {
+          "path": "vs/languages/features/typescript/lib/typescriptServices.part3.js",
+          "bytes": 3025248,
+          "sha256": "60a902292fc6fbc4f0a084eb9817a002b8baec3f3edd136b7a63d8360d19a230"
+        }
+      ]
+    }
+  },
+  "files": {
+    "vs/base/browser/browser.js": {
+      "bytes": 2978,
+      "sha256": "bfc0fd922b7e0d575d004e639ed5945437328020d2d80cbb6dae4b5e5c8f499d"
+    },
+    "vs/base/browser/canIUse.js": {
+      "bytes": 1066,
+      "sha256": "e143c5e5172687d732aceff0206926f977d47ed2ca9d3e7ed1ee2ca72e04a6e8"
+    },
+    "vs/base/browser/dom.js": {
+      "bytes": 67249,
+      "sha256": "60945674381eac3ca665afe28636841f44dc477fac37c3dc539a80c499361a17"
+    },
+    "vs/base/browser/dompurify/dompurify.js": {
+      "bytes": 84404,
+      "sha256": "7e8ac9d830a0183b4aa42f499661c5fddb0bb0374397b366fa6b460bfb126ea1"
+    },
+    "vs/base/browser/domSanitize.js": {
+      "bytes": 12489,
+      "sha256": "84797d28213f3fd2cf3c6bf064a40d9d735dae81643b8cdbf4b50abc240b17b6"
+    },
+    "vs/base/browser/iframe.js": {
+      "bytes": 3316,
+      "sha256": "e82d1d2cdc23ecb69b319f88ea63e646c7aae4e04a1e48974daa5b43458b645c"
+    },
+    "vs/base/browser/keyboardEvent.js": {
+      "bytes": 5550,
+      "sha256": "0f4ef660e2d03f9efe2ab30572e419e531aa725bbd715a0d3a0bbf0aa8dda199"
+    },
+    "vs/base/browser/markdownRenderer.js": {
+      "bytes": 45115,
+      "sha256": "092aa4d70eab0d8bf3151aba5925f2287e340b519b6a0b35add5b0a776ef2052"
+    },
+    "vs/base/browser/mouseEvent.js": {
+      "bytes": 6157,
+      "sha256": "58cfcfeec3779631e68a42f16c727654b9ef8d53facbcc5724a228848ae986f6"
+    },
+    "vs/base/browser/trustedTypes.js": {
+      "bytes": 1168,
+      "sha256": "d63c3210ada00b073a156f5e47ca0f5ef31c170052e99c9e03965f0101857608"
+    },
+    "vs/base/browser/ui/iconLabel/iconLabels.js": {
+      "bytes": 1582,
+      "sha256": "0f02256e1a69f2875d8fa01484413365791f5230c526348fdceba619f95c6fa8"
+    },
+    "vs/base/browser/window.js": {
+      "bytes": 747,
+      "sha256": "4533d68ae86370d25e74bc63379a2d256aa76e6910900929ef7f22bc59a9acf7"
+    },
+    "vs/base/common/arrays.js": {
+      "bytes": 17312,
+      "sha256": "799c827b2d73d8b4c0ebaf7f9c57143ccbe8d67503b708558b5fedae4a32570a"
+    },
+    "vs/base/common/arraysFind.js": {
+      "bytes": 6235,
+      "sha256": "317b08c66d4e193e78c9e143a32517b5a1d1d76cb0f0e59e44f171c925ab6219"
+    },
+    "vs/base/common/assert.js": {
+      "bytes": 2598,
+      "sha256": "fbc741dfc256a52a5c30c993e520342c20b1d283c37a2549d1523167b942c318"
+    },
+    "vs/base/common/async.js": {
+      "bytes": 32571,
+      "sha256": "1991e140df86b69647b3fcca6f9d993fa719386c46c123ebf93660f9716d7227"
+    },
+    "vs/base/common/buffer.js": {
+      "bytes": 3067,
+      "sha256": "af29f28e9c31e46f9d9817a97232f0f44cc23e83b49430d751f90bdab02deae3"
+    },
+    "vs/base/common/cache.js": {
+      "bytes": 1554,
+      "sha256": "e58f2c3885045f720d90c093f04ece8e6f6d7d131f9f47286b868e861c0248aa"
+    },
+    "vs/base/common/cancellation.js": {
+      "bytes": 6406,
+      "sha256": "88d0249f77440d76dc8ed1ac335435c601ec3addc45be734f9970e223aeda5c2"
+    },
+    "vs/base/common/codicons.js": {
+      "bytes": 2735,
+      "sha256": "1490511ecc6af41c99379e5a02d808780e83fd70a6f953e36ce93b93c4e98886"
+    },
+    "vs/base/common/codiconsLibrary.js": {
+      "bytes": 39931,
+      "sha256": "b14672e5977dcde306262efeef5b51b00e39849f820990fce1cbeeb430b1ef62"
+    },
+    "vs/base/common/codiconsUtil.js": {
+      "bytes": 629,
+      "sha256": "d9d99cf3ff42778ebad7485d40c031b29fe78a2fb59c0e7c99f7189bce97ac43"
+    },
+    "vs/base/common/color.js": {
+      "bytes": 33047,
+      "sha256": "15468119b6bc82266893b7b73098cc68fabc4da0e2b5ceeca305829096bfc4fc"
+    },
+    "vs/base/common/date.js": {
+      "bytes": 1514,
+      "sha256": "bd7398d5461315f463d6894a71fba91de32c1b1731d8054e055119f67eacd3e8"
+    },
+    "vs/base/common/diff/diff.js": {
+      "bytes": 53553,
+      "sha256": "70890fc6017d9c328c0354d2df2d95bbd3a62be657e2d07ee938e29ecd877064"
+    },
+    "vs/base/common/diff/diffChange.js": {
+      "bytes": 1328,
+      "sha256": "166e3e7659e48a0952705e2857c46cb85d0a7addcdee749b62f629b80e618479"
+    },
+    "vs/base/common/equals.js": {
+      "bytes": 4585,
+      "sha256": "0bae8c353e0ed5d4e6c61da3cd58284907ec79865ddda4504f25e8aec4e28595"
+    },
+    "vs/base/common/errors.js": {
+      "bytes": 5264,
+      "sha256": "28a4fcdac45731d6503303946240dc79403600d9c5fd330b51572dc87d3dd7d9"
+    },
+    "vs/base/common/event.js": {
+      "bytes": 51695,
+      "sha256": "57ca92e6b0c051a8992904b5d5eb90497703505620b6c0e8350bbe4581cfeaf0"
+    },
+    "vs/base/common/extpath.js": {
+      "bytes": 6978,
+      "sha256": "efbd2796e45e5ed5063b87abffba644095abcb0a14bec9bba43458c881eadcac"
+    },
+    "vs/base/common/filters.js": {
+      "bytes": 31114,
+      "sha256": "6f4853e62213d01cd45477b16aa58beab8a75c1eaeac8b48076af933cbf9bed3"
+    },
+    "vs/base/common/functional.js": {
+      "bytes": 812,
+      "sha256": "2117d24549542570290e6b1c1b857fa46313d7b720f8d8d23e3ecbdeb0831793"
+    },
+    "vs/base/common/hash.js": {
+      "bytes": 10664,
+      "sha256": "b9f2c66eb20e871acdd251d3da0efeee940bbce8b789a5bc0a0138f378758661"
+    },
+    "vs/base/common/htmlContent.js": {
+      "bytes": 10693,
+      "sha256": "50b1531e7c3ea25eef5de57878e9121fd2f2c6434ab8ce1a30b779f884ae6ada"
+    },
+    "vs/base/common/iconLabels.js": {
+      "bytes": 4096,
+      "sha256": "b6740a632662c5f1b9aadd3f00fb02ff0d4b155e10e0d550e64deab46a816be6"
+    },
+    "vs/base/common/idGenerator.js": {
+      "bytes": 624,
+      "sha256": "b3d4199ca91b7119c1b9c0f11aa95842d99d449de7336fbe80fa5aed3afa5b1d"
+    },
+    "vs/base/common/iterator.js": {
+      "bytes": 5356,
+      "sha256": "38d64796cbff7ec48e6ed83122e65af78d18086fd10354d468442d2b5dc370ad"
+    },
+    "vs/base/common/keybindings.js": {
+      "bytes": 3790,
+      "sha256": "a87e7831d0302634391d2183094d481305dc1f78df2afa4218a03ac0d3e18b24"
+    },
+    "vs/base/common/keyCodes.js": {
+      "bytes": 31607,
+      "sha256": "5cfe17c52e57cbdf18558acd837345542fef3784eec9d95660013b5e1c04fc0b"
+    },
+    "vs/base/common/lazy.js": {
+      "bytes": 1821,
+      "sha256": "3dfd860af5466a2ddadf62c31bcb70b5bf23dc4197e2b63ac3dc6ae4c686f9b1"
+    },
+    "vs/base/common/lifecycle.js": {
+      "bytes": 9936,
+      "sha256": "0a90e46bf0fd13eff7f40c417fac205f0fb0408521a6f39f4c859b0f8be0fd75"
+    },
+    "vs/base/common/linkedList.js": {
+      "bytes": 3628,
+      "sha256": "b693137e642c86c64ec2758c38a09b07e66bf62bcc97f0f8021bca8ce75c3a17"
+    },
+    "vs/base/common/map.js": {
+      "bytes": 19617,
+      "sha256": "1e498576ba27c3b88f2794ba4c126a6cbe5288c81f7f70cda68f2347c56d5040"
+    },
+    "vs/base/common/marked/marked.js": {
+      "bytes": 91434,
+      "sha256": "05d70345908f4c6e9032a69a3e4781a9b92c51184077476846ce89d779b9fc18"
+    },
+    "vs/base/common/marshalling.js": {
+      "bytes": 2093,
+      "sha256": "81b482c3dbd965c2fe58aba63095c419a5c3c6d7a70fa1250f7deaae18deed5b"
+    },
+    "vs/base/common/naturalLanguage/korean.js": {
+      "bytes": 12392,
+      "sha256": "03ed87b83dc37a6b758a374b83e935cbd6163967018bbe3c1d7b4b962adaf899"
+    },
+    "vs/base/common/network.js": {
+      "bytes": 12466,
+      "sha256": "97ed5c745ce3019cf0be427469f1796e89f794c4cc729027db5f40c00a199b80"
+    },
+    "vs/base/common/normalization.js": {
+      "bytes": 1980,
+      "sha256": "66f767478cf0e39a8181bf28174034bddb3e717426dfa187c4917ace0df05215"
+    },
+    "vs/base/common/numbers.js": {
+      "bytes": 1876,
+      "sha256": "6d39a42ab3db7e29fd0b2974c1124209d19611cd48a6a5fe03c8cc59d0b5d819"
+    },
+    "vs/base/common/objects.js": {
+      "bytes": 4556,
+      "sha256": "c17a92a2ad8de398b9a72a68cc9a4528b23917eac2da08f0b14201ec5713da8e"
+    },
+    "vs/base/common/observableInternal/base.js": {
+      "bytes": 850,
+      "sha256": "941260e10639d53cba72cb7b792a995cb2e3e47d90f925ef37d32d0c1f8e4c8a"
+    },
+    "vs/base/common/observableInternal/debugLocation.js": {
+      "bytes": 2038,
+      "sha256": "7ee41da3243fbfe34180b22912addd615e4386f6fa1ef2fb3d1eae92d3ca9de8"
+    },
+    "vs/base/common/observableInternal/debugName.js": {
+      "bytes": 3361,
+      "sha256": "f0194ab91732e3f82b7a4bbad2aaef17c287a2b0b701333bc61013376b9e65da"
+    },
+    "vs/base/common/observableInternal/index.js": {
+      "bytes": 1351,
+      "sha256": "eb6f5f6cbf2e2016ecc1fb35384ac98a65345e1cfbdac937f1ca32f336c46f35"
+    },
+    "vs/base/common/observableInternal/logging/consoleObservableLogger.js": {
+      "bytes": 2917,
+      "sha256": "d5c467112439ecbea5fa3bcc2373b1dab4fa33041bdfa44b053200f00ed59cb7"
+    },
+    "vs/base/common/observableInternal/logging/debugger/debuggerRpc.js": {
+      "bytes": 2203,
+      "sha256": "02fed06e0f6696d3cdd10ec6f8abf9d4c6071bc61877d2bb9c821ff5ae6ab651"
+    },
+    "vs/base/common/observableInternal/logging/debugger/devToolsLogger.js": {
+      "bytes": 18135,
+      "sha256": "c4b45b5c98151368ee3b279509065478988f60bae11c8553835bc199b783433a"
+    },
+    "vs/base/common/observableInternal/logging/debugger/rpc.js": {
+      "bytes": 2726,
+      "sha256": "ea209a63d17cce4627394dcb91246ae00d9298fc6197169b1945abce9ca17d8a"
+    },
+    "vs/base/common/observableInternal/logging/debugger/utils.js": {
+      "bytes": 1576,
+      "sha256": "cc353d1e498b73a6764e4c1d3936e1eec6fd22ad2aba8c01b11fb37a1e85a70c"
+    },
+    "vs/base/common/observableInternal/logging/logging.js": {
+      "bytes": 2937,
+      "sha256": "7c6e8e442d8a1495f2b3dbe7795775e84840e27a0fe75e679c00c61c7a68b051"
+    },
+    "vs/base/common/observableInternal/observables/baseObservable.js": {
+      "bytes": 3798,
+      "sha256": "98c3bc9d01f04ab5d87957bddb8dbde852175d8d93c0f443efd70c0e0768b1af"
+    },
+    "vs/base/common/observableInternal/observables/derived.js": {
+      "bytes": 3737,
+      "sha256": "7a3d686381ddf11af01d11d1d5dcf27744cb7386567131a1e0cd27bfb5125c01"
+    },
+    "vs/base/common/observableInternal/observables/derivedImpl.js": {
+      "bytes": 14803,
+      "sha256": "3f8ecab163352d5fb90e3431f3e9bb0e72eaba81e5ee9692c6bea4c840130699"
+    },
+    "vs/base/common/observableInternal/observables/observableFromEvent.js": {
+      "bytes": 5057,
+      "sha256": "4093f6e0000faf27e2b07a1baefc540a5eb6d98396744ef4e24fb6c6a25ce273"
+    },
+    "vs/base/common/observableInternal/observables/observableSignal.js": {
+      "bytes": 1700,
+      "sha256": "f2f147242a79fd4e6dae60f0b301eb50ea3ffe529eb31404427f7d07751973df"
+    },
+    "vs/base/common/observableInternal/observables/observableValue.js": {
+      "bytes": 3841,
+      "sha256": "43331c64d4e511177b85496940a61f184237383d4115d8b2d1b1b17d12772aca"
+    },
+    "vs/base/common/observableInternal/reactions/autorun.js": {
+      "bytes": 5056,
+      "sha256": "34980033ea7d346df5f33a181d8147824d37f4818bd88dc947aa207287f7ce15"
+    },
+    "vs/base/common/observableInternal/reactions/autorunImpl.js": {
+      "bytes": 9253,
+      "sha256": "55baf57472aafe9ffc6a0f1a52ec46e157394e4c0c032a994f625c8dafd5555e"
+    },
+    "vs/base/common/observableInternal/transaction.js": {
+      "bytes": 3709,
+      "sha256": "c3ccc0eb7694d78fa9d6e0ed36004f2f0d3ae6ba4f5ebedbe47b3c22074414ee"
+    },
+    "vs/base/common/observableInternal/utils/utils.js": {
+      "bytes": 7006,
+      "sha256": "dfe47f2f6e53e29f67802fc6bcd32ee38fe77ecdd8d6eb0b4ff1d5ecd61df743"
+    },
+    "vs/base/common/path.js": {
+      "bytes": 56031,
+      "sha256": "ba36088fcd494cc0fab9e1d3db8033a8493f0f630cec00008e6daee76497b7e6"
+    },
+    "vs/base/common/platform.js": {
+      "bytes": 6667,
+      "sha256": "595580c17533f463f94954d4c01fc86b14e9e02ed8d65ba7b09ac8be5fd678dd"
+    },
+    "vs/base/common/process.js": {
+      "bytes": 2128,
+      "sha256": "cfdee533bc5f265376a5f528641cbd4c2af5d382daffde6fc927c09483d1943b"
+    },
+    "vs/base/common/resources.js": {
+      "bytes": 10532,
+      "sha256": "c3d90cdee01b2606c77f81db9abd80d96340012336b0ca1e1ac8f27871a141b1"
+    },
+    "vs/base/common/stopwatch.js": {
+      "bytes": 1058,
+      "sha256": "4f72052c9775817c55c98f8269651708516705a008faa7ae56cab2b63959dd74"
+    },
+    "vs/base/common/strings.js": {
+      "bytes": 83458,
+      "sha256": "626cea2070d96ee048ffc1fe4fa9887906258770a05bc63eb36ad972f8b8a12b"
+    },
+    "vs/base/common/symbols.js": {
+      "bytes": 500,
+      "sha256": "baa84a9c5758fc81df7f054f68ee8377f721718967a4fec3cfbdeb2e8580a666"
+    },
+    "vs/base/common/themables.js": {
+      "bytes": 3626,
+      "sha256": "ca022388779ccb758b780efd5a39bbd8e77677dedd6be379abf6a07ed36e3022"
+    },
+    "vs/base/common/types.js": {
+      "bytes": 4871,
+      "sha256": "639a0595cebe833edca7c8ce55e9c57132211d9785757ebbf51ece4195abad4b"
+    },
+    "vs/base/common/uint.js": {
+      "bytes": 764,
+      "sha256": "59b687ce683472a6e620e845427dbb07bd104c198186326d482855d42896ade2"
+    },
+    "vs/base/common/uri.js": {
+      "bytes": 23209,
+      "sha256": "728dad9793b7bf580454f3ffba50c57582532537a16268905d1ce9bc51a07cda"
+    },
+    "vs/base/common/worker/webWorker.js": {
+      "bytes": 15240,
+      "sha256": "bbb38bd5c3df9d0a544e52bbc09d2a4e7de520ac2d9e7f5fdab6f2c18aac8293"
+    },
+    "vs/base/common/worker/webWorkerBootstrap.js": {
+      "bytes": 1096,
+      "sha256": "51f9057d1480a64096e484565c0fc828fe2f797e87fb0ded6100a878b741dd54"
+    },
+    "vs/editor/common/core/characterClassifier.js": {
+      "bytes": 1887,
+      "sha256": "ffa08ab2fb6b0bd7e2f57ea9d7d92dcb52f0bee39b1a103fd9dace7470b821e4"
+    },
+    "vs/editor/common/core/edits/edit.js": {
+      "bytes": 7931,
+      "sha256": "689ebd339ea5e23a4d0ef6973f423a01db89348fb65ddb2fd42b58e42007a58c"
+    },
+    "vs/editor/common/core/edits/stringEdit.js": {
+      "bytes": 6994,
+      "sha256": "8c19bead67088ca3ca9b28a31155a43b95d09cebd3281ad0820a7d91c172d202"
+    },
+    "vs/editor/common/core/edits/textEdit.js": {
+      "bytes": 13205,
+      "sha256": "bead2f00249d97008654d3de4699743f7aa09327b02e334a5faedbc643b8c0ef"
+    },
+    "vs/editor/common/core/position.js": {
+      "bytes": 4068,
+      "sha256": "d6633bcb321a6e3f26d1bfb9ba04eec48291915f8ae095ac39c67828a0f7b47f"
+    },
+    "vs/editor/common/core/range.js": {
+      "bytes": 15838,
+      "sha256": "5781a5a359287b045b42f267299e9484f9780d50cff9b305cc97b1e4636146c9"
+    },
+    "vs/editor/common/core/ranges/lineRange.js": {
+      "bytes": 13114,
+      "sha256": "672f2e473980b6bb4681aeb7a8cfbc0cadc40f7ae9311f1434981a37d430a9ce"
+    },
+    "vs/editor/common/core/ranges/offsetRange.js": {
+      "bytes": 8412,
+      "sha256": "f8249ba9c58d6dca6188f3583c12bfbd540c47545feb51dbf48de09c86caf3c9"
+    },
+    "vs/editor/common/core/selection.js": {
+      "bytes": 5470,
+      "sha256": "3648804044894167aac78cc2b239ee803ed7d59546b3e8131b78062f1b6df570"
+    },
+    "vs/editor/common/core/text/abstractText.js": {
+      "bytes": 3286,
+      "sha256": "ddf3acb4d4e8816cbcdfa4ed226e0021bebc87d642a4f05addd90f014359425c"
+    },
+    "vs/editor/common/core/text/positionToOffset.js": {
+      "bytes": 934,
+      "sha256": "dcdfa7d4c73bda2fbac456c4f8f6cf342e3219734f5aaf34624c2b775ba02f31"
+    },
+    "vs/editor/common/core/text/positionToOffsetImpl.js": {
+      "bytes": 4476,
+      "sha256": "8f3a9d694d96f37c5fa28089998a1e0b7b9bceead39b4c4c62597f02a20cac02"
+    },
+    "vs/editor/common/core/text/textLength.js": {
+      "bytes": 3117,
+      "sha256": "648f3ef28119b0ab269979d9b1703b8a1067a0939f326409bcda005e441120ea"
+    },
+    "vs/editor/common/core/wordCharacterClassifier.js": {
+      "bytes": 3336,
+      "sha256": "d74c63605d9abacb6b1ede64723f0d14aadf37b87fa12f6f3478b245e8fd8bbf"
+    },
+    "vs/editor/common/core/wordHelper.js": {
+      "bytes": 4567,
+      "sha256": "4a48f3e97de1a13c8b4531581c550c1b5a529f957b99fb144b57fe71f01c4836"
+    },
+    "vs/editor/common/diff/defaultLinesDiffComputer/algorithms/diffAlgorithm.js": {
+      "bytes": 5121,
+      "sha256": "d32de6a17c4059895116c0f1db1495fe6addd3803fde28ab3d47c0ba7e347924"
+    },
+    "vs/editor/common/diff/defaultLinesDiffComputer/algorithms/dynamicProgrammingDiffing.js": {
+      "bytes": 4575,
+      "sha256": "59cda835dd7c582b54e86aecc04e19d037a0173ab1e6b2b3472372d6a47ba713"
+    },
+    "vs/editor/common/diff/defaultLinesDiffComputer/algorithms/myersDiffAlgorithm.js": {
+      "bytes": 5995,
+      "sha256": "432a33686b495e2aa53a24b7c909c8dfb8cb8817805ac89063d5c53c8014fe7f"
+    },
+    "vs/editor/common/diff/defaultLinesDiffComputer/computeMovedLines.js": {
+      "bytes": 13146,
+      "sha256": "fcb63bc3b0dc89094151123df7d7ce123ca662b23b9bc3c3bd56e0b66f0a1f6f"
+    },
+    "vs/editor/common/diff/defaultLinesDiffComputer/defaultLinesDiffComputer.js": {
+      "bytes": 11982,
+      "sha256": "a46d9e38f6616e7aaaa1c9f84f6706ad028f6f08a920c6588b093ea85c74f59c"
+    },
+    "vs/editor/common/diff/defaultLinesDiffComputer/heuristicSequenceOptimizations.js": {
+      "bytes": 17271,
+      "sha256": "9fe0745267259acb70caedb27fa36c7ff22bcf5efdc265cb2292b6c46d36df92"
+    },
+    "vs/editor/common/diff/defaultLinesDiffComputer/lineSequence.js": {
+      "bytes": 1363,
+      "sha256": "67bf833b1c7fbb74bf5f7af49d054a876647b95f0a5cee4c3941e97b074bb32f"
+    },
+    "vs/editor/common/diff/defaultLinesDiffComputer/linesSliceCharSequence.js": {
+      "bytes": 8806,
+      "sha256": "1434ae373e98b4ba9c965ae38e82e987d2f8aaa9559405324cc20177da66c3b3"
+    },
+    "vs/editor/common/diff/defaultLinesDiffComputer/utils.js": {
+      "bytes": 2274,
+      "sha256": "22e8ffd5e1d4655f8a2b4084a1aec8b4de0f5f8a7f9626185475bd487ae69e81"
+    },
+    "vs/editor/common/diff/externalLinesDiffComputer.js": {
+      "bytes": 5575,
+      "sha256": "dc43a57e8770b2a952d7a953cf55f24dba4da06cc6bf076a0e2fb380d1fbac79"
+    },
+    "vs/editor/common/diff/legacyLinesDiffComputer.js": {
+      "bytes": 24967,
+      "sha256": "9dba2a9cb6af7e8ebcab92e8ab63299b42a0f66406173bfc86cf5c723e7e7448"
+    },
+    "vs/editor/common/diff/linesDiffComputer.js": {
+      "bytes": 1057,
+      "sha256": "1b77813d1dda091f382b070a3d4288422d88dc2f090b0f05e5a61d6f2432c041"
+    },
+    "vs/editor/common/diff/linesDiffComputers.js": {
+      "bytes": 904,
+      "sha256": "b04cd8661e39248f2e6740b422fc1c9d0f0cc1b6442d00988d50c00a410190f6"
+    },
+    "vs/editor/common/diff/linesDiffWithFallback.js": {
+      "bytes": 2516,
+      "sha256": "8cb2453f5d9b24a5d15131f799fbb61e30ddce1b87c368a8811f740bd808e126"
+    },
+    "vs/editor/common/diff/rangeMapping.js": {
+      "bytes": 13416,
+      "sha256": "f229e48b353d46e99853bb9c4d9d6471d5b40c83ea306b1921eb613908b40ccd"
+    },
+    "vs/editor/common/diff/verifyLinesDiff.js": {
+      "bytes": 1427,
+      "sha256": "edaabd17791530973f8bda26939c41f33cfc82a029a414acbc789e92db570bdc"
+    },
+    "vs/editor/common/languages/defaultDocumentColorsComputer.js": {
+      "bytes": 6897,
+      "sha256": "cc10942a20c3652f59501202d021f05b7f0ff81a54ead7d3398ef8071629ea01"
+    },
+    "vs/editor/common/languages/linkComputer.js": {
+      "bytes": 13105,
+      "sha256": "9f4abaaa5b0faac2e1a9c0129da6e5efb36cf6a4da95ba038e3be5b0daad1147"
+    },
+    "vs/editor/common/languages/supports/inplaceReplaceSupport.js": {
+      "bytes": 2980,
+      "sha256": "0401c042d2391eeabc22d19f542564ea762572b1993a4966d3e3d039fe808a2e"
+    },
+    "vs/editor/common/languages.js": {
+      "bytes": 24818,
+      "sha256": "94788c9e28572f1e6f31631d47fc3d564360f2edbc94272b608b71aa71ccb549"
+    },
+    "vs/editor/common/model/mirrorTextModel.js": {
+      "bytes": 5027,
+      "sha256": "648f8574a6977a9ac43f1fc57f9837b32af6ad777deef25c7e32ecc038d0ca3c"
+    },
+    "vs/editor/common/model/prefixSumComputer.js": {
+      "bytes": 8213,
+      "sha256": "f2b07dbd26e633e08c3d7fd652cfba19667d830776074509f3e726f348f0c032"
+    },
+    "vs/editor/common/model/textModelSearch.js": {
+      "bytes": 20814,
+      "sha256": "22e84ea9df611bd02571b4dd1bbe193a746a3ffd20b5db556429eace361e9fdd"
+    },
+    "vs/editor/common/model.js": {
+      "bytes": 5132,
+      "sha256": "95c1910f6a8ac6c1ca9031ede08f482ad949932b4cddf680b3bd4cf308d2f240"
+    },
+    "vs/editor/common/services/editorBaseApi.js": {
+      "bytes": 1833,
+      "sha256": "3005ccba4e22158ce826db98d382970917272ac6d18ecf339927292e8018e607"
+    },
+    "vs/editor/common/services/editorWebWorker.js": {
+      "bytes": 14672,
+      "sha256": "d0dd5efa78ce570a03da7180e8b551f84749fc915a4a5b4b1a37f5775c43fa0c"
+    },
+    "vs/editor/common/services/editorWorkerHost.js": {
+      "bytes": 697,
+      "sha256": "658140be66fe4cdb1f8b6a0a6e4074f54ec2f7dcc1087ce09d3b2ae2f7c9564e"
+    },
+    "vs/editor/common/services/findSectionHeaders.js": {
+      "bytes": 9501,
+      "sha256": "05485d2be0c088398b7055f2d5e8064b83f144d075472987161b33adb8e8927b"
+    },
+    "vs/editor/common/services/textModelSync/textModelSync.impl.js": {
+      "bytes": 11323,
+      "sha256": "5af688386a76367f91a5eb75dd4a5750272914c3b4a4ea56e10bb8cc6affe6db"
+    },
+    "vs/editor/common/services/unicodeTextModelHighlighter.js": {
+      "bytes": 9003,
+      "sha256": "9fe453b5754da3dcdbc6037ce76ffab6760cd842eea8959d134fbec6a5667ba4"
+    },
+    "vs/editor/common/standalone/standaloneEnums.js": {
+      "bytes": 51546,
+      "sha256": "ff43b9446393db90eadc4934d5580be3ca51b345699a8f911dbe7ae2a9b40428"
+    },
+    "vs/editor/common/tokenizationRegistry.js": {
+      "bytes": 4185,
+      "sha256": "766444e1810bb3bf1c0c3a4a575e039c2c48aa0d177663258c60f3804e4408fb"
+    },
+    "vs/editor/editor.worker.js": {
+      "bytes": 293,
+      "sha256": "6fbf56462b7fce38d9fb42ae660679d29b686d0b5b096622c5fdbf8eb5ab02bc"
+    },
+    "vs/editor/editor.worker.start.js": {
+      "bytes": 1710,
+      "sha256": "ce3ec6d99f2093f0d10c0f2603003b8cf50b727d1eb1d6d0cf970934c4cb0e31"
+    },
+    "vs/internal/common/initialize.js": {
+      "bytes": 343,
+      "sha256": "7e29251703447ee77049260dffe4b46289033ae50d500415fda6ab2713ce4261"
+    },
+    "vs/languages/features/css/css.worker.js": {
+      "bytes": 227,
+      "sha256": "10b5bc24aca1ea80bcc42fc27d8ef0515a527e1f0a53a0c1b0dd24f3ccf9ef15"
+    },
+    "vs/languages/features/css/cssWorker.js": {
+      "bytes": 6466,
+      "sha256": "7947b4e3231f73fa65bc0231e357cec64150cfe11b7dd4662cf42b27061ee7f2"
+    },
+    "vs/languages/features/html/html.worker.js": {
+      "bytes": 230,
+      "sha256": "5908b63207902f7dcac93a7ffe04ad472e0399ecdf90776ad9a99dd113213fba"
+    },
+    "vs/languages/features/html/htmlWorker.js": {
+      "bytes": 4085,
+      "sha256": "48574ccb49fe79d5b7e657e1c846aad8c606a7bab295d89115b3a4b91eb22a6f"
+    },
+    "vs/languages/features/json/json.worker.js": {
+      "bytes": 230,
+      "sha256": "99701906248637e92da3cf3c5ebec2f9e7bb4d0e7f7c19dfd995e07e81bf447b"
+    },
+    "vs/languages/features/json/jsonWorker.js": {
+      "bytes": 6286,
+      "sha256": "a67a142f2b025890eb835613317f5e6dd4c42d4dee038bcefc6601d66635ace2"
+    },
+    "vs/languages/features/typescript/lib/lib.js": {
+      "bytes": 3213598,
+      "sha256": "aae27f4db5cf66482ec2eab72d8e62aea200ae6524690d73242809687572033e"
+    },
+    "vs/languages/features/typescript/lib/typescriptServices.js": {
+      "bytes": 1546,
+      "sha256": "d4eb8e3b219506c57ce8027f5b1b48c478092c6c9f7590d99aac65c111a9cf10"
+    },
+    "vs/languages/features/typescript/lib/typescriptServices.part1.js": {
+      "bytes": 3025250,
+      "sha256": "a6b995bb71db79f7b78729b18b30295a91df609f8849d8e07acd19469034877e"
+    },
+    "vs/languages/features/typescript/lib/typescriptServices.part2.js": {
+      "bytes": 3025250,
+      "sha256": "7467079cf98a94a453887b9251ebe0942db6b83484850dad75dc9ae486ecd187"
+    },
+    "vs/languages/features/typescript/lib/typescriptServices.part3.js": {
+      "bytes": 3025248,
+      "sha256": "60a902292fc6fbc4f0a084eb9817a002b8baec3f3edd136b7a63d8360d19a230"
+    },
+    "vs/languages/features/typescript/ts.worker.js": {
+      "bytes": 445,
+      "sha256": "18bdd5fd4a362f071a27f56ffe6d3ece52786cbc61b676d49b7d128d4258cfe4"
+    },
+    "vs/languages/features/typescript/tsWorker.js": {
+      "bytes": 11003,
+      "sha256": "a119d7fdbeecb9b3033741ac48ef370a9ca4b82f3645c6b030d693e587c26c63"
+    },
+    "vs/nls.js": {
+      "bytes": 2740,
+      "sha256": "aa4fe6c10762f61ef9e0cf4cdf544cad7144c9e2d96c5e785710ac28f0d88fde"
+    },
+    "external/@vscode/diff/dist/api.js": {
+      "bytes": 20587,
+      "sha256": "432d2ca70fd23b2be20188bced28eb93ba0d3ceaff93bd91993c0af652c2860e"
+    },
+    "external/@vscode/diff/dist/defaultLinesDiffComputer.js": {
+      "bytes": 80254,
+      "sha256": "861dae2dd7aa7db557be0484804f584d0d99df3e137150f0ced6493268f06f52"
+    },
+    "external/@vscode/l10n/dist/browser.js": {
+      "bytes": 1231,
+      "sha256": "2cc88f8c82377e9d26bbee5f0e4ba0342a6eade5eeaf02c1d044250c24b0d8dc"
+    },
+    "external/jsonc-parser/lib/esm/impl/format.js": {
+      "bytes": 11076,
+      "sha256": "e5b28bd01cbffb4b63234b57f48cf0589bc3c3b0d4500cccdcebe2a74d99338a"
+    },
+    "external/jsonc-parser/lib/esm/impl/parser.js": {
+      "bytes": 15149,
+      "sha256": "dfa5d3281fb5cc479f1d6655ba16b5ac10a8c9bbdf9d7f3f0eb6e9077d10b9e7"
+    },
+    "external/jsonc-parser/lib/esm/impl/scanner.js": {
+      "bytes": 19187,
+      "sha256": "976de9ffa24247fea4eec4951c90249e2ef6ed805453d18f3e1e1969149719a2"
+    },
+    "external/jsonc-parser/lib/esm/impl/string-intern.js": {
+      "bytes": 1082,
+      "sha256": "41d80022ba3f8ba8b23a550670cf0e60a04f50a1a25480c1089419256d5df60b"
+    },
+    "external/jsonc-parser/lib/esm/main.js": {
+      "bytes": 5371,
+      "sha256": "984ec09ce9105230fde57f483e71904ffaae191b52bf79d1d7a87527d3de71ad"
+    },
+    "external/vscode-css-languageservice/lib/esm/beautify/beautify-css.js": {
+      "bytes": 53580,
+      "sha256": "151d3077df540894034d4b4c938b9602ba10d41ac6202484814db918ab00e77c"
+    },
+    "external/vscode-css-languageservice/lib/esm/cssLanguageService.js": {
+      "bytes": 4775,
+      "sha256": "812296a75e90a44845d7f55e30565b680bfcd9343469a33fd3d014dc3e255dd2"
+    },
+    "external/vscode-css-languageservice/lib/esm/cssLanguageTypes.js": {
+      "bytes": 2107,
+      "sha256": "600df8ad9460d38e2b6703280c3c679f990c9cbc0ebd924672a00db9c650cdd5"
+    },
+    "external/vscode-css-languageservice/lib/esm/data/webCustomData.js": {
+      "bytes": 963093,
+      "sha256": "5c0e824d777bf1ddc822dfcbc374f18038d0b51b6b4d1989ee973e63b9ec8f79"
+    },
+    "external/vscode-css-languageservice/lib/esm/languageFacts/builtinData.js": {
+      "bytes": 12366,
+      "sha256": "d51555d63345ad66f2a4692e43819e6237e0b96a51ed9fa1f99a644c43b14c48"
+    },
+    "external/vscode-css-languageservice/lib/esm/languageFacts/colors.js": {
+      "bytes": 19572,
+      "sha256": "5e2364c6d9c0873f6ea8ca0ad11366cf88057667aae4c50f014a142208b2066b"
+    },
+    "external/vscode-css-languageservice/lib/esm/languageFacts/dataManager.js": {
+      "bytes": 3392,
+      "sha256": "9ec28774ac6d60287549d8730f20eb249e4baa086f2ea28a7387c6e02efc8b20"
+    },
+    "external/vscode-css-languageservice/lib/esm/languageFacts/dataProvider.js": {
+      "bytes": 2369,
+      "sha256": "318ec921fb842458403c3178472a395a4c7f8e3754a02affebd6bc2abc01fead"
+    },
+    "external/vscode-css-languageservice/lib/esm/languageFacts/entry.js": {
+      "bytes": 4631,
+      "sha256": "0b27cd673b869194b390abdf7885cc6519a5be062e824cebe96d865a15f7c158"
+    },
+    "external/vscode-css-languageservice/lib/esm/parser/cssErrors.js": {
+      "bytes": 3625,
+      "sha256": "99c6910c7a0675fd7cca472cc48714a5b8f720a6ef931dda5be6aac934e17860"
+    },
+    "external/vscode-css-languageservice/lib/esm/parser/cssNodes.js": {
+      "bytes": 43057,
+      "sha256": "0e3c61a0dad1af0d07919962a81dac2d79793971dba025e26746df46dcc6b270"
+    },
+    "external/vscode-css-languageservice/lib/esm/parser/cssParser.js": {
+      "bytes": 70411,
+      "sha256": "aea85ce02b2ba6b99be68584cf09a578d041b2633567cb06534512f1942d5768"
+    },
+    "external/vscode-css-languageservice/lib/esm/parser/cssScanner.js": {
+      "bytes": 21847,
+      "sha256": "8f170cce340b83f1513bc5083325ab99694a37cfafc139eca0279738040fee9c"
+    },
+    "external/vscode-css-languageservice/lib/esm/parser/cssSymbolScope.js": {
+      "bytes": 11732,
+      "sha256": "6657681fb9cae192392af2268ea523878f4b64b00d22e05d6df99fec8dce0d57"
+    },
+    "external/vscode-css-languageservice/lib/esm/parser/lessParser.js": {
+      "bytes": 27410,
+      "sha256": "3408e3ad61ccf40e3d20fbfb433eee19ebfe172a314e3e7f6e66bd1d67899ad8"
+    },
+    "external/vscode-css-languageservice/lib/esm/parser/lessScanner.js": {
+      "bytes": 2081,
+      "sha256": "e1497bc847f25b66024ecf6c31942b31ff9bcd1d8d753846a33e7cb82e3ba218"
+    },
+    "external/vscode-css-languageservice/lib/esm/parser/scssErrors.js": {
+      "bytes": 858,
+      "sha256": "bb4e42e89e22ac6992903a1c0f46f37195fa0a3c5a7d9150961994c555b0f64b"
+    },
+    "external/vscode-css-languageservice/lib/esm/parser/scssParser.js": {
+      "bytes": 34348,
+      "sha256": "229a2c11b9c516ea1079efc5e6e472bf763a77f851ca2d050c1c87fa09b9a4e4"
+    },
+    "external/vscode-css-languageservice/lib/esm/parser/scssScanner.js": {
+      "bytes": 3540,
+      "sha256": "11951c85d9fcec72abb7643b388285ede18addea2f390bf166b063eb54b10dce"
+    },
+    "external/vscode-css-languageservice/lib/esm/services/cssCodeActions.js": {
+      "bytes": 3755,
+      "sha256": "e6786d3a214e3f4ffe41771edeb7ce14a14ad455fe5fb21d731b756e83508cb9"
+    },
+    "external/vscode-css-languageservice/lib/esm/services/cssCompletion.js": {
+      "bytes": 47265,
+      "sha256": "ab25cae70fa363c785d25a43d95e0fd8ce5d121acc106ac5ad2841706d0b36b2"
+    },
+    "external/vscode-css-languageservice/lib/esm/services/cssFolding.js": {
+      "bytes": 7233,
+      "sha256": "a01ca6169e243dc9d7cef9b14b9e2632b7abe20e6939c95079e44cabc78ac410"
+    },
+    "external/vscode-css-languageservice/lib/esm/services/cssFormatter.js": {
+      "bytes": 5245,
+      "sha256": "16d0f7ea01a7ac4a7f5fac3be201f3421fd9267795f03c681022d72d47cd6fe3"
+    },
+    "external/vscode-css-languageservice/lib/esm/services/cssHover.js": {
+      "bytes": 6412,
+      "sha256": "245aecb8b6ff7f06fcca0d7f1f6161beb71d156cdec240a91f74beae954d46ba"
+    },
+    "external/vscode-css-languageservice/lib/esm/services/cssNavigation.js": {
+      "bytes": 20855,
+      "sha256": "645c305a66914b4323653ef5ec9c83d9cb2ea2a36bd8661de49657e1edea91c2"
+    },
+    "external/vscode-css-languageservice/lib/esm/services/cssSelectionRange.js": {
+      "bytes": 2210,
+      "sha256": "de37a0190fc4b8793de8fe71682caa9773b2a06b14a953905aa51a227bac377f"
+    },
+    "external/vscode-css-languageservice/lib/esm/services/cssValidation.js": {
+      "bytes": 2041,
+      "sha256": "17d5b8fa153ddcd96fbacb705e9262ad896aad2b85dc9c7324dc8c3716c83224"
+    },
+    "external/vscode-css-languageservice/lib/esm/services/lessCompletion.js": {
+      "bytes": 11807,
+      "sha256": "ebc14628469344de92d0bd8a14b28723853e496c2bbebc9b57982d88a74526df"
+    },
+    "external/vscode-css-languageservice/lib/esm/services/lint.js": {
+      "bytes": 24771,
+      "sha256": "882af285fab6bffd38c3dc3dcb82a2acb9636c5a8707b1cec27e1e91c1b64669"
+    },
+    "external/vscode-css-languageservice/lib/esm/services/lintRules.js": {
+      "bytes": 4155,
+      "sha256": "28ecd89ad7a6a684df8159384dcc32606842c448c484e744a2b742d21f4846da"
+    },
+    "external/vscode-css-languageservice/lib/esm/services/lintUtil.js": {
+      "bytes": 8249,
+      "sha256": "358e87d6e2551886541979f498d89cb574a220e47b2c9c9af8f825600b2a5ba6"
+    },
+    "external/vscode-css-languageservice/lib/esm/services/pathCompletion.js": {
+      "bytes": 6801,
+      "sha256": "6fcd9cfbdfbb7fddacde0e85a8f1bef89e8dea8cf0b415cf4c178a6d03822446"
+    },
+    "external/vscode-css-languageservice/lib/esm/services/scssCompletion.js": {
+      "bytes": 19579,
+      "sha256": "b101d5984b91c05d40ecb8cf59893303256759a9bb497efaa44a6b42cfdfbe32"
+    },
+    "external/vscode-css-languageservice/lib/esm/services/scssNavigation.js": {
+      "bytes": 2544,
+      "sha256": "ca551cfcbba4e684c2a383d716eaceb1b99598f3a955294b692d444a9c7848c4"
+    },
+    "external/vscode-css-languageservice/lib/esm/services/selectorPrinting.js": {
+      "bytes": 23631,
+      "sha256": "957047d89c87cd02e656b0c226a2c3ca85fbd35c9701178804239ed294306acc"
+    },
+    "external/vscode-css-languageservice/lib/esm/utils/arrays.js": {
+      "bytes": 1342,
+      "sha256": "9f1ef312ddf945ccba1a1a1b81bb207a3dca799695bd70c9c51c3dd4e4e90ccc"
+    },
+    "external/vscode-css-languageservice/lib/esm/utils/objects.js": {
+      "bytes": 525,
+      "sha256": "4eb23facbdca29da7684557ca545a43fc2e421ca661fe94ef5179cc32fb2b8e5"
+    },
+    "external/vscode-css-languageservice/lib/esm/utils/resources.js": {
+      "bytes": 666,
+      "sha256": "e45d1a0ccfdf95366040b83d49e7fc67871329c9681e9005b4336bd70f429096"
+    },
+    "external/vscode-css-languageservice/lib/esm/utils/strings.js": {
+      "bytes": 3155,
+      "sha256": "50a847705c9755a3f5925f6ae554fca1d793db8d782f871c67d1aa210d03ab13"
+    },
+    "external/vscode-html-languageservice/lib/esm/beautify/beautify-css.js": {
+      "bytes": 53580,
+      "sha256": "151d3077df540894034d4b4c938b9602ba10d41ac6202484814db918ab00e77c"
+    },
+    "external/vscode-html-languageservice/lib/esm/beautify/beautify-html.js": {
+      "bytes": 112501,
+      "sha256": "355e6e60d26d7a5286626d0d5ce0279b79b3c1bfe7d086ecf0f7dc56dac42253"
+    },
+    "external/vscode-html-languageservice/lib/esm/beautify/beautify.js": {
+      "bytes": 553,
+      "sha256": "212193f01376c45389292dc3f03c39eb7ac56498c8b4c55ebe636d3c8c53e042"
+    },
+    "external/vscode-html-languageservice/lib/esm/htmlLanguageService.js": {
+      "bytes": 3244,
+      "sha256": "18648ed2d5aab5b8a06e3343453c14ad596b934d0f67ceb013e54a13c03eb7c4"
+    },
+    "external/vscode-html-languageservice/lib/esm/htmlLanguageTypes.js": {
+      "bytes": 4396,
+      "sha256": "79c5150886229c6966c0be06a4906d25588a64689d5f2e318821c9025a4083c9"
+    },
+    "external/vscode-html-languageservice/lib/esm/languageFacts/data/webCustomData.js": {
+      "bytes": 379395,
+      "sha256": "4b7aae9eec961d839f13b3f06d183a265c21d691175feb517f562c8b3fdaa3b6"
+    },
+    "external/vscode-html-languageservice/lib/esm/languageFacts/dataManager.js": {
+      "bytes": 2654,
+      "sha256": "3fcc3135d052538e6c15658fb1cd180d74459526eda1a1b89be9eb7d3c4493c6"
+    },
+    "external/vscode-html-languageservice/lib/esm/languageFacts/dataProvider.js": {
+      "bytes": 3899,
+      "sha256": "9d5996be2d03da1d92372af975a3ba7aeae7e21721c5ee0693cf4c3560f37c3e"
+    },
+    "external/vscode-html-languageservice/lib/esm/parser/htmlEntities.js": {
+      "bytes": 58657,
+      "sha256": "c24ffefeb556c0bf6d0c828ee2c518525214671a6fbef01b5a60971c44329489"
+    },
+    "external/vscode-html-languageservice/lib/esm/parser/htmlParser.js": {
+      "bytes": 6756,
+      "sha256": "81c156158184f468d187806677010921b577b5b10b28c5d8ef39bdf14051aaca"
+    },
+    "external/vscode-html-languageservice/lib/esm/parser/htmlScanner.js": {
+      "bytes": 17026,
+      "sha256": "767e91ce2e01542705ec0f23733c8f9df3bf7918d93de5ae56431023cd961fc1"
+    },
+    "external/vscode-html-languageservice/lib/esm/services/htmlCompletion.js": {
+      "bytes": 27464,
+      "sha256": "7a525342a10b05cd8975620147c6cd3a1c78317ef9c807a0aed12e4200577ea1"
+    },
+    "external/vscode-html-languageservice/lib/esm/services/htmlFolding.js": {
+      "bytes": 7203,
+      "sha256": "27976bcb8f8434030d2d9567395eedba3be7bc34ffc8cbbf9fec42cfc285cb8e"
+    },
+    "external/vscode-html-languageservice/lib/esm/services/htmlFormatter.js": {
+      "bytes": 6194,
+      "sha256": "8447e546876a8ad48cebd6afe86d37dec46ac5b48bb87f66f86abbe8de09311d"
+    },
+    "external/vscode-html-languageservice/lib/esm/services/htmlHighlighting.js": {
+      "bytes": 2133,
+      "sha256": "b36a15e8b8574b6a6fbd76676a648d49d6290509b49bfce1fce7ae3b8352f738"
+    },
+    "external/vscode-html-languageservice/lib/esm/services/htmlHover.js": {
+      "bytes": 11076,
+      "sha256": "91a8b9b8477de2857a1fb10743ae7d533627d9a704311ef5fb66b6ea9248aa63"
+    },
+    "external/vscode-html-languageservice/lib/esm/services/htmlLinkedEditing.js": {
+      "bytes": 1407,
+      "sha256": "79ad732a27b7cf1a1c5c437a735b6f499d572c1d93f8fe7a05f5c0be31bb400b"
+    },
+    "external/vscode-html-languageservice/lib/esm/services/htmlLinks.js": {
+      "bytes": 6707,
+      "sha256": "6dc528bb1dee1c49d5b392210b5764b2d282b751c138dd3878df22dae4a71030"
+    },
+    "external/vscode-html-languageservice/lib/esm/services/htmlMatchingTagPosition.js": {
+      "bytes": 1287,
+      "sha256": "2b8dad9b40d7f7aa674caec546a15ba0bf03d571039d208bfd64dc3e2af7d5f8"
+    },
+    "external/vscode-html-languageservice/lib/esm/services/htmlRename.js": {
+      "bytes": 1736,
+      "sha256": "99fb5d1a85c61f73b9bdc824dc5a038644055a1a7187593ecbeeb2ae69d133b8"
+    },
+    "external/vscode-html-languageservice/lib/esm/services/htmlSelectionRange.js": {
+      "bytes": 7608,
+      "sha256": "22a2b4fac5f7364f0234c1f8494c88b7c94d6cb70ac15e7bd542779c19ba87a4"
+    },
+    "external/vscode-html-languageservice/lib/esm/services/htmlSymbolsProvider.js": {
+      "bytes": 2310,
+      "sha256": "2ea3400af368b308a337c486564f22e3a3666438e441fb8dad70ec63be051568"
+    },
+    "external/vscode-html-languageservice/lib/esm/services/pathCompletion.js": {
+      "bytes": 5192,
+      "sha256": "b79d832845d76f8852b78cd65bc98715b5c0568adb802e0a1fcf37933b554e4c"
+    },
+    "external/vscode-html-languageservice/lib/esm/utils/arrays.js": {
+      "bytes": 1433,
+      "sha256": "386ab56812e4827d155912bdd45f87d23ec9b6c36fcd1590797ef93ef8c02efa"
+    },
+    "external/vscode-html-languageservice/lib/esm/utils/markup.js": {
+      "bytes": 680,
+      "sha256": "59cccd20d4402097133f858c47b9cac99f2b9fd70cd92ac8a482db8a84b88bf5"
+    },
+    "external/vscode-html-languageservice/lib/esm/utils/object.js": {
+      "bytes": 442,
+      "sha256": "ab0bc7651dfc0b041d3acaff067d41a3caa5b6bbd0618594268329038253d914"
+    },
+    "external/vscode-html-languageservice/lib/esm/utils/strings.js": {
+      "bytes": 1555,
+      "sha256": "5c06aa8f2182acc5fda3d7e62bc83dd9b4dd577e476008eeeae442cabc79deb4"
+    },
+    "external/vscode-json-languageservice/lib/esm/jsonLanguageService.js": {
+      "bytes": 3433,
+      "sha256": "3660018a0d91ebc863a7c241221430ecb39786f9b7508355971671efe5eced42"
+    },
+    "external/vscode-json-languageservice/lib/esm/jsonLanguageTypes.js": {
+      "bytes": 3761,
+      "sha256": "c0ec748e0bb58346b6793df13b07206aac0faba8290826433656026fb51bf215"
+    },
+    "external/vscode-json-languageservice/lib/esm/parser/jsonParser.js": {
+      "bytes": 58599,
+      "sha256": "b9a899bfb6bd0f82a14d0a39f0e3e67d7f00fc005c591172ddfd86b78a466c7f"
+    },
+    "external/vscode-json-languageservice/lib/esm/services/configuration.js": {
+      "bytes": 20992,
+      "sha256": "ae4c13781c705010119c24ffe1c11d742024a075a9f6f68e86f4a4192c0110a0"
+    },
+    "external/vscode-json-languageservice/lib/esm/services/jsonCompletion.js": {
+      "bytes": 44224,
+      "sha256": "bd337260174731673fbca6fd1e6bda865705aaf6ddd5e45a69fabebeacbf672d"
+    },
+    "external/vscode-json-languageservice/lib/esm/services/jsonDocumentSymbols.js": {
+      "bytes": 12254,
+      "sha256": "ad06392ba09826aeb9176e611d1eaf80b204cd209a9ab95d494192af28935830"
+    },
+    "external/vscode-json-languageservice/lib/esm/services/jsonFolding.js": {
+      "bytes": 5343,
+      "sha256": "c4aa698bfedeed166a6610ae732720918ad0cedcd24452f93e68a76ee0d064a1"
+    },
+    "external/vscode-json-languageservice/lib/esm/services/jsonHover.js": {
+      "bytes": 5299,
+      "sha256": "caf2a6f0a4b368938f156549c76efbfdfd71c588d4dedd18abdc048d571bcaf1"
+    },
+    "external/vscode-json-languageservice/lib/esm/services/jsonLinks.js": {
+      "bytes": 2612,
+      "sha256": "dd85f05c1259ab309c7a098d86c790fd452a070fbcdd8c8d0de3830541952924"
+    },
+    "external/vscode-json-languageservice/lib/esm/services/jsonSchemaService.js": {
+      "bytes": 24758,
+      "sha256": "5841d35f14c8616d661d83cca720d8e4cb451530a387ec15f6cb1f8ed4d8c263"
+    },
+    "external/vscode-json-languageservice/lib/esm/services/jsonSelectionRanges.js": {
+      "bytes": 2874,
+      "sha256": "5cbb957a23cd4008f864dc8efe4448c1257631a70bde1850e1160e60a4db8226"
+    },
+    "external/vscode-json-languageservice/lib/esm/services/jsonValidation.js": {
+      "bytes": 7217,
+      "sha256": "a9e29067a2c6dd47bcf730b1cc4a60fa6ad539168dcfff49be658a6b3c0a9844"
+    },
+    "external/vscode-json-languageservice/lib/esm/utils/colors.js": {
+      "bytes": 2367,
+      "sha256": "67b9eaa4be373160c0479b089782afd75cb922c1d7bee25d2b4c4651965d4af2"
+    },
+    "external/vscode-json-languageservice/lib/esm/utils/format.js": {
+      "bytes": 1106,
+      "sha256": "695cc7790388bb9c427274fcbc4faed9a30b3f3971063b1032c2455814dbae85"
+    },
+    "external/vscode-json-languageservice/lib/esm/utils/glob.js": {
+      "bytes": 5020,
+      "sha256": "8838effa6ff0bd032ec4e4155ec062d428d077dfb44bb97b2fac68a393dc4688"
+    },
+    "external/vscode-json-languageservice/lib/esm/utils/json.js": {
+      "bytes": 1669,
+      "sha256": "54cff6b692c721161106696442c7b2b1d0fff7012ac7c93e3a7eb9219e15b553"
+    },
+    "external/vscode-json-languageservice/lib/esm/utils/objects.js": {
+      "bytes": 1994,
+      "sha256": "556669ad935f2b7e268686bc9b4102e4e20531259938a6132bf6cc355ed172f9"
+    },
+    "external/vscode-json-languageservice/lib/esm/utils/propertyTree.js": {
+      "bytes": 2838,
+      "sha256": "55f4fa0cf10e942792b093b29e3186bd807b0bb58a0d2adedd10472c318539d5"
+    },
+    "external/vscode-json-languageservice/lib/esm/utils/sort.js": {
+      "bytes": 23995,
+      "sha256": "e9df1a73c57d0872d1cf89b9cd6331ea4f64127821066364ff7cc98d89f4742b"
+    },
+    "external/vscode-json-languageservice/lib/esm/utils/strings.js": {
+      "bytes": 1960,
+      "sha256": "850de9b4b157110adb4249a93cfd240ac61ae23b6d29ffd48e0197338ba5dff7"
+    },
+    "external/vscode-languageserver-textdocument/lib/esm/main.js": {
+      "bytes": 9742,
+      "sha256": "1c83f719333e9c6799b574df8f8aad57118f9b9a69a7df4412439f3d422489a1"
+    },
+    "external/vscode-languageserver-types/lib/esm/main.js": {
+      "bytes": 67856,
+      "sha256": "425fa6449e725c77ca500c5571eae7710cec1b4b71e39a0d3acd8251e24cd3bb"
+    },
+    "external/vscode-uri/lib/esm/index.js": {
+      "bytes": 10841,
+      "sha256": "554f1374b69599f9bd0e1055634786c14e045b5e15c83e3d6e0ff5347bea0daf"
+    }
+  }
+}

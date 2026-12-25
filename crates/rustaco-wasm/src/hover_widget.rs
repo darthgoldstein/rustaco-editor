@@ -33,6 +33,9 @@ type Emit = Rc<dyn Fn(&js_sys::Object) -> JsValue>;
 #[derive(Deserialize, Default, Clone)]
 #[serde(rename_all = "camelCase", default)]
 pub struct MarkdownContentSync {
+    /// Pinned marked+DOMPurify HTML (milestone 8); empty only for the
+    /// pre-`ready()` core-subset fallback in `blocks`.
+    pub html: String,
     pub blocks: Vec<Value>,
     pub has_code: bool,
 }
@@ -275,9 +278,58 @@ fn append_inlines(parent: &HtmlElement, inlines: &Value, emit: &Emit) {
 }
 
 /// The rendered markdown of one markdown string
-/// (`div.rendered-markdown` with its blocks).
-pub(crate) fn rendered_markdown(blocks: &[Value], emit: &Emit, font_family: &str, font_size: f64) -> HtmlElement {
+/// (`div.rendered-markdown` with its blocks). Pinned HTML is set
+/// directly; link clicks are reported as `hoverLink` for the shell's
+/// opener/command routing, and code blocks take the editor font.
+pub(crate) fn rendered_markdown(content: &MarkdownContentSync, emit: &Emit, font_family: &str, font_size: f64) -> HtmlElement {
     let root = el("div", "rendered-markdown");
+    if !content.html.is_empty() {
+        root.set_inner_html(&content.html);
+        if let Ok(codes) = root.query_selector_all("div.code") {
+            for i in 0..codes.length() {
+                if let Some(code) = codes.item(i).and_then(|n| n.dyn_into::<HtmlElement>().ok()) {
+                    set_style(
+                        &code,
+                        &format!("font-family:{font_family};font-size:{font_size}px;"),
+                    );
+                }
+            }
+        }
+        if let Ok(links) = root.query_selector_all("a[data-href]") {
+            for i in 0..links.length() {
+                let Some(link) = links.item(i).and_then(|n| n.dyn_into::<HtmlElement>().ok())
+                else {
+                    continue;
+                };
+                let href = link.get_attribute("data-href").unwrap_or_default();
+                let emit = emit.clone();
+                let closure = Closure::wrap(Box::new(move |e: Event| {
+                    e.prevent_default();
+                    e.stop_propagation();
+                    // `command:<id>?<args>` links route as commands,
+                    // as the core subset reported them.
+                    let (command, command_args) = match href.strip_prefix("command:") {
+                        Some(rest) => match rest.split_once('?') {
+                            Some((id, args)) => (id.to_string(), args.to_string()),
+                            None => (rest.to_string(), String::new()),
+                        },
+                        None => (String::new(), String::new()),
+                    };
+                    emit(&obj(&[
+                        ("type", s("hoverLink")),
+                        ("href", s(&href)),
+                        ("command", s(&command)),
+                        ("commandArgs", s(&command_args)),
+                    ]));
+                }) as Box<dyn FnMut(Event)>);
+                let _ = link
+                    .add_event_listener_with_callback("click", closure.as_ref().unchecked_ref());
+                closure.forget();
+            }
+        }
+        return root;
+    }
+    let blocks = &content.blocks;
     for block in blocks {
         match block["type"].as_str() {
             Some("code") => {
@@ -619,7 +671,7 @@ impl HoverWidgetDom {
                 },
             );
             let _ = hover_contents.append_child(&rendered_markdown(
-                &content.blocks,
+                content,
                 &self.emit,
                 &sync.font_family,
                 sync.font_size,
@@ -1022,7 +1074,7 @@ impl HoverWidgetDom {
             let row = el("div", "hover-row markdown-hover");
             let hover_contents = el("div", "hover-contents");
             let _ = hover_contents.append_child(&rendered_markdown(
-                &content.blocks,
+                content,
                 &self.emit,
                 &sync.font_family,
                 sync.font_size,
