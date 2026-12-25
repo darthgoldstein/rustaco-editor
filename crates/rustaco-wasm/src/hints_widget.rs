@@ -203,7 +203,7 @@ impl ParameterHintsDom {
                     documentation.set_text_content(Some(text));
                 } else if let Some(markdown) = &doc.markdown {
                     let rendered = rendered_markdown(
-                        &markdown.blocks,
+                        markdown,
                         &self.emit,
                         &sync.font_family,
                         sync.font_size,
@@ -219,7 +219,7 @@ impl ParameterHintsDom {
                 let _ = self.docs.append_child(&paragraph);
             } else if let Some(markdown) = &doc.markdown {
                 let rendered = rendered_markdown(
-                    &markdown.blocks,
+                    markdown,
                     &self.emit,
                     &sync.font_family,
                     sync.font_size,

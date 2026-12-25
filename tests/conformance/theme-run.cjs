@@ -62,6 +62,13 @@ const steps = async () => {
     await colorize(`colorize in ${theme}`, 'const x = 1; // hi\nlet s = "str";', 'javascript', {});
     record(`token css in ${theme}`, [...document.querySelectorAll('style.monaco-colors')]
       .flatMap((style) => style.textContent.split('\n').filter((line) => line.startsWith('.mtk'))));
+    // Registered colour defaults (milestone 8): every --vscode-*
+    // variable the theme service writes, as a sorted map.
+    record(`colour variables in ${theme}`, Object.fromEntries(
+      [...document.querySelectorAll('style.monaco-colors')]
+        .flatMap((style) => [...style.textContent.matchAll(/(--vscode-[a-zA-Z0-9-]+):\s*([^;]+);/g)]
+          .map((m) => [m[1], m[2].trim()]).filter(([name]) => !name.startsWith('--vscode-icon-')))
+        .sort(([a], [b]) => a.localeCompare(b))));
   }
 
   monaco.editor.setTheme('no-such-theme');
@@ -227,7 +234,7 @@ async function main() {
       const actual = rustaco.get(name);
       if (JSON.stringify(actual) !== JSON.stringify(expected)) {
         failed++;
-        console.log(`FAIL ${name}\n  monaco:  ${JSON.stringify(expected)}\n  rustaco: ${JSON.stringify(actual)}`);
+        console.log(`FAIL ${name}\n  monaco:  ${JSON.stringify(expected).slice(0, 3000)}\n  rustaco: ${JSON.stringify(actual).slice(0, 3000)}`);
       }
     }
     for (const [name] of pages.rustaco) {

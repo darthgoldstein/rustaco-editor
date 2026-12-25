@@ -1,0 +1,155 @@
+// Generates the codicon stylesheet Rustaco injects with Monaco's editor CSS.
+//
+// Monaco does not ship one static file containing every `.codicon-*:before`
+// rule: `platform/theme/browser/iconsStyleSheet.js` builds those rules at
+// runtime from the icon registry. The registry is seeded from
+// `base/common/codiconsLibrary.js` and `codiconsDerived`, then feature modules
+// add aliases with `registerIcon(id, Codicon.<name>)`. This generator performs
+// that same construction from the pinned monaco-editor 0.58.0 ESM tree and
+// embeds the pinned codicon.ttf byte-for-byte as a data URI (the view injects
+// CSS as a <style> element, so Monaco's relative font URL cannot resolve).
+// The base and modifier stylesheets are copied verbatim apart from that URL.
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const ROOT = path.resolve(__dirname, '..');
+const VS = path.join(ROOT, 'node_modules/monaco-editor/esm/vs');
+const OUT = path.join(ROOT, 'crates/rustaco-wasm/css');
+const read = (rel) => fs.readFileSync(path.join(VS, rel), 'utf8');
+
+// id -> code point, in registry insertion order.
+const icons = new Map();
+// Codicon property name -> id, for resolving registerIcon aliases.
+const codiconProps = new Map();
+
+function register(id, fontCharacter) {
+  const codePoint = typeof fontCharacter === 'string'
+    ? icons.get(fontCharacter)
+    : fontCharacter;
+  if (codePoint === undefined) {
+    throw new Error(`${id} references an unknown codicon: ${fontCharacter}`);
+  }
+  icons.set(id, codePoint);
+}
+
+function parseRegisterTable(rel) {
+  const text = read(rel);
+  const pattern = /(\w+):\s*register\('([^']+)',\s*(0x[0-9a-fA-F]+|'[^']+')\)/g;
+  let match;
+  let count = 0;
+  while ((match = pattern.exec(text))) {
+    const [, prop, id, raw] = match;
+    register(id, raw.startsWith("'") ? raw.slice(1, -1) : Number.parseInt(raw, 16));
+    codiconProps.set(prop, id);
+    count++;
+  }
+  if (!count) throw new Error(`no codicon registrations parsed from ${rel}`);
+  return count;
+}
+
+const libraryCount = parseRegisterTable('base/common/codiconsLibrary.js');
+const derivedCount = parseRegisterTable('base/common/codicons.js');
+
+// Feature aliases: registerIcon('find-collapsed', Codicon.chevronRight, ...).
+// A few alias another registered icon through a local const
+// (folding-manual-collapsed -> foldingCollapsedIcon); resolve those too.
+function* jsFiles(dir) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) yield* jsFiles(full);
+    else if (entry.name.endsWith('.js')) yield full;
+  }
+}
+
+let aliasCount = 0;
+const unresolved = [];
+// Registered inside a widget constructor, not at editor.main load:
+// Monaco's icon stylesheet gains this rule only when the standalone
+// color picker's close button is first constructed.
+const LAZY_ICONS = new Set(['color-picker-close']);
+const lazyIcons = new Map();
+for (const file of jsFiles(VS)) {
+  const text = fs.readFileSync(file, 'utf8');
+  if (!text.includes('registerIcon(')) continue;
+  const locals = new Map();
+  for (const match of text.matchAll(/(?:const|let|var)\s+(\w+)\s*=\s*registerIcon\('([^']+)'/g)) {
+    locals.set(match[1], match[2]);
+  }
+  for (const match of text.matchAll(/registerIcon\('([^']+)',\s*(Codicon\.(\w+)|(\w+))/g)) {
+    const [, id, , codiconProp, local] = match;
+    const targetId = codiconProp ? codiconProps.get(codiconProp) : locals.get(local);
+    if (!targetId || !icons.has(targetId)) {
+      unresolved.push(`${path.relative(VS, file)}: ${id}`);
+      continue;
+    }
+    if (LAZY_ICONS.has(id)) {
+      lazyIcons.set(id, icons.get(targetId));
+      continue;
+    }
+    if (!icons.has(id)) aliasCount++;
+    icons.set(id, icons.get(targetId));
+  }
+}
+if (unresolved.length) {
+  console.error(`unresolved registerIcon aliases:\n${unresolved.join('\n')}`);
+  process.exit(1);
+}
+
+const font = fs.readFileSync(path.join(VS, 'base/browser/ui/codicons/codicon/codicon.ttf'));
+const fontSha256 = crypto.createHash('sha256').update(font).digest('hex');
+const baseCss = read('base/browser/ui/codicons/codicon/codicon.css')
+  .replace('url(./codicon.ttf)', `url(data:font/ttf;base64,${font.toString('base64')})`);
+if (!baseCss.includes('data:font/ttf;base64,')) throw new Error('codicon font URL not replaced');
+const modifiersCss = read('base/browser/ui/codicons/codicon/codicon-modifiers.css');
+
+// iconsStyleSheet.js rule and :root variable shapes.
+const escapeContent = (codePoint) => `'\\${codePoint.toString(16)}'`;
+const rules = [];
+const rootVars = [];
+for (const [id, codePoint] of icons) {
+  rules.push(`.codicon-${id}:before { content: ${escapeContent(codePoint)}; }`);
+  rootVars.push(`--vscode-icon-${id}-content: ${escapeContent(codePoint)}; --vscode-icon-${id}-font-family: 'codicon';`);
+}
+
+const css = [
+  '/* Codicon stylesheet generated by scripts/gen-codicons.cjs from pinned',
+  '   monaco-editor 0.58.0 (MIT, Microsoft): base/modifier CSS verbatim,',
+  '   icon rules built as platform/theme/browser/iconsStyleSheet.js builds',
+  '   them, codicon.ttf embedded byte-for-byte as a data URI. Do not edit. */',
+  baseCss.trimEnd(),
+  modifiersCss.trimEnd(),
+  ...rules,
+  `:root { ${rootVars.join(' ')} }`,
+  '',
+].join('\n');
+
+fs.mkdirSync(OUT, { recursive: true });
+fs.writeFileSync(path.join(OUT, 'codicons.css'), css);
+const lazyCss = [
+  '/* Lazily registered codicon rules; see scripts/gen-codicons.cjs. */',
+  ...[...lazyIcons].map(([id, codePoint]) =>
+    `.codicon-${id}:before { content: ${escapeContent(codePoint)}; }\n` +
+    `:root { --vscode-icon-${id}-content: ${escapeContent(codePoint)}; --vscode-icon-${id}-font-family: 'codicon'; }`),
+  '',
+].join('\n');
+fs.writeFileSync(path.join(OUT, 'codicons-lazy.css'), lazyCss);
+fs.writeFileSync(path.join(OUT, 'codicons-manifest.json'), JSON.stringify({
+  version: '0.58.0',
+  libraryIcons: libraryCount,
+  derivedIcons: derivedCount,
+  aliasIcons: aliasCount,
+  totalIcons: icons.size,
+  lazyIcons: [...lazyIcons.keys()],
+  font: 'base/browser/ui/codicons/codicon/codicon.ttf',
+  fontBytes: font.length,
+  fontSha256,
+  sources: [
+    'base/common/codiconsLibrary.js',
+    'base/common/codicons.js',
+    'base/browser/ui/codicons/codicon/codicon.css',
+    'base/browser/ui/codicons/codicon/codicon-modifiers.css',
+    'registerIcon aliases across esm/vs',
+  ],
+}, null, 2) + '\n');
+console.log(`wrote ${icons.size} codicon rules (${libraryCount} library, ${derivedCount} derived, ${aliasCount} aliases), ${css.length} bytes, font sha256 ${fontSha256}`);
