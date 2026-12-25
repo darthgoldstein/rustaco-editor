@@ -1,0 +1,3821 @@
+[
+ {
+  "id": "foreground",
+  "defaults": {
+   "dark": "#CCCCCC",
+   "light": "#616161",
+   "hcDark": "#FFFFFF",
+   "hcLight": "#292929"
+  }
+ },
+ {
+  "id": "strongForeground",
+  "defaults": {
+   "dark": "#FFFFFF",
+   "light": "#000000",
+   "hcDark": "#FFFFFF",
+   "hcLight": "#000000"
+  }
+ },
+ {
+  "id": "disabledForeground",
+  "defaults": {
+   "dark": "#CCCCCC80",
+   "light": "#61616180",
+   "hcDark": "#A5A5A5",
+   "hcLight": "#7F7F7F"
+  }
+ },
+ {
+  "id": "errorForeground",
+  "defaults": {
+   "dark": "#F48771",
+   "light": "#A1260D",
+   "hcDark": "#F48771",
+   "hcLight": "#B5200D"
+  }
+ },
+ {
+  "id": "descriptionForeground",
+  "defaults": {
+   "light": "#717171",
+   "dark": {
+    "op": "transparent",
+    "value": "foreground",
+    "factor": 0.7
+   },
+   "hcDark": {
+    "op": "transparent",
+    "value": "foreground",
+    "factor": 0.7
+   },
+   "hcLight": {
+    "op": "transparent",
+    "value": "foreground",
+    "factor": 0.7
+   }
+  }
+ },
+ {
+  "id": "icon.foreground",
+  "defaults": {
+   "dark": "#C5C5C5",
+   "light": "#424242",
+   "hcDark": "#FFFFFF",
+   "hcLight": "#292929"
+  }
+ },
+ {
+  "id": "focusBorder",
+  "defaults": {
+   "dark": "#007FD4",
+   "light": "#0090F1",
+   "hcDark": "#F38518",
+   "hcLight": "#006BBD"
+  }
+ },
+ {
+  "id": "contrastBorder",
+  "defaults": {
+   "light": null,
+   "dark": null,
+   "hcDark": "#6FC3DF",
+   "hcLight": "#0F4A85"
+  }
+ },
+ {
+  "id": "contrastActiveBorder",
+  "defaults": {
+   "light": null,
+   "dark": null,
+   "hcDark": "focusBorder",
+   "hcLight": "focusBorder"
+  }
+ },
+ {
+  "id": "selection.background",
+  "defaults": null
+ },
+ {
+  "id": "textLink.foreground",
+  "defaults": {
+   "light": "#006AB1",
+   "dark": "#3794FF",
+   "hcDark": "#21A6FF",
+   "hcLight": "#0F4A85"
+  }
+ },
+ {
+  "id": "textLink.activeForeground",
+  "defaults": {
+   "light": "#006AB1",
+   "dark": "#3794FF",
+   "hcDark": "#21A6FF",
+   "hcLight": "#0F4A85"
+  }
+ },
+ {
+  "id": "textSeparator.foreground",
+  "defaults": {
+   "light": "#0000002e",
+   "dark": "#ffffff2e",
+   "hcDark": "#000000",
+   "hcLight": "#292929"
+  }
+ },
+ {
+  "id": "textPreformat.foreground",
+  "defaults": {
+   "light": "#A31515",
+   "dark": "#D7BA7D",
+   "hcDark": "#FFFFFF",
+   "hcLight": "#FFFFFF"
+  }
+ },
+ {
+  "id": "textPreformat.background",
+  "defaults": {
+   "light": "#0000001A",
+   "dark": "#FFFFFF1A",
+   "hcDark": null,
+   "hcLight": "#09345f"
+  }
+ },
+ {
+  "id": "textPreformat.border",
+  "defaults": {
+   "light": null,
+   "dark": null,
+   "hcDark": "contrastBorder",
+   "hcLight": null
+  }
+ },
+ {
+  "id": "textBlockQuote.background",
+  "defaults": {
+   "light": "#f2f2f2",
+   "dark": "#222222",
+   "hcDark": null,
+   "hcLight": "#F2F2F2"
+  }
+ },
+ {
+  "id": "textBlockQuote.border",
+  "defaults": {
+   "light": "#007acc80",
+   "dark": "#007acc80",
+   "hcDark": "#ffffff",
+   "hcLight": "#292929"
+  }
+ },
+ {
+  "id": "textCodeBlock.background",
+  "defaults": {
+   "light": "#dcdcdc66",
+   "dark": "#0a0a0a66",
+   "hcDark": "#000000",
+   "hcLight": "#F2F2F2"
+  }
+ },
+ {
+  "id": "charts.foreground",
+  "defaults": "foreground"
+ },
+ {
+  "id": "charts.lines",
+  "defaults": {
+   "op": "transparent",
+   "value": "foreground",
+   "factor": 0.5
+  }
+ },
+ {
+  "id": "charts.red",
+  "defaults": "editorError.foreground"
+ },
+ {
+  "id": "charts.blue",
+  "defaults": "editorInfo.foreground"
+ },
+ {
+  "id": "charts.yellow",
+  "defaults": "editorWarning.foreground"
+ },
+ {
+  "id": "charts.orange",
+  "defaults": {
+   "dark": "#D18616",
+   "light": "#D18616",
+   "hcDark": "#AB5A00",
+   "hcLight": "#0F4A85"
+  }
+ },
+ {
+  "id": "charts.green",
+  "defaults": {
+   "dark": "#89D185",
+   "light": "#388A34",
+   "hcDark": "#89D185",
+   "hcLight": "#374e06"
+  }
+ },
+ {
+  "id": "charts.purple",
+  "defaults": {
+   "dark": "#B180D7",
+   "light": "#652D90",
+   "hcDark": "#B180D7",
+   "hcLight": "#652D90"
+  }
+ },
+ {
+  "id": "confetti.color1",
+  "defaults": "charts.red"
+ },
+ {
+  "id": "confetti.color2",
+  "defaults": "charts.orange"
+ },
+ {
+  "id": "confetti.color3",
+  "defaults": "charts.yellow"
+ },
+ {
+  "id": "confetti.color4",
+  "defaults": "charts.green"
+ },
+ {
+  "id": "confetti.color5",
+  "defaults": "charts.blue"
+ },
+ {
+  "id": "confetti.color6",
+  "defaults": "charts.purple"
+ },
+ {
+  "id": "editor.background",
+  "defaults": {
+   "light": "#ffffff",
+   "dark": "#1E1E1E",
+   "hcDark": "#000000",
+   "hcLight": "#ffffff"
+  }
+ },
+ {
+  "id": "editor.foreground",
+  "defaults": {
+   "light": "#333333",
+   "dark": "#BBBBBB",
+   "hcDark": "#ffffff",
+   "hcLight": "foreground"
+  }
+ },
+ {
+  "id": "editorStickyScroll.background",
+  "defaults": "editor.background"
+ },
+ {
+  "id": "editorStickyScrollGutter.background",
+  "defaults": "editor.background"
+ },
+ {
+  "id": "editorStickyScrollHover.background",
+  "defaults": {
+   "dark": "#2A2D2E",
+   "light": "#F0F0F0",
+   "hcDark": null,
+   "hcLight": {
+    "op": "transparent",
+    "value": "#0F4A85",
+    "factor": 0.1
+   }
+  }
+ },
+ {
+  "id": "editorStickyScroll.border",
+  "defaults": {
+   "dark": null,
+   "light": null,
+   "hcDark": "contrastBorder",
+   "hcLight": "contrastBorder"
+  }
+ },
+ {
+  "id": "editorStickyScroll.shadow",
+  "defaults": "scrollbar.shadow"
+ },
+ {
+  "id": "editorWidget.background",
+  "defaults": {
+   "dark": "#252526",
+   "light": "#F3F3F3",
+   "hcDark": "#0C141F",
+   "hcLight": "#ffffff"
+  }
+ },
+ {
+  "id": "editorWidget.foreground",
+  "defaults": "foreground"
+ },
+ {
+  "id": "editorWidget.border",
+  "defaults": {
+   "dark": {
+    "op": "transparent",
+    "value": "editorWidget.foreground",
+    "factor": 0.2
+   },
+   "light": {
+    "op": "transparent",
+    "value": "editorWidget.foreground",
+    "factor": 0.2
+   },
+   "hcDark": "contrastBorder",
+   "hcLight": "contrastBorder"
+  }
+ },
+ {
+  "id": "editorWidget.resizeBorder",
+  "defaults": null
+ },
+ {
+  "id": "editorError.background",
+  "defaults": null
+ },
+ {
+  "id": "editorError.foreground",
+  "defaults": {
+   "dark": "#F14C4C",
+   "light": "#E51400",
+   "hcDark": "#F48771",
+   "hcLight": "#B5200D"
+  }
+ },
+ {
+  "id": "editorError.border",
+  "defaults": {
+   "dark": null,
+   "light": null,
+   "hcDark": {
+    "op": "transparent",
+    "value": "#E47777",
+    "factor": 0.8
+   },
+   "hcLight": "#B5200D"
+  }
+ },
+ {
+  "id": "editorWarning.background",
+  "defaults": null
+ },
+ {
+  "id": "editorWarning.foreground",
+  "defaults": {
+   "dark": "#CCA700",
+   "light": "#BF8803",
+   "hcDark": "#FFD370",
+   "hcLight": "#895503"
+  }
+ },
+ {
+  "id": "editorWarning.border",
+  "defaults": {
+   "dark": null,
+   "light": null,
+   "hcDark": {
+    "op": "transparent",
+    "value": "#FFCC00",
+    "factor": 0.8
+   },
+   "hcLight": {
+    "op": "transparent",
+    "value": "#FFCC00",
+    "factor": 0.8
+   }
+  }
+ },
+ {
+  "id": "editorInfo.background",
+  "defaults": null
+ },
+ {
+  "id": "editorInfo.foreground",
+  "defaults": {
+   "dark": "#59a4f9",
+   "light": "#0063d3",
+   "hcDark": "#59a4f9",
+   "hcLight": "#0063d3"
+  }
+ },
+ {
+  "id": "editorInfo.border",
+  "defaults": {
+   "dark": null,
+   "light": null,
+   "hcDark": {
+    "op": "transparent",
+    "value": "#59a4f9",
+    "factor": 0.8
+   },
+   "hcLight": "#292929"
+  }
+ },
+ {
+  "id": "editorHint.foreground",
+  "defaults": {
+   "dark": {
+    "op": "transparent",
+    "value": "#eeeeee",
+    "factor": 0.7
+   },
+   "light": "#6c6c6c",
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "editorHint.border",
+  "defaults": {
+   "dark": null,
+   "light": null,
+   "hcDark": {
+    "op": "transparent",
+    "value": "#eeeeee",
+    "factor": 0.8
+   },
+   "hcLight": "#292929"
+  }
+ },
+ {
+  "id": "editorLink.activeForeground",
+  "defaults": {
+   "dark": "#4E94CE",
+   "light": "#0000ff",
+   "hcDark": "#00ffff",
+   "hcLight": "#292929"
+  }
+ },
+ {
+  "id": "editor.selectionBackground",
+  "defaults": {
+   "light": "#ADD6FF",
+   "dark": "#264F78",
+   "hcDark": "#f3f518",
+   "hcLight": "#0F4A85"
+  }
+ },
+ {
+  "id": "editor.selectionForeground",
+  "defaults": {
+   "light": null,
+   "dark": null,
+   "hcDark": "#000000",
+   "hcLight": "#ffffff"
+  }
+ },
+ {
+  "id": "editor.inactiveSelectionBackground",
+  "defaults": {
+   "light": {
+    "op": "transparent",
+    "value": "editor.selectionBackground",
+    "factor": 0.5
+   },
+   "dark": {
+    "op": "transparent",
+    "value": "editor.selectionBackground",
+    "factor": 0.5
+   },
+   "hcDark": {
+    "op": "transparent",
+    "value": "editor.selectionBackground",
+    "factor": 0.7
+   },
+   "hcLight": {
+    "op": "transparent",
+    "value": "editor.selectionBackground",
+    "factor": 0.5
+   }
+  }
+ },
+ {
+  "id": "editor.selectionHighlightBackground",
+  "defaults": {
+   "light": {
+    "op": "lessProminent",
+    "value": "editor.selectionBackground",
+    "background": "editor.background",
+    "factor": 0.3,
+    "transparency": 0.6
+   },
+   "dark": {
+    "op": "lessProminent",
+    "value": "editor.selectionBackground",
+    "background": "editor.background",
+    "factor": 0.3,
+    "transparency": 0.6
+   },
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "editor.selectionHighlightBorder",
+  "defaults": {
+   "light": null,
+   "dark": null,
+   "hcDark": "contrastActiveBorder",
+   "hcLight": "contrastActiveBorder"
+  }
+ },
+ {
+  "id": "editor.compositionBorder",
+  "defaults": {
+   "light": "#000000",
+   "dark": "#ffffff",
+   "hcLight": "#000000",
+   "hcDark": "#ffffff"
+  }
+ },
+ {
+  "id": "editor.findMatchBackground",
+  "defaults": {
+   "light": "#A8AC94",
+   "dark": "#515C6A",
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "editor.findMatchForeground",
+  "defaults": null
+ },
+ {
+  "id": "editor.findMatchHighlightBackground",
+  "defaults": {
+   "light": "#EA5C0055",
+   "dark": "#EA5C0055",
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "editor.findMatchHighlightForeground",
+  "defaults": null
+ },
+ {
+  "id": "editor.findRangeHighlightBackground",
+  "defaults": {
+   "dark": "#3a3d4166",
+   "light": "#b4b4b44d",
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "editor.findMatchBorder",
+  "defaults": {
+   "light": null,
+   "dark": null,
+   "hcDark": "contrastActiveBorder",
+   "hcLight": "contrastActiveBorder"
+  }
+ },
+ {
+  "id": "editor.findMatchHighlightBorder",
+  "defaults": {
+   "light": null,
+   "dark": null,
+   "hcDark": "contrastActiveBorder",
+   "hcLight": "contrastActiveBorder"
+  }
+ },
+ {
+  "id": "editor.findRangeHighlightBorder",
+  "defaults": {
+   "dark": null,
+   "light": null,
+   "hcDark": {
+    "op": "transparent",
+    "value": "contrastActiveBorder",
+    "factor": 0.4
+   },
+   "hcLight": {
+    "op": "transparent",
+    "value": "contrastActiveBorder",
+    "factor": 0.4
+   }
+  }
+ },
+ {
+  "id": "editor.hoverHighlightBackground",
+  "defaults": {
+   "light": "#ADD6FF26",
+   "dark": "#264f7840",
+   "hcDark": "#ADD6FF26",
+   "hcLight": null
+  }
+ },
+ {
+  "id": "editorHoverWidget.background",
+  "defaults": "editorWidget.background"
+ },
+ {
+  "id": "editorHoverWidget.foreground",
+  "defaults": "editorWidget.foreground"
+ },
+ {
+  "id": "editorHoverWidget.border",
+  "defaults": "editorWidget.border"
+ },
+ {
+  "id": "editorHoverWidget.statusBarBackground",
+  "defaults": {
+   "dark": {
+    "op": "lighten",
+    "value": "editorHoverWidget.background",
+    "factor": 0.2
+   },
+   "light": {
+    "op": "darken",
+    "value": "editorHoverWidget.background",
+    "factor": 0.05
+   },
+   "hcDark": "editorWidget.background",
+   "hcLight": "editorWidget.background"
+  }
+ },
+ {
+  "id": "editorInlayHint.foreground",
+  "defaults": {
+   "dark": "#969696",
+   "light": "#969696",
+   "hcDark": "#ffffff",
+   "hcLight": "#000000"
+  }
+ },
+ {
+  "id": "editorInlayHint.background",
+  "defaults": {
+   "dark": {
+    "op": "transparent",
+    "value": "badge.background",
+    "factor": 0.1
+   },
+   "light": {
+    "op": "transparent",
+    "value": "badge.background",
+    "factor": 0.1
+   },
+   "hcDark": {
+    "op": "transparent",
+    "value": "#ffffff",
+    "factor": 0.1
+   },
+   "hcLight": {
+    "op": "transparent",
+    "value": "badge.background",
+    "factor": 0.1
+   }
+  }
+ },
+ {
+  "id": "editorInlayHint.typeForeground",
+  "defaults": "editorInlayHint.foreground"
+ },
+ {
+  "id": "editorInlayHint.typeBackground",
+  "defaults": "editorInlayHint.background"
+ },
+ {
+  "id": "editorInlayHint.parameterForeground",
+  "defaults": "editorInlayHint.foreground"
+ },
+ {
+  "id": "editorInlayHint.parameterBackground",
+  "defaults": "editorInlayHint.background"
+ },
+ {
+  "id": "editorLightBulb.foreground",
+  "defaults": {
+   "dark": "#FFCC00",
+   "light": "#DDB100",
+   "hcDark": "#FFCC00",
+   "hcLight": "#007ACC"
+  }
+ },
+ {
+  "id": "editorLightBulbAutoFix.foreground",
+  "defaults": {
+   "dark": "#75BEFF",
+   "light": "#007ACC",
+   "hcDark": "#75BEFF",
+   "hcLight": "#007ACC"
+  }
+ },
+ {
+  "id": "editorLightBulbAi.foreground",
+  "defaults": "editorLightBulb.foreground"
+ },
+ {
+  "id": "editor.snippetTabstopHighlightBackground",
+  "defaults": {
+   "dark": {
+    "rgba": [
+     124,
+     124,
+     124,
+     0.3
+    ]
+   },
+   "light": {
+    "rgba": [
+     10,
+     50,
+     100,
+     0.2
+    ]
+   },
+   "hcDark": {
+    "rgba": [
+     124,
+     124,
+     124,
+     0.3
+    ]
+   },
+   "hcLight": {
+    "rgba": [
+     10,
+     50,
+     100,
+     0.2
+    ]
+   }
+  }
+ },
+ {
+  "id": "editor.snippetTabstopHighlightBorder",
+  "defaults": null
+ },
+ {
+  "id": "editor.snippetFinalTabstopHighlightBackground",
+  "defaults": null
+ },
+ {
+  "id": "editor.snippetFinalTabstopHighlightBorder",
+  "defaults": {
+   "dark": "#525252",
+   "light": {
+    "rgba": [
+     10,
+     50,
+     100,
+     0.5
+    ]
+   },
+   "hcDark": "#525252",
+   "hcLight": "#292929"
+  }
+ },
+ {
+  "id": "diffEditor.insertedTextBackground",
+  "defaults": {
+   "dark": "#9ccc2c33",
+   "light": "#9ccc2c40",
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "diffEditor.removedTextBackground",
+  "defaults": {
+   "dark": "#ff000033",
+   "light": "#ff000033",
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "diffEditor.insertedLineBackground",
+  "defaults": {
+   "dark": {
+    "rgba": [
+     155,
+     185,
+     85,
+     0.2
+    ]
+   },
+   "light": {
+    "rgba": [
+     155,
+     185,
+     85,
+     0.2
+    ]
+   },
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "diffEditor.removedLineBackground",
+  "defaults": {
+   "dark": {
+    "rgba": [
+     255,
+     0,
+     0,
+     0.2
+    ]
+   },
+   "light": {
+    "rgba": [
+     255,
+     0,
+     0,
+     0.2
+    ]
+   },
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "diffEditorGutter.insertedLineBackground",
+  "defaults": null
+ },
+ {
+  "id": "diffEditorGutter.removedLineBackground",
+  "defaults": null
+ },
+ {
+  "id": "diffEditorOverview.insertedForeground",
+  "defaults": null
+ },
+ {
+  "id": "diffEditorOverview.removedForeground",
+  "defaults": null
+ },
+ {
+  "id": "diffEditor.insertedTextBorder",
+  "defaults": {
+   "dark": null,
+   "light": null,
+   "hcDark": "#33ff2eff",
+   "hcLight": "#374E06"
+  }
+ },
+ {
+  "id": "diffEditor.removedTextBorder",
+  "defaults": {
+   "dark": null,
+   "light": null,
+   "hcDark": "#FF008F",
+   "hcLight": "#AD0707"
+  }
+ },
+ {
+  "id": "diffEditor.border",
+  "defaults": {
+   "dark": null,
+   "light": null,
+   "hcDark": "contrastBorder",
+   "hcLight": "contrastBorder"
+  }
+ },
+ {
+  "id": "diffEditor.diagonalFill",
+  "defaults": {
+   "dark": "#cccccc33",
+   "light": "#22222233",
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "diffEditor.unchangedRegionBackground",
+  "defaults": "sideBar.background"
+ },
+ {
+  "id": "diffEditor.unchangedRegionForeground",
+  "defaults": "foreground"
+ },
+ {
+  "id": "diffEditor.unchangedCodeBackground",
+  "defaults": {
+   "dark": "#74747429",
+   "light": "#b8b8b829",
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "widget.shadow",
+  "defaults": {
+   "dark": {
+    "op": "transparent",
+    "value": "#000000",
+    "factor": 0.36
+   },
+   "light": {
+    "op": "transparent",
+    "value": "#000000",
+    "factor": 0.16
+   },
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "widget.border",
+  "defaults": {
+   "dark": null,
+   "light": null,
+   "hcDark": "contrastBorder",
+   "hcLight": "contrastBorder"
+  }
+ },
+ {
+  "id": "toolbar.hoverBackground",
+  "defaults": {
+   "dark": "#5a5d5e50",
+   "light": "#b8b8b850",
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "toolbar.hoverOutline",
+  "defaults": {
+   "dark": null,
+   "light": null,
+   "hcDark": "contrastActiveBorder",
+   "hcLight": "contrastActiveBorder"
+  }
+ },
+ {
+  "id": "toolbar.activeBackground",
+  "defaults": {
+   "dark": {
+    "op": "lighten",
+    "value": "toolbar.hoverBackground",
+    "factor": 0.1
+   },
+   "light": {
+    "op": "darken",
+    "value": "toolbar.hoverBackground",
+    "factor": 0.1
+   },
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "breadcrumb.foreground",
+  "defaults": {
+   "op": "transparent",
+   "value": "foreground",
+   "factor": 0.8
+  }
+ },
+ {
+  "id": "breadcrumb.background",
+  "defaults": "editor.background"
+ },
+ {
+  "id": "breadcrumb.focusForeground",
+  "defaults": {
+   "light": {
+    "op": "darken",
+    "value": "foreground",
+    "factor": 0.2
+   },
+   "dark": {
+    "op": "lighten",
+    "value": "foreground",
+    "factor": 0.1
+   },
+   "hcDark": {
+    "op": "lighten",
+    "value": "foreground",
+    "factor": 0.1
+   },
+   "hcLight": {
+    "op": "lighten",
+    "value": "foreground",
+    "factor": 0.1
+   }
+  }
+ },
+ {
+  "id": "breadcrumb.activeSelectionForeground",
+  "defaults": {
+   "light": {
+    "op": "darken",
+    "value": "foreground",
+    "factor": 0.2
+   },
+   "dark": {
+    "op": "lighten",
+    "value": "foreground",
+    "factor": 0.1
+   },
+   "hcDark": {
+    "op": "lighten",
+    "value": "foreground",
+    "factor": 0.1
+   },
+   "hcLight": {
+    "op": "lighten",
+    "value": "foreground",
+    "factor": 0.1
+   }
+  }
+ },
+ {
+  "id": "breadcrumbPicker.background",
+  "defaults": "editorWidget.background"
+ },
+ {
+  "id": "merge.currentHeaderBackground",
+  "defaults": {
+   "dark": {
+    "op": "transparent",
+    "value": "#40C8AE",
+    "factor": 0.5
+   },
+   "light": {
+    "op": "transparent",
+    "value": "#40C8AE",
+    "factor": 0.5
+   },
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "merge.currentContentBackground",
+  "defaults": {
+   "op": "transparent",
+   "value": "merge.currentHeaderBackground",
+   "factor": 0.4
+  }
+ },
+ {
+  "id": "merge.incomingHeaderBackground",
+  "defaults": {
+   "dark": {
+    "op": "transparent",
+    "value": "#40A6FF",
+    "factor": 0.5
+   },
+   "light": {
+    "op": "transparent",
+    "value": "#40A6FF",
+    "factor": 0.5
+   },
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "merge.incomingContentBackground",
+  "defaults": {
+   "op": "transparent",
+   "value": "merge.incomingHeaderBackground",
+   "factor": 0.4
+  }
+ },
+ {
+  "id": "merge.commonHeaderBackground",
+  "defaults": {
+   "dark": {
+    "op": "transparent",
+    "value": "#606060",
+    "factor": 0.4
+   },
+   "light": {
+    "op": "transparent",
+    "value": "#606060",
+    "factor": 0.4
+   },
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "merge.commonContentBackground",
+  "defaults": {
+   "op": "transparent",
+   "value": "merge.commonHeaderBackground",
+   "factor": 0.4
+  }
+ },
+ {
+  "id": "merge.border",
+  "defaults": {
+   "dark": null,
+   "light": null,
+   "hcDark": "#C3DF6F",
+   "hcLight": "#007ACC"
+  }
+ },
+ {
+  "id": "editorOverviewRuler.currentContentForeground",
+  "defaults": {
+   "dark": {
+    "op": "transparent",
+    "value": "merge.currentHeaderBackground",
+    "factor": 1
+   },
+   "light": {
+    "op": "transparent",
+    "value": "merge.currentHeaderBackground",
+    "factor": 1
+   },
+   "hcDark": "merge.border",
+   "hcLight": "merge.border"
+  }
+ },
+ {
+  "id": "editorOverviewRuler.incomingContentForeground",
+  "defaults": {
+   "dark": {
+    "op": "transparent",
+    "value": "merge.incomingHeaderBackground",
+    "factor": 1
+   },
+   "light": {
+    "op": "transparent",
+    "value": "merge.incomingHeaderBackground",
+    "factor": 1
+   },
+   "hcDark": "merge.border",
+   "hcLight": "merge.border"
+  }
+ },
+ {
+  "id": "editorOverviewRuler.commonContentForeground",
+  "defaults": {
+   "dark": {
+    "op": "transparent",
+    "value": "merge.commonHeaderBackground",
+    "factor": 1
+   },
+   "light": {
+    "op": "transparent",
+    "value": "merge.commonHeaderBackground",
+    "factor": 1
+   },
+   "hcDark": "merge.border",
+   "hcLight": "merge.border"
+  }
+ },
+ {
+  "id": "editorOverviewRuler.findMatchForeground",
+  "defaults": {
+   "dark": "#d186167e",
+   "light": "#d186167e",
+   "hcDark": "#AB5A00",
+   "hcLight": "#AB5A00"
+  }
+ },
+ {
+  "id": "editorOverviewRuler.selectionHighlightForeground",
+  "defaults": "#A0A0A0CC"
+ },
+ {
+  "id": "problemsErrorIcon.foreground",
+  "defaults": "editorError.foreground"
+ },
+ {
+  "id": "problemsWarningIcon.foreground",
+  "defaults": "editorWarning.foreground"
+ },
+ {
+  "id": "problemsInfoIcon.foreground",
+  "defaults": "editorInfo.foreground"
+ },
+ {
+  "id": "input.background",
+  "defaults": {
+   "dark": "#3C3C3C",
+   "light": "#ffffff",
+   "hcDark": "#000000",
+   "hcLight": "#ffffff"
+  }
+ },
+ {
+  "id": "input.foreground",
+  "defaults": "foreground"
+ },
+ {
+  "id": "input.border",
+  "defaults": {
+   "dark": null,
+   "light": null,
+   "hcDark": "contrastBorder",
+   "hcLight": "contrastBorder"
+  }
+ },
+ {
+  "id": "inputOption.activeBorder",
+  "defaults": {
+   "dark": "#007ACC",
+   "light": "#007ACC",
+   "hcDark": "contrastBorder",
+   "hcLight": "contrastBorder"
+  }
+ },
+ {
+  "id": "inputOption.hoverBackground",
+  "defaults": {
+   "dark": "#5a5d5e80",
+   "light": "#b8b8b850",
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "inputOption.activeBackground",
+  "defaults": {
+   "dark": {
+    "op": "transparent",
+    "value": "focusBorder",
+    "factor": 0.4
+   },
+   "light": {
+    "op": "transparent",
+    "value": "focusBorder",
+    "factor": 0.2
+   },
+   "hcDark": {
+    "rgba": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "hcLight": {
+    "rgba": [
+     0,
+     0,
+     0,
+     0
+    ]
+   }
+  }
+ },
+ {
+  "id": "inputOption.activeForeground",
+  "defaults": {
+   "dark": "#ffffff",
+   "light": "#000000",
+   "hcDark": "foreground",
+   "hcLight": "foreground"
+  }
+ },
+ {
+  "id": "input.placeholderForeground",
+  "defaults": {
+   "light": {
+    "op": "transparent",
+    "value": "foreground",
+    "factor": 0.5
+   },
+   "dark": {
+    "op": "transparent",
+    "value": "foreground",
+    "factor": 0.5
+   },
+   "hcDark": {
+    "op": "transparent",
+    "value": "foreground",
+    "factor": 0.7
+   },
+   "hcLight": {
+    "op": "transparent",
+    "value": "foreground",
+    "factor": 0.7
+   }
+  }
+ },
+ {
+  "id": "inputValidation.infoBackground",
+  "defaults": {
+   "dark": "#063B49",
+   "light": "#D6ECF2",
+   "hcDark": "#000000",
+   "hcLight": "#ffffff"
+  }
+ },
+ {
+  "id": "inputValidation.infoForeground",
+  "defaults": {
+   "dark": null,
+   "light": null,
+   "hcDark": null,
+   "hcLight": "foreground"
+  }
+ },
+ {
+  "id": "inputValidation.infoBorder",
+  "defaults": {
+   "dark": "#007acc",
+   "light": "#007acc",
+   "hcDark": "contrastBorder",
+   "hcLight": "contrastBorder"
+  }
+ },
+ {
+  "id": "inputValidation.warningBackground",
+  "defaults": {
+   "dark": "#352A05",
+   "light": "#F6F5D2",
+   "hcDark": "#000000",
+   "hcLight": "#ffffff"
+  }
+ },
+ {
+  "id": "inputValidation.warningForeground",
+  "defaults": {
+   "dark": null,
+   "light": null,
+   "hcDark": null,
+   "hcLight": "foreground"
+  }
+ },
+ {
+  "id": "inputValidation.warningBorder",
+  "defaults": {
+   "dark": "#B89500",
+   "light": "#B89500",
+   "hcDark": "contrastBorder",
+   "hcLight": "contrastBorder"
+  }
+ },
+ {
+  "id": "inputValidation.errorBackground",
+  "defaults": {
+   "dark": "#5A1D1D",
+   "light": "#F2DEDE",
+   "hcDark": "#000000",
+   "hcLight": "#ffffff"
+  }
+ },
+ {
+  "id": "inputValidation.errorForeground",
+  "defaults": {
+   "dark": null,
+   "light": null,
+   "hcDark": null,
+   "hcLight": "foreground"
+  }
+ },
+ {
+  "id": "inputValidation.errorBorder",
+  "defaults": {
+   "dark": "#BE1100",
+   "light": "#BE1100",
+   "hcDark": "contrastBorder",
+   "hcLight": "contrastBorder"
+  }
+ },
+ {
+  "id": "dropdown.background",
+  "defaults": {
+   "dark": "#3C3C3C",
+   "light": "#ffffff",
+   "hcDark": "#000000",
+   "hcLight": "#ffffff"
+  }
+ },
+ {
+  "id": "dropdown.listBackground",
+  "defaults": {
+   "dark": null,
+   "light": null,
+   "hcDark": "#000000",
+   "hcLight": "#ffffff"
+  }
+ },
+ {
+  "id": "dropdown.foreground",
+  "defaults": {
+   "dark": "#F0F0F0",
+   "light": "foreground",
+   "hcDark": "#ffffff",
+   "hcLight": "foreground"
+  }
+ },
+ {
+  "id": "dropdown.border",
+  "defaults": {
+   "dark": "dropdown.background",
+   "light": "#CECECE",
+   "hcDark": "contrastBorder",
+   "hcLight": "contrastBorder"
+  }
+ },
+ {
+  "id": "button.foreground",
+  "defaults": "#ffffff"
+ },
+ {
+  "id": "button.separator",
+  "defaults": {
+   "dark": {
+    "op": "transparent",
+    "value": "button.foreground",
+    "factor": 0.4
+   },
+   "light": {
+    "op": "transparent",
+    "value": "button.foreground",
+    "factor": 0.4
+   },
+   "hcDark": "contrastBorder",
+   "hcLight": "contrastBorder"
+  }
+ },
+ {
+  "id": "button.background",
+  "defaults": {
+   "dark": "#0E639C",
+   "light": "#007ACC",
+   "hcDark": "#000000",
+   "hcLight": "#0F4A85"
+  }
+ },
+ {
+  "id": "button.hoverBackground",
+  "defaults": {
+   "dark": {
+    "op": "lighten",
+    "value": "button.background",
+    "factor": 0.2
+   },
+   "light": {
+    "op": "darken",
+    "value": "button.background",
+    "factor": 0.2
+   },
+   "hcDark": "button.background",
+   "hcLight": "button.background"
+  }
+ },
+ {
+  "id": "button.border",
+  "defaults": "contrastBorder"
+ },
+ {
+  "id": "button.secondaryForeground",
+  "defaults": {
+   "dark": "foreground",
+   "light": "foreground",
+   "hcDark": "#ffffff",
+   "hcLight": "foreground"
+  }
+ },
+ {
+  "id": "button.secondaryBackground",
+  "defaults": {
+   "dark": "list.hoverBackground",
+   "light": "list.hoverBackground",
+   "hcDark": null,
+   "hcLight": "#ffffff"
+  }
+ },
+ {
+  "id": "button.secondaryBorder",
+  "defaults": {
+   "dark": {
+    "op": "transparent",
+    "value": "foreground",
+    "factor": 0.15
+   },
+   "light": {
+    "op": "transparent",
+    "value": "foreground",
+    "factor": 0.15
+   },
+   "hcDark": "contrastBorder",
+   "hcLight": "contrastBorder"
+  }
+ },
+ {
+  "id": "button.secondaryHoverBackground",
+  "defaults": {
+   "dark": {
+    "op": "lighten",
+    "value": "list.hoverBackground",
+    "factor": 0.2
+   },
+   "light": {
+    "op": "lighten",
+    "value": "list.hoverBackground",
+    "factor": 0.2
+   },
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "radio.activeForeground",
+  "defaults": "inputOption.activeForeground"
+ },
+ {
+  "id": "radio.activeBackground",
+  "defaults": "inputOption.activeBackground"
+ },
+ {
+  "id": "radio.activeBorder",
+  "defaults": "inputOption.activeBorder"
+ },
+ {
+  "id": "radio.inactiveForeground",
+  "defaults": null
+ },
+ {
+  "id": "radio.inactiveBackground",
+  "defaults": null
+ },
+ {
+  "id": "radio.inactiveBorder",
+  "defaults": {
+   "light": {
+    "op": "transparent",
+    "value": "radio.activeForeground",
+    "factor": 0.2
+   },
+   "dark": {
+    "op": "transparent",
+    "value": "radio.activeForeground",
+    "factor": 0.2
+   },
+   "hcDark": {
+    "op": "transparent",
+    "value": "radio.activeForeground",
+    "factor": 0.4
+   },
+   "hcLight": {
+    "op": "transparent",
+    "value": "radio.activeForeground",
+    "factor": 0.2
+   }
+  }
+ },
+ {
+  "id": "radio.inactiveHoverBackground",
+  "defaults": "inputOption.hoverBackground"
+ },
+ {
+  "id": "checkbox.background",
+  "defaults": "dropdown.background"
+ },
+ {
+  "id": "checkbox.selectBackground",
+  "defaults": "editorWidget.background"
+ },
+ {
+  "id": "checkbox.foreground",
+  "defaults": "dropdown.foreground"
+ },
+ {
+  "id": "checkbox.border",
+  "defaults": "dropdown.border"
+ },
+ {
+  "id": "checkbox.selectBorder",
+  "defaults": "icon.foreground"
+ },
+ {
+  "id": "checkbox.disabled.background",
+  "defaults": {
+   "op": 7,
+   "color": "checkbox.background",
+   "with": "checkbox.foreground",
+   "ratio": 0.33
+  }
+ },
+ {
+  "id": "checkbox.disabled.foreground",
+  "defaults": {
+   "op": 7,
+   "color": "checkbox.foreground",
+   "with": "checkbox.background",
+   "ratio": 0.33
+  }
+ },
+ {
+  "id": "keybindingLabel.background",
+  "defaults": {
+   "dark": {
+    "rgba": [
+     128,
+     128,
+     128,
+     0.17
+    ]
+   },
+   "light": {
+    "rgba": [
+     221,
+     221,
+     221,
+     0.4
+    ]
+   },
+   "hcDark": {
+    "rgba": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "hcLight": {
+    "rgba": [
+     0,
+     0,
+     0,
+     0
+    ]
+   }
+  }
+ },
+ {
+  "id": "keybindingLabel.foreground",
+  "defaults": {
+   "dark": "#CCCCCC",
+   "light": "#555555",
+   "hcDark": "#ffffff",
+   "hcLight": "foreground"
+  }
+ },
+ {
+  "id": "keybindingLabel.border",
+  "defaults": {
+   "dark": {
+    "rgba": [
+     51,
+     51,
+     51,
+     0.6
+    ]
+   },
+   "light": {
+    "rgba": [
+     204,
+     204,
+     204,
+     0.4
+    ]
+   },
+   "hcDark": "#6fc3df",
+   "hcLight": "contrastBorder"
+  }
+ },
+ {
+  "id": "keybindingLabel.bottomBorder",
+  "defaults": {
+   "dark": {
+    "rgba": [
+     68,
+     68,
+     68,
+     0.6
+    ]
+   },
+   "light": {
+    "rgba": [
+     187,
+     187,
+     187,
+     0.4
+    ]
+   },
+   "hcDark": "#6fc3df",
+   "hcLight": "foreground"
+  }
+ },
+ {
+  "id": "list.focusBackground",
+  "defaults": null
+ },
+ {
+  "id": "list.focusForeground",
+  "defaults": null
+ },
+ {
+  "id": "list.focusOutline",
+  "defaults": {
+   "dark": "focusBorder",
+   "light": "focusBorder",
+   "hcDark": "contrastActiveBorder",
+   "hcLight": "contrastActiveBorder"
+  }
+ },
+ {
+  "id": "list.focusAndSelectionOutline",
+  "defaults": null
+ },
+ {
+  "id": "list.activeSelectionBackground",
+  "defaults": {
+   "dark": "#04395E",
+   "light": "#0060C0",
+   "hcDark": null,
+   "hcLight": {
+    "op": "transparent",
+    "value": "#0F4A85",
+    "factor": 0.1
+   }
+  }
+ },
+ {
+  "id": "list.activeSelectionForeground",
+  "defaults": {
+   "dark": "#ffffff",
+   "light": "#ffffff",
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "list.activeSelectionIconForeground",
+  "defaults": null
+ },
+ {
+  "id": "list.inactiveSelectionBackground",
+  "defaults": {
+   "dark": "#37373D",
+   "light": "#E4E6F1",
+   "hcDark": null,
+   "hcLight": {
+    "op": "transparent",
+    "value": "#0F4A85",
+    "factor": 0.1
+   }
+  }
+ },
+ {
+  "id": "list.inactiveSelectionForeground",
+  "defaults": null
+ },
+ {
+  "id": "list.inactiveSelectionIconForeground",
+  "defaults": null
+ },
+ {
+  "id": "list.inactiveFocusBackground",
+  "defaults": null
+ },
+ {
+  "id": "list.inactiveFocusOutline",
+  "defaults": null
+ },
+ {
+  "id": "list.hoverBackground",
+  "defaults": {
+   "dark": "#2A2D2E",
+   "light": "#F0F0F0",
+   "hcDark": {
+    "op": "transparent",
+    "value": "#ffffff",
+    "factor": 0.1
+   },
+   "hcLight": {
+    "op": "transparent",
+    "value": "#0F4A85",
+    "factor": 0.1
+   }
+  }
+ },
+ {
+  "id": "list.hoverForeground",
+  "defaults": null
+ },
+ {
+  "id": "list.dropBackground",
+  "defaults": {
+   "dark": "#062F4A",
+   "light": "#D6EBFF",
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "list.dropBetweenBackground",
+  "defaults": {
+   "dark": "icon.foreground",
+   "light": "icon.foreground",
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "list.highlightForeground",
+  "defaults": {
+   "dark": "#2AAAFF",
+   "light": "#0066BF",
+   "hcDark": "focusBorder",
+   "hcLight": "focusBorder"
+  }
+ },
+ {
+  "id": "list.focusHighlightForeground",
+  "defaults": {
+   "dark": "list.highlightForeground",
+   "light": {
+    "op": "ifDefinedThenElse",
+    "if": "list.activeSelectionBackground",
+    "then": "list.highlightForeground",
+    "else": "#BBE7FF"
+   },
+   "hcDark": "list.highlightForeground",
+   "hcLight": "list.highlightForeground"
+  }
+ },
+ {
+  "id": "list.invalidItemForeground",
+  "defaults": {
+   "dark": "#B89500",
+   "light": "#B89500",
+   "hcDark": "#B89500",
+   "hcLight": "#B5200D"
+  }
+ },
+ {
+  "id": "list.errorForeground",
+  "defaults": {
+   "dark": "#F88070",
+   "light": "#B01011",
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "list.warningForeground",
+  "defaults": {
+   "dark": "#CCA700",
+   "light": "#855F00",
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "listFilterWidget.background",
+  "defaults": {
+   "light": {
+    "op": "darken",
+    "value": "editorWidget.background",
+    "factor": 0
+   },
+   "dark": {
+    "op": "lighten",
+    "value": "editorWidget.background",
+    "factor": 0
+   },
+   "hcDark": "editorWidget.background",
+   "hcLight": "editorWidget.background"
+  }
+ },
+ {
+  "id": "listFilterWidget.outline",
+  "defaults": {
+   "dark": {
+    "rgba": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "light": {
+    "rgba": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "hcDark": "#f38518",
+   "hcLight": "#007ACC"
+  }
+ },
+ {
+  "id": "listFilterWidget.noMatchesOutline",
+  "defaults": {
+   "dark": "#BE1100",
+   "light": "#BE1100",
+   "hcDark": "contrastBorder",
+   "hcLight": "contrastBorder"
+  }
+ },
+ {
+  "id": "listFilterWidget.shadow",
+  "defaults": "widget.shadow"
+ },
+ {
+  "id": "list.filterMatchBackground",
+  "defaults": {
+   "dark": "editor.findMatchHighlightBackground",
+   "light": "editor.findMatchHighlightBackground",
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "list.filterMatchBorder",
+  "defaults": {
+   "dark": "editor.findMatchHighlightBorder",
+   "light": "editor.findMatchHighlightBorder",
+   "hcDark": "contrastBorder",
+   "hcLight": "contrastActiveBorder"
+  }
+ },
+ {
+  "id": "list.deemphasizedForeground",
+  "defaults": {
+   "dark": "#8C8C8C",
+   "light": "#8E8E90",
+   "hcDark": "#A7A8A9",
+   "hcLight": "#666666"
+  }
+ },
+ {
+  "id": "tree.indentGuidesStroke",
+  "defaults": {
+   "dark": "#585858",
+   "light": "#a9a9a9",
+   "hcDark": "#a9a9a9",
+   "hcLight": "#a5a5a5"
+  }
+ },
+ {
+  "id": "tree.inactiveIndentGuidesStroke",
+  "defaults": {
+   "op": "transparent",
+   "value": "tree.indentGuidesStroke",
+   "factor": 0.4
+  }
+ },
+ {
+  "id": "tree.tableColumnsBorder",
+  "defaults": {
+   "dark": "#CCCCCC20",
+   "light": "#61616120",
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "tree.tableOddRowsBackground",
+  "defaults": {
+   "dark": {
+    "op": "transparent",
+    "value": "foreground",
+    "factor": 0.04
+   },
+   "light": {
+    "op": "transparent",
+    "value": "foreground",
+    "factor": 0.04
+   },
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "editorActionList.background",
+  "defaults": "editorWidget.background"
+ },
+ {
+  "id": "editorActionList.foreground",
+  "defaults": "editorWidget.foreground"
+ },
+ {
+  "id": "editorActionList.focusForeground",
+  "defaults": "list.activeSelectionForeground"
+ },
+ {
+  "id": "editorActionList.focusBackground",
+  "defaults": "list.activeSelectionBackground"
+ },
+ {
+  "id": "menu.border",
+  "defaults": {
+   "dark": null,
+   "light": null,
+   "hcDark": "contrastBorder",
+   "hcLight": "contrastBorder"
+  }
+ },
+ {
+  "id": "menu.foreground",
+  "defaults": "dropdown.foreground"
+ },
+ {
+  "id": "menu.background",
+  "defaults": "dropdown.background"
+ },
+ {
+  "id": "menu.selectionForeground",
+  "defaults": "list.activeSelectionForeground"
+ },
+ {
+  "id": "menu.selectionBackground",
+  "defaults": "list.activeSelectionBackground"
+ },
+ {
+  "id": "menu.selectionBorder",
+  "defaults": {
+   "dark": null,
+   "light": null,
+   "hcDark": "contrastActiveBorder",
+   "hcLight": "contrastActiveBorder"
+  }
+ },
+ {
+  "id": "menu.separatorBackground",
+  "defaults": {
+   "dark": {
+    "op": "transparent",
+    "value": "foreground",
+    "factor": 0.2
+   },
+   "light": {
+    "op": "transparent",
+    "value": "foreground",
+    "factor": 0.2
+   },
+   "hcDark": "contrastBorder",
+   "hcLight": "contrastBorder"
+  }
+ },
+ {
+  "id": "minimap.findMatchHighlight",
+  "defaults": {
+   "dark": {
+    "op": "opacity",
+    "value": "editorOverviewRuler.findMatchForeground",
+    "factor": 0.8
+   },
+   "light": {
+    "op": "opacity",
+    "value": "editorOverviewRuler.findMatchForeground",
+    "factor": 0.8
+   },
+   "hcDark": "editor.findMatchHighlightBorder",
+   "hcLight": "editor.findMatchHighlightBorder"
+  }
+ },
+ {
+  "id": "minimap.selectionOccurrenceHighlight",
+  "defaults": "editor.selectionHighlightBackground"
+ },
+ {
+  "id": "minimap.selectionHighlight",
+  "defaults": "editor.selectionBackground"
+ },
+ {
+  "id": "minimap.infoHighlight",
+  "defaults": {
+   "dark": "editorInfo.foreground",
+   "light": "editorInfo.foreground",
+   "hcDark": "editorInfo.border",
+   "hcLight": "editorInfo.border"
+  }
+ },
+ {
+  "id": "minimap.warningHighlight",
+  "defaults": {
+   "dark": "editorWarning.foreground",
+   "light": "editorWarning.foreground",
+   "hcDark": "editorWarning.border",
+   "hcLight": "editorWarning.border"
+  }
+ },
+ {
+  "id": "minimap.errorHighlight",
+  "defaults": {
+   "dark": {
+    "rgba": [
+     255,
+     18,
+     18,
+     0.7
+    ]
+   },
+   "light": {
+    "rgba": [
+     255,
+     18,
+     18,
+     0.7
+    ]
+   },
+   "hcDark": "#ff3232",
+   "hcLight": "#B5200D"
+  }
+ },
+ {
+  "id": "minimap.background",
+  "defaults": null
+ },
+ {
+  "id": "minimap.foregroundOpacity",
+  "defaults": "#000f"
+ },
+ {
+  "id": "minimapSlider.background",
+  "defaults": {
+   "op": "transparent",
+   "value": "scrollbarSlider.background",
+   "factor": 0.5
+  }
+ },
+ {
+  "id": "minimapSlider.hoverBackground",
+  "defaults": {
+   "op": "transparent",
+   "value": "scrollbarSlider.hoverBackground",
+   "factor": 0.5
+  }
+ },
+ {
+  "id": "minimapSlider.activeBackground",
+  "defaults": {
+   "op": "transparent",
+   "value": "scrollbarSlider.activeBackground",
+   "factor": 0.5
+  }
+ },
+ {
+  "id": "sash.hoverBorder",
+  "defaults": "focusBorder"
+ },
+ {
+  "id": "badge.background",
+  "defaults": {
+   "dark": "#4D4D4D",
+   "light": "#C4C4C4",
+   "hcDark": "#000000",
+   "hcLight": "#0F4A85"
+  }
+ },
+ {
+  "id": "badge.foreground",
+  "defaults": {
+   "dark": "#ffffff",
+   "light": "#333",
+   "hcDark": "#ffffff",
+   "hcLight": "#ffffff"
+  }
+ },
+ {
+  "id": "activityWarningBadge.foreground",
+  "defaults": {
+   "dark": "#ffffff",
+   "light": "#ffffff",
+   "hcDark": "#ffffff",
+   "hcLight": "#ffffff"
+  }
+ },
+ {
+  "id": "activityWarningBadge.background",
+  "defaults": {
+   "dark": "#B27C00",
+   "light": "#B27C00",
+   "hcDark": null,
+   "hcLight": "#B27C00"
+  }
+ },
+ {
+  "id": "activityErrorBadge.foreground",
+  "defaults": {
+   "dark": {
+    "op": "lighten",
+    "value": "#000000",
+    "factor": 0.2
+   },
+   "light": "#ffffff",
+   "hcDark": null,
+   "hcLight": {
+    "op": "lighten",
+    "value": "#000000",
+    "factor": 0.2
+   }
+  }
+ },
+ {
+  "id": "activityErrorBadge.background",
+  "defaults": {
+   "dark": "#F14C4C",
+   "light": "#E51400",
+   "hcDark": null,
+   "hcLight": "#F14C4C"
+  }
+ },
+ {
+  "id": "scrollbar.shadow",
+  "defaults": {
+   "dark": "#000000",
+   "light": "#DDDDDD",
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "scrollbarSlider.background",
+  "defaults": {
+   "dark": {
+    "op": "transparent",
+    "value": "#797979",
+    "factor": 0.4
+   },
+   "light": {
+    "op": "transparent",
+    "value": "#646464",
+    "factor": 0.4
+   },
+   "hcDark": {
+    "op": "transparent",
+    "value": "contrastBorder",
+    "factor": 0.6
+   },
+   "hcLight": {
+    "op": "transparent",
+    "value": "contrastBorder",
+    "factor": 0.4
+   }
+  }
+ },
+ {
+  "id": "scrollbarSlider.hoverBackground",
+  "defaults": {
+   "dark": {
+    "op": "transparent",
+    "value": "#646464",
+    "factor": 0.7
+   },
+   "light": {
+    "op": "transparent",
+    "value": "#646464",
+    "factor": 0.7
+   },
+   "hcDark": {
+    "op": "transparent",
+    "value": "contrastBorder",
+    "factor": 0.8
+   },
+   "hcLight": {
+    "op": "transparent",
+    "value": "contrastBorder",
+    "factor": 0.8
+   }
+  }
+ },
+ {
+  "id": "scrollbarSlider.activeBackground",
+  "defaults": {
+   "dark": {
+    "op": "transparent",
+    "value": "#BFBFBF",
+    "factor": 0.4
+   },
+   "light": {
+    "op": "transparent",
+    "value": "#000000",
+    "factor": 0.6
+   },
+   "hcDark": "contrastBorder",
+   "hcLight": "contrastBorder"
+  }
+ },
+ {
+  "id": "scrollbar.background",
+  "defaults": null
+ },
+ {
+  "id": "progressBar.background",
+  "defaults": {
+   "dark": "#0E70C0",
+   "light": "#0E70C0",
+   "hcDark": "contrastBorder",
+   "hcLight": "contrastBorder"
+  }
+ },
+ {
+  "id": "chart.line",
+  "defaults": {
+   "dark": "#236B8E",
+   "light": "#236B8E",
+   "hcDark": "#236B8E",
+   "hcLight": "#236B8E"
+  }
+ },
+ {
+  "id": "chart.axis",
+  "defaults": {
+   "dark": {
+    "op": "transparent",
+    "value": "#BFBFBF",
+    "factor": 0.4
+   },
+   "light": {
+    "op": "transparent",
+    "value": "#000000",
+    "factor": 0.6
+   },
+   "hcDark": "contrastBorder",
+   "hcLight": "contrastBorder"
+  }
+ },
+ {
+  "id": "chart.guide",
+  "defaults": {
+   "dark": {
+    "op": "transparent",
+    "value": "#BFBFBF",
+    "factor": 0.2
+   },
+   "light": {
+    "op": "transparent",
+    "value": "#000000",
+    "factor": 0.2
+   },
+   "hcDark": "contrastBorder",
+   "hcLight": "contrastBorder"
+  }
+ },
+ {
+  "id": "quickInput.background",
+  "defaults": "editorWidget.background"
+ },
+ {
+  "id": "quickInput.foreground",
+  "defaults": "editorWidget.foreground"
+ },
+ {
+  "id": "quickInputTitle.background",
+  "defaults": {
+   "dark": {
+    "rgba": [
+     255,
+     255,
+     255,
+     0.105
+    ]
+   },
+   "light": {
+    "rgba": [
+     0,
+     0,
+     0,
+     0.06
+    ]
+   },
+   "hcDark": "#000000",
+   "hcLight": "#ffffff"
+  }
+ },
+ {
+  "id": "pickerGroup.foreground",
+  "defaults": {
+   "dark": "#3794FF",
+   "light": "#0066BF",
+   "hcDark": "#ffffff",
+   "hcLight": "#0F4A85"
+  }
+ },
+ {
+  "id": "pickerGroup.border",
+  "defaults": {
+   "dark": "#3F3F46",
+   "light": "#CCCEDB",
+   "hcDark": "#ffffff",
+   "hcLight": "#0F4A85"
+  }
+ },
+ {
+  "id": "quickInput.list.focusBackground",
+  "defaults": null
+ },
+ {
+  "id": "quickInputList.focusForeground",
+  "defaults": "list.activeSelectionForeground"
+ },
+ {
+  "id": "quickInputList.focusIconForeground",
+  "defaults": "list.activeSelectionIconForeground"
+ },
+ {
+  "id": "quickInputList.focusBackground",
+  "defaults": {
+   "dark": {
+    "op": "oneOf",
+    "values": [
+     "quickInput.list.focusBackground",
+     "list.activeSelectionBackground"
+    ]
+   },
+   "light": {
+    "op": "oneOf",
+    "values": [
+     "quickInput.list.focusBackground",
+     "list.activeSelectionBackground"
+    ]
+   },
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "quickInputList.focusHighlightForeground",
+  "defaults": "list.focusHighlightForeground"
+ },
+ {
+  "id": "search.resultsInfoForeground",
+  "defaults": {
+   "light": "foreground",
+   "dark": {
+    "op": "transparent",
+    "value": "foreground",
+    "factor": 0.65
+   },
+   "hcDark": "foreground",
+   "hcLight": "foreground"
+  }
+ },
+ {
+  "id": "searchEditor.findMatchBackground",
+  "defaults": {
+   "light": {
+    "op": "transparent",
+    "value": "editor.findMatchHighlightBackground",
+    "factor": 0.66
+   },
+   "dark": {
+    "op": "transparent",
+    "value": "editor.findMatchHighlightBackground",
+    "factor": 0.66
+   },
+   "hcDark": "editor.findMatchHighlightBackground",
+   "hcLight": "editor.findMatchHighlightBackground"
+  }
+ },
+ {
+  "id": "searchEditor.findMatchBorder",
+  "defaults": {
+   "light": {
+    "op": "transparent",
+    "value": "editor.findMatchHighlightBorder",
+    "factor": 0.66
+   },
+   "dark": {
+    "op": "transparent",
+    "value": "editor.findMatchHighlightBorder",
+    "factor": 0.66
+   },
+   "hcDark": "editor.findMatchHighlightBorder",
+   "hcLight": "editor.findMatchHighlightBorder"
+  }
+ },
+ {
+  "id": "diffEditor.move.border",
+  "defaults": "#8b8b8b9c"
+ },
+ {
+  "id": "diffEditor.moveActive.border",
+  "defaults": "#FFA500"
+ },
+ {
+  "id": "diffEditor.unchangedRegionShadow",
+  "defaults": {
+   "dark": "#000000",
+   "light": "#737373BF",
+   "hcDark": "#000000",
+   "hcLight": "#737373BF"
+  }
+ },
+ {
+  "id": "multiDiffEditor.headerBackground",
+  "defaults": {
+   "dark": "#262626",
+   "light": "tab.inactiveBackground",
+   "hcDark": "tab.inactiveBackground",
+   "hcLight": "tab.inactiveBackground"
+  }
+ },
+ {
+  "id": "multiDiffEditor.background",
+  "defaults": "editor.background"
+ },
+ {
+  "id": "multiDiffEditor.border",
+  "defaults": {
+   "dark": "sideBarSectionHeader.border",
+   "light": "#cccccc",
+   "hcDark": "sideBarSectionHeader.border",
+   "hcLight": "#cccccc"
+  }
+ },
+ {
+  "id": "editor.lineHighlightBackground",
+  "defaults": null
+ },
+ {
+  "id": "editor.inactiveLineHighlightBackground",
+  "defaults": "editor.lineHighlightBackground"
+ },
+ {
+  "id": "editor.lineHighlightBorder",
+  "defaults": {
+   "dark": "#282828",
+   "light": "#eeeeee",
+   "hcDark": "#f38518",
+   "hcLight": "contrastBorder"
+  }
+ },
+ {
+  "id": "editor.rangeHighlightBackground",
+  "defaults": {
+   "dark": "#ffffff0b",
+   "light": "#fdff0033",
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "editor.rangeHighlightBorder",
+  "defaults": {
+   "dark": null,
+   "light": null,
+   "hcDark": "contrastActiveBorder",
+   "hcLight": "contrastActiveBorder"
+  }
+ },
+ {
+  "id": "editor.symbolHighlightBackground",
+  "defaults": {
+   "dark": "editor.findMatchHighlightBackground",
+   "light": "editor.findMatchHighlightBackground",
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "editor.symbolHighlightBorder",
+  "defaults": {
+   "dark": null,
+   "light": null,
+   "hcDark": "contrastActiveBorder",
+   "hcLight": "contrastActiveBorder"
+  }
+ },
+ {
+  "id": "editorCursor.foreground",
+  "defaults": {
+   "dark": "#AEAFAD",
+   "light": "#000000",
+   "hcDark": "#ffffff",
+   "hcLight": "#0F4A85"
+  }
+ },
+ {
+  "id": "editorCursor.background",
+  "defaults": null
+ },
+ {
+  "id": "editorMultiCursor.primary.foreground",
+  "defaults": "editorCursor.foreground"
+ },
+ {
+  "id": "editorMultiCursor.primary.background",
+  "defaults": "editorCursor.background"
+ },
+ {
+  "id": "editorMultiCursor.secondary.foreground",
+  "defaults": "editorCursor.foreground"
+ },
+ {
+  "id": "editorMultiCursor.secondary.background",
+  "defaults": "editorCursor.background"
+ },
+ {
+  "id": "editorWhitespace.foreground",
+  "defaults": {
+   "dark": "#e3e4e229",
+   "light": "#33333333",
+   "hcDark": "#e3e4e229",
+   "hcLight": "#CCCCCC"
+  }
+ },
+ {
+  "id": "editorWordWrapIndicator.foreground",
+  "defaults": "editorWhitespace.foreground"
+ },
+ {
+  "id": "editorLineNumber.foreground",
+  "defaults": {
+   "dark": "#858585",
+   "light": "#237893",
+   "hcDark": "#ffffff",
+   "hcLight": "#292929"
+  }
+ },
+ {
+  "id": "editorIndentGuide.background",
+  "defaults": "editorWhitespace.foreground"
+ },
+ {
+  "id": "editorIndentGuide.activeBackground",
+  "defaults": "editorWhitespace.foreground"
+ },
+ {
+  "id": "editorIndentGuide.background1",
+  "defaults": "editorIndentGuide.background"
+ },
+ {
+  "id": "editorIndentGuide.background2",
+  "defaults": "#00000000"
+ },
+ {
+  "id": "editorIndentGuide.background3",
+  "defaults": "#00000000"
+ },
+ {
+  "id": "editorIndentGuide.background4",
+  "defaults": "#00000000"
+ },
+ {
+  "id": "editorIndentGuide.background5",
+  "defaults": "#00000000"
+ },
+ {
+  "id": "editorIndentGuide.background6",
+  "defaults": "#00000000"
+ },
+ {
+  "id": "editorIndentGuide.activeBackground1",
+  "defaults": "editorIndentGuide.activeBackground"
+ },
+ {
+  "id": "editorIndentGuide.activeBackground2",
+  "defaults": "#00000000"
+ },
+ {
+  "id": "editorIndentGuide.activeBackground3",
+  "defaults": "#00000000"
+ },
+ {
+  "id": "editorIndentGuide.activeBackground4",
+  "defaults": "#00000000"
+ },
+ {
+  "id": "editorIndentGuide.activeBackground5",
+  "defaults": "#00000000"
+ },
+ {
+  "id": "editorIndentGuide.activeBackground6",
+  "defaults": "#00000000"
+ },
+ {
+  "id": "editorActiveLineNumber.foreground",
+  "defaults": {
+   "dark": "#c6c6c6",
+   "light": "#0B216F",
+   "hcDark": "contrastActiveBorder",
+   "hcLight": "contrastActiveBorder"
+  }
+ },
+ {
+  "id": "editorLineNumber.activeForeground",
+  "defaults": "editorActiveLineNumber.foreground"
+ },
+ {
+  "id": "editorLineNumber.dimmedForeground",
+  "defaults": null
+ },
+ {
+  "id": "editorRuler.foreground",
+  "defaults": {
+   "dark": "#5A5A5A",
+   "light": "#d3d3d3",
+   "hcDark": "#ffffff",
+   "hcLight": "#292929"
+  }
+ },
+ {
+  "id": "editorCodeLens.foreground",
+  "defaults": {
+   "dark": "#999999",
+   "light": "#919191",
+   "hcDark": "#999999",
+   "hcLight": "#292929"
+  }
+ },
+ {
+  "id": "editorBracketMatch.background",
+  "defaults": {
+   "dark": "#0064001a",
+   "light": "#0064001a",
+   "hcDark": "#0064001a",
+   "hcLight": "#0000"
+  }
+ },
+ {
+  "id": "editorBracketMatch.border",
+  "defaults": {
+   "dark": "#888",
+   "light": "#B9B9B9",
+   "hcDark": "contrastBorder",
+   "hcLight": "contrastBorder"
+  }
+ },
+ {
+  "id": "editorBracketMatch.foreground",
+  "defaults": null
+ },
+ {
+  "id": "editorOverviewRuler.border",
+  "defaults": {
+   "dark": "#7f7f7f4d",
+   "light": "#7f7f7f4d",
+   "hcDark": "#7f7f7f4d",
+   "hcLight": "#666666"
+  }
+ },
+ {
+  "id": "editorOverviewRuler.background",
+  "defaults": null
+ },
+ {
+  "id": "editorGutter.background",
+  "defaults": "editor.background"
+ },
+ {
+  "id": "editorUnnecessaryCode.border",
+  "defaults": {
+   "dark": null,
+   "light": null,
+   "hcDark": {
+    "op": "transparent",
+    "value": "#fff",
+    "factor": 0.8
+   },
+   "hcLight": "contrastBorder"
+  }
+ },
+ {
+  "id": "editorUnnecessaryCode.opacity",
+  "defaults": {
+   "dark": "#000a",
+   "light": "#0007",
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "editorGhostText.border",
+  "defaults": {
+   "dark": null,
+   "light": null,
+   "hcDark": {
+    "op": "transparent",
+    "value": "#fff",
+    "factor": 0.8
+   },
+   "hcLight": {
+    "op": "transparent",
+    "value": "#292929",
+    "factor": 0.8
+   }
+  }
+ },
+ {
+  "id": "editorGhostText.foreground",
+  "defaults": {
+   "dark": "#ffffff56",
+   "light": "#0007",
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "editorGhostText.background",
+  "defaults": null
+ },
+ {
+  "id": "editorOverviewRuler.rangeHighlightForeground",
+  "defaults": {
+   "rgba": [
+    0,
+    122,
+    204,
+    0.6
+   ]
+  }
+ },
+ {
+  "id": "editorOverviewRuler.errorForeground",
+  "defaults": {
+   "dark": {
+    "rgba": [
+     255,
+     18,
+     18,
+     0.7
+    ]
+   },
+   "light": {
+    "rgba": [
+     255,
+     18,
+     18,
+     0.7
+    ]
+   },
+   "hcDark": "#ff3232",
+   "hcLight": "#B5200D"
+  }
+ },
+ {
+  "id": "editorOverviewRuler.warningForeground",
+  "defaults": {
+   "dark": "editorWarning.foreground",
+   "light": "editorWarning.foreground",
+   "hcDark": "editorWarning.border",
+   "hcLight": "editorWarning.border"
+  }
+ },
+ {
+  "id": "editorOverviewRuler.infoForeground",
+  "defaults": {
+   "dark": "editorInfo.foreground",
+   "light": "editorInfo.foreground",
+   "hcDark": "editorInfo.border",
+   "hcLight": "editorInfo.border"
+  }
+ },
+ {
+  "id": "editorBracketHighlight.foreground1",
+  "defaults": {
+   "dark": "#FFD700",
+   "light": "#0431FAFF",
+   "hcDark": "#FFD700",
+   "hcLight": "#0431FAFF"
+  }
+ },
+ {
+  "id": "editorBracketHighlight.foreground2",
+  "defaults": {
+   "dark": "#DA70D6",
+   "light": "#319331FF",
+   "hcDark": "#DA70D6",
+   "hcLight": "#319331FF"
+  }
+ },
+ {
+  "id": "editorBracketHighlight.foreground3",
+  "defaults": {
+   "dark": "#179FFF",
+   "light": "#7B3814FF",
+   "hcDark": "#87CEFA",
+   "hcLight": "#7B3814FF"
+  }
+ },
+ {
+  "id": "editorBracketHighlight.foreground4",
+  "defaults": "#00000000"
+ },
+ {
+  "id": "editorBracketHighlight.foreground5",
+  "defaults": "#00000000"
+ },
+ {
+  "id": "editorBracketHighlight.foreground6",
+  "defaults": "#00000000"
+ },
+ {
+  "id": "editorBracketHighlight.unexpectedBracket.foreground",
+  "defaults": {
+   "dark": {
+    "rgba": [
+     255,
+     18,
+     18,
+     0.8
+    ]
+   },
+   "light": {
+    "rgba": [
+     255,
+     18,
+     18,
+     0.8
+    ]
+   },
+   "hcDark": "#ff3232",
+   "hcLight": "#B5200D"
+  }
+ },
+ {
+  "id": "editorBracketPairGuide.background1",
+  "defaults": "#00000000"
+ },
+ {
+  "id": "editorBracketPairGuide.background2",
+  "defaults": "#00000000"
+ },
+ {
+  "id": "editorBracketPairGuide.background3",
+  "defaults": "#00000000"
+ },
+ {
+  "id": "editorBracketPairGuide.background4",
+  "defaults": "#00000000"
+ },
+ {
+  "id": "editorBracketPairGuide.background5",
+  "defaults": "#00000000"
+ },
+ {
+  "id": "editorBracketPairGuide.background6",
+  "defaults": "#00000000"
+ },
+ {
+  "id": "editorBracketPairGuide.activeBackground1",
+  "defaults": "#00000000"
+ },
+ {
+  "id": "editorBracketPairGuide.activeBackground2",
+  "defaults": "#00000000"
+ },
+ {
+  "id": "editorBracketPairGuide.activeBackground3",
+  "defaults": "#00000000"
+ },
+ {
+  "id": "editorBracketPairGuide.activeBackground4",
+  "defaults": "#00000000"
+ },
+ {
+  "id": "editorBracketPairGuide.activeBackground5",
+  "defaults": "#00000000"
+ },
+ {
+  "id": "editorBracketPairGuide.activeBackground6",
+  "defaults": "#00000000"
+ },
+ {
+  "id": "editorUnicodeHighlight.border",
+  "defaults": "editorWarning.foreground"
+ },
+ {
+  "id": "editorUnicodeHighlight.background",
+  "defaults": "editorWarning.background"
+ },
+ {
+  "id": "editorOverviewRuler.bracketMatchForeground",
+  "defaults": "#A0A0A0"
+ },
+ {
+  "id": "editor.foldBackground",
+  "defaults": {
+   "light": {
+    "op": "transparent",
+    "value": "editor.selectionBackground",
+    "factor": 0.3
+   },
+   "dark": {
+    "op": "transparent",
+    "value": "editor.selectionBackground",
+    "factor": 0.3
+   },
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "editor.foldPlaceholderForeground",
+  "defaults": {
+   "light": "#808080",
+   "dark": "#808080",
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "editorGutter.foldingControlForeground",
+  "defaults": "icon.foreground"
+ },
+ {
+  "id": "editorMarkerNavigationError.background",
+  "defaults": {
+   "dark": {
+    "op": "oneOf",
+    "values": [
+     "editorError.foreground",
+     "editorError.border"
+    ]
+   },
+   "light": {
+    "op": "oneOf",
+    "values": [
+     "editorError.foreground",
+     "editorError.border"
+    ]
+   },
+   "hcDark": "contrastBorder",
+   "hcLight": "contrastBorder"
+  }
+ },
+ {
+  "id": "editorMarkerNavigationError.headerBackground",
+  "defaults": {
+   "dark": {
+    "op": "transparent",
+    "value": "editorMarkerNavigationError.background",
+    "factor": 0.1
+   },
+   "light": {
+    "op": "transparent",
+    "value": "editorMarkerNavigationError.background",
+    "factor": 0.1
+   },
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "editorMarkerNavigationWarning.background",
+  "defaults": {
+   "dark": {
+    "op": "oneOf",
+    "values": [
+     "editorWarning.foreground",
+     "editorWarning.border"
+    ]
+   },
+   "light": {
+    "op": "oneOf",
+    "values": [
+     "editorWarning.foreground",
+     "editorWarning.border"
+    ]
+   },
+   "hcDark": "contrastBorder",
+   "hcLight": "contrastBorder"
+  }
+ },
+ {
+  "id": "editorMarkerNavigationWarning.headerBackground",
+  "defaults": {
+   "dark": {
+    "op": "transparent",
+    "value": "editorMarkerNavigationWarning.background",
+    "factor": 0.1
+   },
+   "light": {
+    "op": "transparent",
+    "value": "editorMarkerNavigationWarning.background",
+    "factor": 0.1
+   },
+   "hcDark": "#0C141F",
+   "hcLight": {
+    "op": "transparent",
+    "value": "editorMarkerNavigationWarning.background",
+    "factor": 0.2
+   }
+  }
+ },
+ {
+  "id": "editorMarkerNavigationInfo.background",
+  "defaults": {
+   "dark": {
+    "op": "oneOf",
+    "values": [
+     "editorInfo.foreground",
+     "editorInfo.border"
+    ]
+   },
+   "light": {
+    "op": "oneOf",
+    "values": [
+     "editorInfo.foreground",
+     "editorInfo.border"
+    ]
+   },
+   "hcDark": "contrastBorder",
+   "hcLight": "contrastBorder"
+  }
+ },
+ {
+  "id": "editorMarkerNavigationInfo.headerBackground",
+  "defaults": {
+   "dark": {
+    "op": "transparent",
+    "value": "editorMarkerNavigationInfo.background",
+    "factor": 0.1
+   },
+   "light": {
+    "op": "transparent",
+    "value": "editorMarkerNavigationInfo.background",
+    "factor": 0.1
+   },
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "editorMarkerNavigation.background",
+  "defaults": "editor.background"
+ },
+ {
+  "id": "inlineEdit.originalBackground",
+  "defaults": {
+   "op": "transparent",
+   "value": "diffEditor.removedTextBackground",
+   "factor": 0.2
+  }
+ },
+ {
+  "id": "inlineEdit.modifiedBackground",
+  "defaults": {
+   "op": "transparent",
+   "value": "diffEditor.insertedTextBackground",
+   "factor": 0.3
+  }
+ },
+ {
+  "id": "inlineEdit.originalChangedLineBackground",
+  "defaults": {
+   "op": "transparent",
+   "value": "diffEditor.removedTextBackground",
+   "factor": 0.8
+  }
+ },
+ {
+  "id": "inlineEdit.originalChangedTextBackground",
+  "defaults": {
+   "op": "transparent",
+   "value": "diffEditor.removedTextBackground",
+   "factor": 0.8
+  }
+ },
+ {
+  "id": "inlineEdit.modifiedChangedLineBackground",
+  "defaults": {
+   "light": {
+    "op": "transparent",
+    "value": "diffEditor.insertedLineBackground",
+    "factor": 0.7
+   },
+   "dark": {
+    "op": "transparent",
+    "value": "diffEditor.insertedLineBackground",
+    "factor": 0.7
+   },
+   "hcDark": "diffEditor.insertedLineBackground",
+   "hcLight": "diffEditor.insertedLineBackground"
+  }
+ },
+ {
+  "id": "inlineEdit.modifiedChangedTextBackground",
+  "defaults": {
+   "op": "transparent",
+   "value": "diffEditor.insertedTextBackground",
+   "factor": 0.7
+  }
+ },
+ {
+  "id": "inlineEdit.gutterIndicator.primaryForeground",
+  "defaults": "button.foreground"
+ },
+ {
+  "id": "inlineEdit.gutterIndicator.primaryBorder",
+  "defaults": "button.background"
+ },
+ {
+  "id": "inlineEdit.gutterIndicator.primaryBackground",
+  "defaults": {
+   "light": {
+    "op": "transparent",
+    "value": "inlineEdit.gutterIndicator.primaryBorder",
+    "factor": 0.5
+   },
+   "dark": {
+    "op": "transparent",
+    "value": "inlineEdit.gutterIndicator.primaryBorder",
+    "factor": 0.4
+   },
+   "hcDark": {
+    "op": "transparent",
+    "value": "inlineEdit.gutterIndicator.primaryBorder",
+    "factor": 0.4
+   },
+   "hcLight": {
+    "op": "transparent",
+    "value": "inlineEdit.gutterIndicator.primaryBorder",
+    "factor": 0.5
+   }
+  }
+ },
+ {
+  "id": "inlineEdit.gutterIndicator.secondaryForeground",
+  "defaults": "editorHoverWidget.foreground"
+ },
+ {
+  "id": "inlineEdit.gutterIndicator.secondaryBorder",
+  "defaults": "editorHoverWidget.border"
+ },
+ {
+  "id": "inlineEdit.gutterIndicator.secondaryBackground",
+  "defaults": "editorHoverWidget.background"
+ },
+ {
+  "id": "inlineEdit.gutterIndicator.successfulForeground",
+  "defaults": "button.foreground"
+ },
+ {
+  "id": "inlineEdit.gutterIndicator.successfulBorder",
+  "defaults": "button.background"
+ },
+ {
+  "id": "inlineEdit.gutterIndicator.successfulBackground",
+  "defaults": "inlineEdit.gutterIndicator.successfulBorder"
+ },
+ {
+  "id": "inlineEdit.gutterIndicator.background",
+  "defaults": {
+   "hcDark": {
+    "op": "transparent",
+    "value": "tab.inactiveBackground",
+    "factor": 0.5
+   },
+   "hcLight": {
+    "op": "transparent",
+    "value": "tab.inactiveBackground",
+    "factor": 0.5
+   },
+   "dark": {
+    "op": "transparent",
+    "value": "tab.inactiveBackground",
+    "factor": 0.5
+   },
+   "light": "#5f5f5f18"
+  }
+ },
+ {
+  "id": "inlineEdit.originalBorder",
+  "defaults": {
+   "light": "diffEditor.removedTextBackground",
+   "dark": "diffEditor.removedTextBackground",
+   "hcDark": "diffEditor.removedTextBackground",
+   "hcLight": "diffEditor.removedTextBackground"
+  }
+ },
+ {
+  "id": "inlineEdit.modifiedBorder",
+  "defaults": {
+   "light": {
+    "op": "darken",
+    "value": "diffEditor.insertedTextBackground",
+    "factor": 0.6
+   },
+   "dark": "diffEditor.insertedTextBackground",
+   "hcDark": "diffEditor.insertedTextBackground",
+   "hcLight": "diffEditor.insertedTextBackground"
+  }
+ },
+ {
+  "id": "inlineEdit.tabWillAcceptModifiedBorder",
+  "defaults": {
+   "light": {
+    "op": "darken",
+    "value": "inlineEdit.modifiedBorder",
+    "factor": 0
+   },
+   "dark": {
+    "op": "darken",
+    "value": "inlineEdit.modifiedBorder",
+    "factor": 0
+   },
+   "hcDark": {
+    "op": "darken",
+    "value": "inlineEdit.modifiedBorder",
+    "factor": 0
+   },
+   "hcLight": {
+    "op": "darken",
+    "value": "inlineEdit.modifiedBorder",
+    "factor": 0
+   }
+  }
+ },
+ {
+  "id": "inlineEdit.tabWillAcceptOriginalBorder",
+  "defaults": {
+   "light": {
+    "op": "darken",
+    "value": "inlineEdit.originalBorder",
+    "factor": 0
+   },
+   "dark": {
+    "op": "darken",
+    "value": "inlineEdit.originalBorder",
+    "factor": 0
+   },
+   "hcDark": {
+    "op": "darken",
+    "value": "inlineEdit.originalBorder",
+    "factor": 0
+   },
+   "hcLight": {
+    "op": "darken",
+    "value": "inlineEdit.originalBorder",
+    "factor": 0
+   }
+  }
+ },
+ {
+  "id": "editor.linkedEditingBackground",
+  "defaults": {
+   "dark": {
+    "op": "transparent",
+    "value": "#f00",
+    "factor": 0.3
+   },
+   "light": {
+    "op": "transparent",
+    "value": "#f00",
+    "factor": 0.3
+   },
+   "hcDark": {
+    "op": "transparent",
+    "value": "#f00",
+    "factor": 0.3
+   },
+   "hcLight": "#ffffff"
+  }
+ },
+ {
+  "id": "editorHoverWidget.highlightForeground",
+  "defaults": "list.highlightForeground"
+ },
+ {
+  "id": "peekViewTitle.background",
+  "defaults": {
+   "dark": "#252526",
+   "light": "#F3F3F3",
+   "hcDark": "#000000",
+   "hcLight": "#ffffff"
+  }
+ },
+ {
+  "id": "peekViewTitleLabel.foreground",
+  "defaults": {
+   "dark": "#ffffff",
+   "light": "#000000",
+   "hcDark": "#ffffff",
+   "hcLight": "editor.foreground"
+  }
+ },
+ {
+  "id": "peekViewTitleDescription.foreground",
+  "defaults": {
+   "dark": "#ccccccb3",
+   "light": "#616161",
+   "hcDark": "#FFFFFF99",
+   "hcLight": "#292929"
+  }
+ },
+ {
+  "id": "peekView.border",
+  "defaults": {
+   "dark": "editorInfo.foreground",
+   "light": "editorInfo.foreground",
+   "hcDark": "contrastBorder",
+   "hcLight": "contrastBorder"
+  }
+ },
+ {
+  "id": "peekViewResult.background",
+  "defaults": {
+   "dark": "#252526",
+   "light": "#F3F3F3",
+   "hcDark": "#000000",
+   "hcLight": "#ffffff"
+  }
+ },
+ {
+  "id": "peekViewResult.lineForeground",
+  "defaults": {
+   "dark": "#bbbbbb",
+   "light": "#646465",
+   "hcDark": "#ffffff",
+   "hcLight": "editor.foreground"
+  }
+ },
+ {
+  "id": "peekViewResult.fileForeground",
+  "defaults": {
+   "dark": "#ffffff",
+   "light": "#1E1E1E",
+   "hcDark": "#ffffff",
+   "hcLight": "editor.foreground"
+  }
+ },
+ {
+  "id": "peekViewResult.selectionBackground",
+  "defaults": {
+   "dark": "#3399ff33",
+   "light": "#3399ff33",
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "peekViewResult.selectionForeground",
+  "defaults": {
+   "dark": "#ffffff",
+   "light": "#6C6C6C",
+   "hcDark": "#ffffff",
+   "hcLight": "editor.foreground"
+  }
+ },
+ {
+  "id": "peekViewEditor.background",
+  "defaults": {
+   "dark": "#001F33",
+   "light": "#F2F8FC",
+   "hcDark": "#000000",
+   "hcLight": "#ffffff"
+  }
+ },
+ {
+  "id": "peekViewEditorGutter.background",
+  "defaults": "peekViewEditor.background"
+ },
+ {
+  "id": "peekViewEditorStickyScroll.background",
+  "defaults": "peekViewEditor.background"
+ },
+ {
+  "id": "peekViewEditorStickyScrollGutter.background",
+  "defaults": "peekViewEditor.background"
+ },
+ {
+  "id": "peekViewResult.matchHighlightBackground",
+  "defaults": {
+   "dark": "#ea5c004d",
+   "light": "#ea5c004d",
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "peekViewEditor.matchHighlightBackground",
+  "defaults": {
+   "dark": "#ff8f0099",
+   "light": "#f5d802de",
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "peekViewEditor.matchHighlightBorder",
+  "defaults": {
+   "dark": null,
+   "light": null,
+   "hcDark": "contrastActiveBorder",
+   "hcLight": "contrastActiveBorder"
+  }
+ },
+ {
+  "id": "editor.placeholder.foreground",
+  "defaults": "editorGhostText.foreground"
+ },
+ {
+  "id": "editorSuggestWidget.background",
+  "defaults": "editorWidget.background"
+ },
+ {
+  "id": "editorSuggestWidget.border",
+  "defaults": "editorWidget.border"
+ },
+ {
+  "id": "editorSuggestWidget.foreground",
+  "defaults": "editor.foreground"
+ },
+ {
+  "id": "editorSuggestWidget.selectedForeground",
+  "defaults": {
+   "dark": "quickInputList.focusForeground",
+   "light": "quickInputList.focusForeground",
+   "hcDark": "editorSuggestWidget.background",
+   "hcLight": "editorSuggestWidget.background"
+  }
+ },
+ {
+  "id": "editorSuggestWidget.selectedIconForeground",
+  "defaults": {
+   "dark": "quickInputList.focusIconForeground",
+   "light": "quickInputList.focusIconForeground",
+   "hcDark": "editorSuggestWidget.background",
+   "hcLight": "editorSuggestWidget.background"
+  }
+ },
+ {
+  "id": "editorSuggestWidget.selectedBackground",
+  "defaults": {
+   "dark": "quickInputList.focusBackground",
+   "light": "quickInputList.focusBackground",
+   "hcDark": "editorSuggestWidget.foreground",
+   "hcLight": "editorSuggestWidget.foreground"
+  }
+ },
+ {
+  "id": "editorSuggestWidget.focusOutline",
+  "defaults": "contrastActiveBorder"
+ },
+ {
+  "id": "editorSuggestWidget.highlightForeground",
+  "defaults": "list.highlightForeground"
+ },
+ {
+  "id": "editorSuggestWidget.focusHighlightForeground",
+  "defaults": {
+   "dark": {
+    "op": "ifDefinedThenElse",
+    "if": "editorSuggestWidget.selectedBackground",
+    "then": "list.focusHighlightForeground",
+    "else": "quickInputList.focusHighlightForeground"
+   },
+   "light": {
+    "op": "ifDefinedThenElse",
+    "if": "editorSuggestWidget.selectedBackground",
+    "then": "list.focusHighlightForeground",
+    "else": "quickInputList.focusHighlightForeground"
+   },
+   "hcDark": "editorSuggestWidget.selectedForeground",
+   "hcLight": "editorSuggestWidget.selectedForeground"
+  }
+ },
+ {
+  "id": "editorSuggestWidgetStatus.foreground",
+  "defaults": {
+   "op": "transparent",
+   "value": "editorSuggestWidget.foreground",
+   "factor": 0.5
+  }
+ },
+ {
+  "id": "symbolIcon.arrayForeground",
+  "defaults": "foreground"
+ },
+ {
+  "id": "symbolIcon.booleanForeground",
+  "defaults": "foreground"
+ },
+ {
+  "id": "symbolIcon.classForeground",
+  "defaults": {
+   "dark": "#EE9D28",
+   "light": "#D67E00",
+   "hcDark": "#EE9D28",
+   "hcLight": "#D67E00"
+  }
+ },
+ {
+  "id": "symbolIcon.colorForeground",
+  "defaults": "foreground"
+ },
+ {
+  "id": "symbolIcon.constantForeground",
+  "defaults": "foreground"
+ },
+ {
+  "id": "symbolIcon.constructorForeground",
+  "defaults": {
+   "dark": "#B180D7",
+   "light": "#652D90",
+   "hcDark": "#B180D7",
+   "hcLight": "#652D90"
+  }
+ },
+ {
+  "id": "symbolIcon.enumeratorForeground",
+  "defaults": {
+   "dark": "#EE9D28",
+   "light": "#D67E00",
+   "hcDark": "#EE9D28",
+   "hcLight": "#D67E00"
+  }
+ },
+ {
+  "id": "symbolIcon.enumeratorMemberForeground",
+  "defaults": {
+   "dark": "#75BEFF",
+   "light": "#007ACC",
+   "hcDark": "#75BEFF",
+   "hcLight": "#007ACC"
+  }
+ },
+ {
+  "id": "symbolIcon.eventForeground",
+  "defaults": {
+   "dark": "#EE9D28",
+   "light": "#D67E00",
+   "hcDark": "#EE9D28",
+   "hcLight": "#D67E00"
+  }
+ },
+ {
+  "id": "symbolIcon.fieldForeground",
+  "defaults": {
+   "dark": "#75BEFF",
+   "light": "#007ACC",
+   "hcDark": "#75BEFF",
+   "hcLight": "#007ACC"
+  }
+ },
+ {
+  "id": "symbolIcon.fileForeground",
+  "defaults": "foreground"
+ },
+ {
+  "id": "symbolIcon.folderForeground",
+  "defaults": "foreground"
+ },
+ {
+  "id": "symbolIcon.functionForeground",
+  "defaults": {
+   "dark": "#B180D7",
+   "light": "#652D90",
+   "hcDark": "#B180D7",
+   "hcLight": "#652D90"
+  }
+ },
+ {
+  "id": "symbolIcon.interfaceForeground",
+  "defaults": {
+   "dark": "#75BEFF",
+   "light": "#007ACC",
+   "hcDark": "#75BEFF",
+   "hcLight": "#007ACC"
+  }
+ },
+ {
+  "id": "symbolIcon.keyForeground",
+  "defaults": "foreground"
+ },
+ {
+  "id": "symbolIcon.keywordForeground",
+  "defaults": "foreground"
+ },
+ {
+  "id": "symbolIcon.methodForeground",
+  "defaults": {
+   "dark": "#B180D7",
+   "light": "#652D90",
+   "hcDark": "#B180D7",
+   "hcLight": "#652D90"
+  }
+ },
+ {
+  "id": "symbolIcon.moduleForeground",
+  "defaults": "foreground"
+ },
+ {
+  "id": "symbolIcon.namespaceForeground",
+  "defaults": "foreground"
+ },
+ {
+  "id": "symbolIcon.nullForeground",
+  "defaults": "foreground"
+ },
+ {
+  "id": "symbolIcon.numberForeground",
+  "defaults": "foreground"
+ },
+ {
+  "id": "symbolIcon.objectForeground",
+  "defaults": "foreground"
+ },
+ {
+  "id": "symbolIcon.operatorForeground",
+  "defaults": "foreground"
+ },
+ {
+  "id": "symbolIcon.packageForeground",
+  "defaults": "foreground"
+ },
+ {
+  "id": "symbolIcon.propertyForeground",
+  "defaults": "foreground"
+ },
+ {
+  "id": "symbolIcon.referenceForeground",
+  "defaults": "foreground"
+ },
+ {
+  "id": "symbolIcon.snippetForeground",
+  "defaults": "foreground"
+ },
+ {
+  "id": "symbolIcon.stringForeground",
+  "defaults": "foreground"
+ },
+ {
+  "id": "symbolIcon.structForeground",
+  "defaults": "foreground"
+ },
+ {
+  "id": "symbolIcon.textForeground",
+  "defaults": "foreground"
+ },
+ {
+  "id": "symbolIcon.typeParameterForeground",
+  "defaults": "foreground"
+ },
+ {
+  "id": "symbolIcon.unitForeground",
+  "defaults": "foreground"
+ },
+ {
+  "id": "symbolIcon.variableForeground",
+  "defaults": {
+   "dark": "#75BEFF",
+   "light": "#007ACC",
+   "hcDark": "#75BEFF",
+   "hcLight": "#007ACC"
+  }
+ },
+ {
+  "id": "editor.wordHighlightBackground",
+  "defaults": {
+   "dark": "#575757B8",
+   "light": "#57575740",
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "editor.wordHighlightStrongBackground",
+  "defaults": {
+   "dark": "#004972B8",
+   "light": "#0e639c40",
+   "hcDark": null,
+   "hcLight": null
+  }
+ },
+ {
+  "id": "editor.wordHighlightTextBackground",
+  "defaults": "editor.wordHighlightBackground"
+ },
+ {
+  "id": "editor.wordHighlightBorder",
+  "defaults": {
+   "light": null,
+   "dark": null,
+   "hcDark": "contrastActiveBorder",
+   "hcLight": "contrastActiveBorder"
+  }
+ },
+ {
+  "id": "editor.wordHighlightStrongBorder",
+  "defaults": {
+   "light": null,
+   "dark": null,
+   "hcDark": "contrastActiveBorder",
+   "hcLight": "contrastActiveBorder"
+  }
+ },
+ {
+  "id": "editor.wordHighlightTextBorder",
+  "defaults": "editor.wordHighlightBorder"
+ },
+ {
+  "id": "editorOverviewRuler.wordHighlightForeground",
+  "defaults": "#A0A0A0CC"
+ },
+ {
+  "id": "editorOverviewRuler.wordHighlightStrongForeground",
+  "defaults": "#C0A0C0CC"
+ },
+ {
+  "id": "editorOverviewRuler.wordHighlightTextForeground",
+  "defaults": "editorOverviewRuler.selectionHighlightForeground"
+ },
+ {
+  "id": "actionBar.toggledBackground",
+  "defaults": "inputOption.activeBackground"
+ }
+]

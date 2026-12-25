@@ -1,0 +1,142 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Workers conformance page</title>
+<div id="editor" style="width:700px;height:400px"></div>
+<script>
+  // Monaco side worker URLs (the pinned min build's worker assets).
+  const side = new URLSearchParams(location.search).get('side');
+  if (side === 'monaco') {
+    window.MonacoEnvironment = {
+      getWorkerUrl: (workerId, label) => {
+        const file = {
+          json: 'json.worker-BJDtq78O.js',
+          css: 'css.worker-lEaMCAnc.js',
+          less: 'css.worker-lEaMCAnc.js',
+          scss: 'css.worker-lEaMCAnc.js',
+          html: 'html.worker-rsc3ukne.js',
+          handlebars: 'html.worker-rsc3ukne.js',
+          razor: 'html.worker-rsc3ukne.js',
+          typescript: 'ts.worker-UVPVlqGu.js',
+          javascript: 'ts.worker-UVPVlqGu.js',
+        }[label] || 'editor.worker-Dpo8bqBT.js';
+        return `../../node_modules/monaco-editor/min/vs/assets/${file}`;
+      },
+    };
+  }
+</script>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script type="module">
+  let api;
+  if (side === 'monaco') {
+    api = await new Promise((resolve) => {
+      require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+      require(['vs/editor/editor.main'], () => resolve(window.monaco));
+    });
+  } else {
+    const rustaco = await import('../../web/rustaco.js');
+    await rustaco.ready();
+    api = rustaco.monaco;
+  }
+  window.api = api;
+  window.run = async () => {
+    const results = [];
+    const record = (name, value) => results.push([name, value]);
+    const attempt = async (name, run) => {
+      try {
+        record(name, { value: await Promise.race([
+          run(),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 30000)),
+        ]) });
+      } catch (e) {
+        record(name, { threw: String(e && e.message !== undefined ? e.message : e) });
+      }
+    };
+
+    // JSON worker: diagnostics through the pinned JSON worker.
+    const jsonModel = api.editor.createModel('{"a": 1,}', 'json', api.Uri.parse('file:///test.json'));
+    await attempt('json worker diagnostics', async () => {
+      const getWorker = await api.languages.json.getWorker();
+      const worker = await getWorker(jsonModel.uri);
+      const diagnostics = await worker.doValidation(jsonModel.uri.toString());
+      return diagnostics.map((d) => ({
+        message: d.message,
+        severity: d.severity,
+        range: [d.range.start.line, d.range.start.character, d.range.end.line, d.range.end.character],
+      }));
+    });
+    await attempt('json worker symbols', async () => {
+      const getWorker = await api.languages.json.getWorker();
+      const worker = await getWorker(jsonModel.uri);
+      const symbols = await worker.findDocumentSymbols(jsonModel.uri.toString());
+      return symbols.map((s) => s.name);
+    });
+
+    // TypeScript worker: syntactic diagnostics.
+    const tsModel = api.editor.createModel('const x: number = "s";\nconst y = ;', 'typescript', api.Uri.parse('file:///test.ts'));
+    await attempt('typescript worker syntactic diagnostics', async () => {
+      const getWorker = await api.languages.typescript.getTypeScriptWorker();
+      const worker = await getWorker(tsModel.uri);
+      const diagnostics = await worker.getSyntacticDiagnostics(tsModel.uri.toString());
+      return diagnostics.map((d) => ({
+        message: d.messageText.messageText || d.messageText,
+        start: d.start,
+        length: d.length,
+      }));
+    });
+    await attempt('typescript worker semantic diagnostics', async () => {
+      const getWorker = await api.languages.typescript.getTypeScriptWorker();
+      const worker = await getWorker(tsModel.uri);
+      const diagnostics = await worker.getSemanticDiagnostics(tsModel.uri.toString());
+      return diagnostics.map((d) => ({
+        message: d.messageText.messageText || d.messageText,
+        start: d.start,
+        length: d.length,
+      }));
+    });
+
+    // createWebWorker with the editor worker: model sync + foreign
+    // proxy shape. The editor worker's foreign object is {}, so a
+    // foreign call rejects the same way on both sides.
+    await attempt('createWebWorker foreign call', async () => {
+      const worker = api.editor.createWebWorker({
+        worker: new Worker(
+          side === 'monaco'
+            ? '../../node_modules/monaco-editor/min/vs/assets/editor.worker-Dpo8bqBT.js'
+            : '../../web/pinned/vs/editor/editor.worker.js',
+          { type: 'module' }),
+      });
+      try {
+        const proxy = await worker.withSyncedResources([jsonModel.uri]);
+        await proxy.noSuchMethod();
+        return 'resolved';
+      } finally {
+        worker.dispose();
+      }
+    });
+
+    // Mode setup: diagnostics markers published without asking the
+    // worker directly (Monaco's DiagnosticsAdapter).
+    const waitMarkers = async (model) => {
+      for (let i = 0; i < 100; i++) {
+        const markers = api.editor.getModelMarkers({ resource: model.uri });
+        if (markers.length) return markers;
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      return [];
+    };
+    await attempt('json diagnostics markers', async () =>
+      (await waitMarkers(jsonModel)).map((m) => ({
+        message: m.message, severity: m.severity, owner: m.owner,
+        range: [m.startLineNumber, m.startColumn, m.endLineNumber, m.endColumn],
+      })));
+    await attempt('typescript diagnostics markers', async () =>
+      (await waitMarkers(tsModel)).map((m) => ({
+        message: m.message, severity: m.severity, owner: m.owner,
+        range: [m.startLineNumber, m.startColumn, m.endLineNumber, m.endColumn],
+      })));
+
+    jsonModel.dispose();
+    tsModel.dispose();
+    return results;
+  };
+</script>

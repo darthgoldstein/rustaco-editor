@@ -1,0 +1,62 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Markdown conformance page</title>
+<div id="editor" style="width:700px;height:400px"></div>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script type="module">
+  const side = new URLSearchParams(location.search).get('side');
+  let api;
+  if (side === 'monaco') {
+    api = await new Promise((resolve) => {
+      require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+      require(['vs/editor/editor.main'], () => resolve(window.monaco));
+    });
+  } else {
+    const rustaco = await import('../../web/rustaco.js');
+    await rustaco.ready();
+    api = rustaco.monaco;
+  }
+  let markdown = { value: '' };
+  const disposable = api.languages.registerHoverProvider('plaintext', {
+    provideHover: () => ({
+      range: new api.Range(1, 1, 1, 6),
+      contents: [structuredClone(markdown)],
+    }),
+  });
+  const extra = side === 'monaco'
+    ? { editContext: false, pasteAs: { enabled: false }, minimap: { enabled: false } }
+    : { minimap: { enabled: false } };
+  const editor = api.editor.create(document.getElementById('editor'), {
+    value: 'hello world', language: 'plaintext', theme: 'vs-dark',
+    fontFamily: 'monospace', fontSize: 14, lineHeight: 20, ...extra,
+  });
+  editor.focus();
+  window.ready = Promise.resolve();
+  window.show = async (md) => {
+    markdown = md;
+    editor.trigger('test', 'editor.action.hideHover');
+    await new Promise((r) => setTimeout(r, 30));
+    editor.setPosition({ lineNumber: 1, column: 2 });
+    editor.trigger('test', 'editor.action.showHover');
+    // Monaco renders code blocks asynchronously; wait for the widget
+    // and any tokenized source to settle.
+    for (let i = 0; i < 40; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      const rendered = document.querySelector('.rendered-markdown');
+      if (rendered && rendered.textContent.trim()) break;
+    }
+    await new Promise((r) => setTimeout(r, 150));
+    const rendered = document.querySelector('.rendered-markdown');
+    if (!rendered) return null;
+    const normalize = (html) => html
+      .replace(/data-code="[^"]*"/g, 'data-code="ID"')
+      .replace(/\sstyle="[^"]*"/g, '')
+      .replace(/>\s+</g, '><')
+      .trim();
+    return {
+      html: normalize(rendered.innerHTML),
+      text: rendered.innerText.replace(/\u00a0/g, ' '),
+    };
+  };
+  window.dispose = () => { disposable.dispose(); editor.dispose(); };
+</script>

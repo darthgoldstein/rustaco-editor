@@ -339,6 +339,64 @@ pub fn colorize(
     Ok(out)
 }
 
+/// Monaco's `_tokenizeToString` (`textToHtmlTokenizer.js`), used by the
+/// markdown code-block renderer: one `.monaco-tokenized-source` div,
+/// token spans with only `<`, `>` and `&` escaped, `<br/>` between
+/// lines and none after the last.
+pub fn tokenize_to_string(
+    reg: &Registry,
+    theme: &Rc<TokenTheme>,
+    text: &[u16],
+    language_id: &str,
+) -> Result<Vec<u16>, MonarchError> {
+    let lines = split_lines(text);
+    let mut out: Vec<u16> = Vec::new();
+    let push = |out: &mut Vec<u16>, text: &str| out.extend(text.encode_utf16());
+    push(&mut out, "<div class=\"monaco-tokenized-source\">");
+    let has_tokenizer = reg.is_registered(language_id) && reg.has_tokenizer(language_id)?;
+    let mut state = if has_tokenizer {
+        Some(reg.initial_state_for(language_id)?)
+    } else {
+        None
+    };
+    for (index, line) in lines.iter().enumerate() {
+        if index > 0 {
+            push(&mut out, "<br/>");
+        }
+        let tokens = match &state {
+            Some(current) => {
+                let (tokens, end) =
+                    reg.tokenize_line_encoded(language_id, line, true, current, theme)?;
+                state = Some(end);
+                LineTokens::from_start_offsets(tokens, line.len())
+            }
+            None => LineTokens::from_end_offsets(
+                vec![line.len() as u32, DEFAULT_METADATA],
+                line.len(),
+            ),
+        };
+        let mut start = 0usize;
+        for i in 0..tokens.count() {
+            let end = tokens.end_offset(i).min(line.len());
+            push(&mut out, "<span class=\"");
+            push(&mut out, &tokens.class_name(i));
+            push(&mut out, "\">");
+            for &c in &line[start..end] {
+                match c {
+                    0x3c => push(&mut out, "&lt;"),
+                    0x3e => push(&mut out, "&gt;"),
+                    0x26 => push(&mut out, "&amp;"),
+                    _ => out.push(c),
+                }
+            }
+            push(&mut out, "</span>");
+            start = end;
+        }
+    }
+    push(&mut out, "</div>");
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

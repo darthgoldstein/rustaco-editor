@@ -1,0 +1,119 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Services conformance page</title>
+<div id="editor" style="width:700px;height:400px"></div>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script type="module">
+  const side = new URLSearchParams(location.search).get('side');
+  let api;
+  if (side === 'monaco') {
+    api = await new Promise((resolve) => {
+      require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+      require(['vs/editor/editor.main'], () => resolve(window.monaco));
+    });
+  } else {
+    const rustaco = await import('../../web/rustaco.js');
+    await rustaco.ready();
+    api = rustaco.monaco;
+  }
+  const extra = side === 'monaco'
+    ? { editContext: false, pasteAs: { enabled: false }, minimap: { enabled: false } }
+    : { minimap: { enabled: false } };
+  const editor = api.editor.create(document.getElementById('editor'), {
+    value: 'hello world', language: 'plaintext', ...extra,
+  });
+  editor.focus();
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const key = async (init) => {
+    const letter = init.code.replace('Key', '');
+    await window.pressKey(`Control+${letter}`);
+  };
+  window.run = async () => {
+    const results = [];
+    const record = (name, value) => results.push([name, value]);
+    const attempt = async (name, run) => {
+      try {
+        record(name, { value: await run() });
+      } catch (e) {
+        record(name, { threw: String(e && e.message !== undefined ? e.message : e) });
+      }
+    };
+
+    // addCommand: DYNAMIC_ id, keybinding dispatch, context gate.
+    const calls = [];
+    const dynamicId = editor.addCommand(
+      api.KeyMod.CtrlCmd | api.KeyCode.KeyJ,
+      () => calls.push('plain'),
+    );
+    record('addCommand id shape', /^DYNAMIC_\d+$/.test(dynamicId));
+    await key({ key: 'j', code: 'KeyJ', ctrlKey: true, metaKey: false });
+    await sleep(50);
+    record('addCommand dispatched', [...calls]);
+
+    const gate = editor.createContextKey('rustacoTestGate', false);
+    editor.addCommand(
+      api.KeyMod.CtrlCmd | api.KeyCode.KeyU,
+      () => calls.push('gated'),
+      'rustacoTestGate',
+    );
+    await key({ key: 'u', code: 'KeyU', ctrlKey: true });
+    await sleep(50);
+    record('context gate closed', [...calls]);
+    gate.set(true);
+    await key({ key: 'u', code: 'KeyU', ctrlKey: true });
+    await sleep(50);
+    record('context gate open', [...calls]);
+    gate.reset();
+    await key({ key: 'u', code: 'KeyU', ctrlKey: true });
+    await sleep(50);
+    record('context gate reset', [...calls]);
+
+    // addKeybindingRule with commandArgs + when, then removal rule.
+    const argCalls = [];
+    const disposable = api.editor.registerCommand('rustacoTest.echo', (accessor, arg) => {
+      argCalls.push(arg);
+      return `echo:${arg}`;
+    });
+    const rule = api.editor.addKeybindingRule({
+      keybinding: api.KeyMod.CtrlCmd | api.KeyCode.KeyY,
+      command: 'rustacoTest.echo',
+      commandArgs: 'from-key',
+      when: 'rustacoTestGate',
+    });
+    await key({ key: 'y', code: 'KeyY', ctrlKey: true });
+    await sleep(50);
+    record('keybinding rule when closed', [...argCalls]);
+    gate.set(true);
+    await key({ key: 'y', code: 'KeyY', ctrlKey: true });
+    await sleep(50);
+    record('keybinding rule dispatched with args', [...argCalls]);
+    rule.dispose();
+    await key({ key: 'y', code: 'KeyY', ctrlKey: true });
+    await sleep(50);
+    record('keybinding rule disposed', [...argCalls]);
+
+    // Command stack: second registration wins, dispose reveals first.
+    const stackCalls = [];
+    const first = api.editor.registerCommand('rustacoTest.stack', () => stackCalls.push('first'));
+    const second = api.editor.registerCommand('rustacoTest.stack', () => stackCalls.push('second'));
+    await attempt('command stack top', async () => {
+      editor.trigger('test', 'rustacoTest.stack');
+      await sleep(20);
+      return [...stackCalls];
+    });
+    second.dispose();
+    await attempt('command stack revealed', async () => {
+      editor.trigger('test', 'rustacoTest.stack');
+      await sleep(20);
+      return [...stackCalls];
+    });
+    first.dispose();
+    disposable.dispose();
+
+    // addAction validation.
+    await attempt('addAction invalid descriptor', () => editor.addAction({ id: 'x' }));
+
+    editor.dispose();
+    return results;
+  };
+</script>
