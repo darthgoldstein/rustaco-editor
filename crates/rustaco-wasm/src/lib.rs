@@ -3286,6 +3286,24 @@ pub fn colorize(text: JsString, language_id: &str, tab_size: f64) -> Result<JsSt
     Ok(to_js_string(&html))
 }
 
+/// Monaco's `tokenizeToString` for markdown code blocks.
+#[wasm_bindgen(js_name = tokenizeToString)]
+pub fn tokenize_to_string(text: JsString, language_id: &str) -> Result<JsString, JsValue> {
+    let units = js_units(&text);
+    let has_tokenizer = MONARCH.with(|reg| {
+        reg.is_registered(language_id) && reg.has_tokenizer(language_id).unwrap_or(false)
+    });
+    let theme = if has_tokenizer {
+        current_token_theme()?
+    } else {
+        rustaco_core::token_theme::current_token_theme()
+    };
+    let html = MONARCH
+        .with(|reg| rustaco_core::colorize::tokenize_to_string(reg, &theme, &units, language_id))
+        .map_err(|e| JsValue::from(js_sys::Error::new(&e.to_string())))?;
+    Ok(to_js_string(&html))
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Hover (`editor/contrib/hover`): option validation, the anchor and
 // decoration computation, marker ordering and the markdown subset are

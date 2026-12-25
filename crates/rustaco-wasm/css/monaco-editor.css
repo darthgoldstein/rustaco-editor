@@ -6625,6 +6625,1166 @@ div.monaco-custom-toggle:not(.monaco-checkbox):focus-visible {
 	font-family: var(--vscode-icon-x-font-family);
 }
 
+/* ---- vs/editor/browser/widget/diffEditor/style.css ---- */
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+.monaco-editor .diff-hidden-lines-widget {
+	width: 100%;
+}
+
+.monaco-editor .diff-hidden-lines {
+	height: 0px; /* The children each have a fixed height, the transform confuses the browser */
+	transform: translate(0px, -10px);
+	font-size: 13px;
+	line-height: 14px;
+}
+
+.monaco-editor .diff-hidden-lines:not(.dragging) .top:hover,
+.monaco-editor .diff-hidden-lines:not(.dragging) .bottom:hover,
+.monaco-editor .diff-hidden-lines .top.dragging,
+.monaco-editor .diff-hidden-lines .bottom.dragging {
+	background-color: var(--vscode-focusBorder);
+}
+
+.monaco-editor .diff-hidden-lines .top,
+.monaco-editor .diff-hidden-lines .bottom {
+	transition: background-color 0.1s ease-out;
+	height: 4px;
+	background-color: transparent;
+	background-clip: padding-box;
+	border-bottom: 2px solid transparent;
+	border-top: 4px solid transparent;
+	/*cursor: n-resize;*/
+}
+
+.monaco-editor.draggingUnchangedRegion.canMoveTop:not(.canMoveBottom) *,
+.monaco-editor .diff-hidden-lines .top.canMoveTop:not(.canMoveBottom),
+.monaco-editor .diff-hidden-lines .bottom.canMoveTop:not(.canMoveBottom) {
+	cursor: n-resize !important;
+}
+
+.monaco-editor.draggingUnchangedRegion:not(.canMoveTop).canMoveBottom *,
+.monaco-editor .diff-hidden-lines .top:not(.canMoveTop).canMoveBottom,
+.monaco-editor .diff-hidden-lines .bottom:not(.canMoveTop).canMoveBottom {
+	cursor: s-resize !important;
+}
+
+.monaco-editor.draggingUnchangedRegion.canMoveTop.canMoveBottom *,
+.monaco-editor .diff-hidden-lines .top.canMoveTop.canMoveBottom,
+.monaco-editor .diff-hidden-lines .bottom.canMoveTop.canMoveBottom {
+	cursor: ns-resize !important;
+}
+
+.monaco-editor .diff-hidden-lines .top {
+	transform: translate(0px, 4px);
+}
+
+.monaco-editor .diff-hidden-lines .bottom {
+	transform: translate(0px, -6px);
+}
+
+.monaco-editor .diff-unchanged-lines {
+	background: var(--vscode-diffEditor-unchangedCodeBackground);
+}
+
+.monaco-editor .noModificationsOverlay {
+	z-index: 1;
+	background: var(--vscode-editor-background);
+
+	display: flex;
+	justify-content: center;
+	align-items: center;
+}
+
+
+.monaco-editor .diff-hidden-lines .center {
+	background: var(--vscode-diffEditor-unchangedRegionBackground);
+	color: var(--vscode-diffEditor-unchangedRegionForeground);
+	overflow: hidden;
+	display: block;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+
+	height: 24px;
+	box-shadow: inset 0 -5px 5px -7px var(--vscode-diffEditor-unchangedRegionShadow), inset 0 5px 5px -7px var(--vscode-diffEditor-unchangedRegionShadow);
+}
+
+.monaco-editor .diff-hidden-lines .first {
+	justify-content: center;
+}
+
+.monaco-editor .diff-hidden-lines .center span.codicon {
+	vertical-align: middle;
+}
+
+.monaco-editor .diff-hidden-lines .center a:hover .codicon {
+	cursor: pointer;
+	color: var(--vscode-editorLink-activeForeground) !important;
+}
+
+.monaco-editor .diff-hidden-lines div.breadcrumb-item {
+	cursor: pointer;
+}
+
+.monaco-editor .diff-hidden-lines div.breadcrumb-item:hover {
+	color: var(--vscode-editorLink-activeForeground);
+}
+
+.monaco-editor .diff-hidden-lines .line-number-control,
+.monaco-editor .diff-hidden-lines .disclosure-toggle {
+	display: none;
+}
+
+.monaco-editor .diff-hidden-lines.diff-hidden-lines-disclosure {
+	display: grid;
+	grid-template-rows: var(--vscode-spacing-size80) var(--vscode-spacing-size240) var(--vscode-spacing-size80);
+	height: var(--vscode-spacing-size400);
+	transform: none;
+	font-size: var(--vscode-fontSize-label2);
+	line-height: var(--vscode-spacing-size160);
+}
+
+.monaco-editor .diff-hidden-lines-disclosure .top,
+.monaco-editor .diff-hidden-lines-disclosure .bottom {
+	box-sizing: border-box;
+	height: var(--vscode-spacing-size80);
+	border: 0;
+	transform: none;
+}
+
+.monaco-editor .diff-hidden-lines-disclosure .center {
+	position: relative;
+	box-sizing: border-box;
+	width: calc(100% - var(--vscode-spacing-size200));
+	height: var(--vscode-spacing-size240);
+	margin: 0 var(--vscode-spacing-size100);
+	border-radius: var(--vscode-cornerRadius-medium);
+	background: transparent;
+	box-shadow: none;
+	color: var(--vscode-descriptionForeground);
+	cursor: pointer;
+}
+
+.monaco-editor .diff-hidden-lines-disclosure .center:hover,
+.monaco-editor .diff-hidden-lines-disclosure .center:focus-within {
+	background: var(--vscode-list-hoverBackground);
+	color: var(--vscode-foreground);
+}
+
+.monaco-editor .diff-hidden-lines-disclosure .disclosure-toggle[role='button'] {
+	display: block;
+	position: absolute;
+	inset: 0;
+	border-radius: inherit;
+}
+
+.monaco-editor .diff-hidden-lines-disclosure .disclosure-toggle:focus-visible,
+.monaco-editor .diff-hidden-lines-disclosure .breadcrumb-item:focus-visible {
+	outline: var(--vscode-strokeThickness) solid var(--vscode-focusBorder);
+	outline-offset: calc(-1 * var(--vscode-strokeThickness));
+}
+
+.monaco-editor .diff-hidden-lines-disclosure .first,
+.monaco-editor .diff-hidden-lines-disclosure .content-row {
+	position: relative;
+	pointer-events: none;
+}
+
+.monaco-editor .diff-hidden-lines-disclosure .content-row {
+	flex: 1;
+	min-width: 0;
+}
+
+.monaco-editor .diff-hidden-lines-disclosure .first {
+	z-index: 1;
+}
+
+.monaco-editor .diff-hidden-lines-disclosure .default-control {
+	display: none;
+}
+
+.monaco-editor .diff-hidden-lines-disclosure .line-number-control {
+	position: absolute;
+	display: flex;
+	justify-content: center;
+	align-items: center;
+	height: 100%;
+	transform: translateX(calc(-1 * var(--vscode-spacing-size100)));
+	color: inherit;
+}
+
+.monaco-editor .diff-hidden-lines-disclosure .line-left,
+.monaco-editor .diff-hidden-lines-disclosure .line-right {
+	min-width: var(--vscode-spacing-size120);
+	height: var(--vscode-strokeThickness);
+	background: var(--vscode-widget-border, var(--vscode-contrastBorder));
+	flex: 1;
+}
+
+.monaco-editor .diff-hidden-lines-disclosure .disclosure-content {
+	display: flex;
+	align-items: center;
+	min-width: 0;
+	margin: 0 var(--vscode-spacing-size60);
+	color: inherit;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.monaco-editor .diff-hidden-lines-disclosure .disclosure-content > * {
+	flex-shrink: 0;
+}
+
+.monaco-editor .diff-hidden-lines-disclosure .breadcrumb-item {
+	pointer-events: auto;
+	border-radius: var(--vscode-cornerRadius-small);
+	min-width: 0;
+}
+
+.monaco-editor .diff-hidden-lines-disclosure .disclosure-content > .breadcrumb-item {
+	flex-shrink: 1;
+}
+
+.monaco-editor .diff-hidden-lines-disclosure .breadcrumb-label {
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+
+.monaco-editor .movedOriginal {
+	border: 2px solid var(--vscode-diffEditor-move-border);
+}
+
+.monaco-editor .movedModified {
+	border: 2px solid var(--vscode-diffEditor-move-border);
+}
+
+.monaco-editor .movedOriginal.currentMove, .monaco-editor .movedModified.currentMove {
+	border: 2px solid var(--vscode-diffEditor-moveActive-border);
+}
+
+.monaco-diff-editor .moved-blocks-lines path.currentMove {
+	stroke: var(--vscode-diffEditor-moveActive-border);
+}
+
+.monaco-diff-editor .moved-blocks-lines path {
+	pointer-events: visiblestroke;
+}
+
+.monaco-diff-editor .moved-blocks-lines .arrow {
+	fill: var(--vscode-diffEditor-move-border);
+}
+
+.monaco-diff-editor .moved-blocks-lines .arrow.currentMove {
+	fill: var(--vscode-diffEditor-moveActive-border);
+}
+
+.monaco-diff-editor .moved-blocks-lines .arrow-rectangle {
+	fill: var(--vscode-editor-background);
+}
+
+.monaco-diff-editor .moved-blocks-lines {
+	position: absolute;
+	pointer-events: none;
+}
+
+.monaco-diff-editor .moved-blocks-lines path {
+	fill: none;
+	stroke: var(--vscode-diffEditor-move-border);
+	stroke-width: 2;
+}
+
+.monaco-editor .char-delete.diff-range-empty {
+	margin-left: -1px;
+	border-left: solid var(--vscode-diffEditor-removedTextBackground) 3px;
+}
+
+.monaco-editor .char-insert.diff-range-empty {
+	border-left: solid var(--vscode-diffEditor-insertedTextBackground) 3px;
+}
+
+.monaco-editor .fold-unchanged {
+	cursor: pointer;
+}
+
+.monaco-diff-editor .diff-moved-code-block {
+	display: flex;
+	justify-content: flex-end;
+	margin-top: -4px;
+}
+
+.monaco-diff-editor .diff-moved-code-block .action-bar .action-label.codicon {
+	width: 12px;
+	height: 12px;
+	font-size: 12px;
+}
+
+/* ---------- DiffEditor ---------- */
+
+.monaco-diff-editor .diffOverview {
+	z-index: 9;
+}
+
+.monaco-diff-editor .diffOverview .diffViewport {
+	z-index: 10;
+}
+
+/* colors not externalized: using transparancy on background */
+.monaco-diff-editor.vs			.diffOverview { background: rgba(0, 0, 0, 0.03); }
+.monaco-diff-editor.vs-dark		.diffOverview { background: rgba(255, 255, 255, 0.01); }
+
+.monaco-scrollable-element.modified-in-monaco-diff-editor.vs		.scrollbar { background: rgba(0,0,0,0); }
+.monaco-scrollable-element.modified-in-monaco-diff-editor.vs-dark	.scrollbar { background: rgba(0,0,0,0); }
+.monaco-scrollable-element.modified-in-monaco-diff-editor.hc-black	.scrollbar { background: none; }
+.monaco-scrollable-element.modified-in-monaco-diff-editor.hc-light	.scrollbar { background: none; }
+
+.monaco-scrollable-element.modified-in-monaco-diff-editor .slider {
+	z-index: 10;
+}
+.modified-in-monaco-diff-editor				.slider.active { background: rgba(171, 171, 171, .4); }
+.modified-in-monaco-diff-editor.hc-black	.slider.active { background: none; }
+.modified-in-monaco-diff-editor.hc-light	.slider.active { background: none; }
+
+/* ---------- Diff ---------- */
+
+.monaco-editor .insert-sign,
+.monaco-diff-editor .insert-sign,
+.monaco-editor .delete-sign,
+.monaco-diff-editor .delete-sign {
+	font-size: 11px !important;
+	opacity: 0.7 !important;
+	display: flex !important;
+	align-items: center;
+}
+.monaco-editor.hc-black .insert-sign,
+.monaco-diff-editor.hc-black .insert-sign,
+.monaco-editor.hc-black .delete-sign,
+.monaco-diff-editor.hc-black .delete-sign,
+.monaco-editor.hc-light .insert-sign,
+.monaco-diff-editor.hc-light .insert-sign,
+.monaco-editor.hc-light .delete-sign,
+.monaco-diff-editor.hc-light .delete-sign {
+	opacity: 1;
+}
+
+.monaco-editor .inline-deleted-margin-view-zone {
+	text-align: right;
+}
+.monaco-editor .inline-added-margin-view-zone {
+	text-align: right;
+}
+
+.monaco-editor .arrow-revert-change {
+	z-index: 10;
+	position: absolute;
+}
+
+.monaco-editor .arrow-revert-change:hover {
+	cursor: pointer;
+}
+
+/* ---------- Inline Diff ---------- */
+
+.monaco-editor .view-zones .view-lines .view-line span {
+	display: inline-block;
+}
+
+.monaco-editor .margin-view-zones .lightbulb-glyph:hover {
+	cursor: pointer;
+}
+
+.monaco-editor .char-insert, .monaco-diff-editor .char-insert {
+	background-color: var(--vscode-diffEditor-insertedTextBackground);
+}
+
+.monaco-editor .line-insert, .monaco-diff-editor .line-insert {
+	background-color: var(--vscode-diffEditor-insertedLineBackground, var(--vscode-diffEditor-insertedTextBackground));
+}
+
+.monaco-editor .line-insert,
+.monaco-editor .char-insert {
+	box-sizing: border-box;
+	border: 1px solid var(--vscode-diffEditor-insertedTextBorder);
+}
+.monaco-editor.hc-black .line-insert, .monaco-editor.hc-light .line-insert,
+.monaco-editor.hc-black .char-insert, .monaco-editor.hc-light .char-insert {
+	border-style: dashed;
+}
+
+.monaco-editor .line-delete,
+.monaco-editor .char-delete {
+	box-sizing: border-box;
+	border: 1px solid var(--vscode-diffEditor-removedTextBorder);
+}
+.monaco-editor.hc-black .line-delete, .monaco-editor.hc-light .line-delete,
+.monaco-editor.hc-black .char-delete, .monaco-editor.hc-light .char-delete {
+	border-style: dashed;
+}
+
+.monaco-editor .inline-added-margin-view-zone,
+.monaco-editor .gutter-insert, .monaco-diff-editor .gutter-insert {
+	background-color: var(--vscode-diffEditorGutter-insertedLineBackground, var(--vscode-diffEditor-insertedLineBackground), var(--vscode-diffEditor-insertedTextBackground));
+}
+
+.monaco-editor .char-delete, .monaco-diff-editor .char-delete, .monaco-editor .inline-deleted-text {
+	background-color: var(--vscode-diffEditor-removedTextBackground);
+}
+
+.monaco-editor .inline-deleted-text {
+	text-decoration: line-through;
+}
+
+.monaco-editor .line-delete, .monaco-diff-editor .line-delete {
+	background-color: var(--vscode-diffEditor-removedLineBackground, var(--vscode-diffEditor-removedTextBackground));
+}
+
+.monaco-editor .inline-deleted-margin-view-zone,
+.monaco-editor .gutter-delete, .monaco-diff-editor .gutter-delete {
+	background-color: var(--vscode-diffEditorGutter-removedLineBackground, var(--vscode-diffEditor-removedLineBackground), var(--vscode-diffEditor-removedTextBackground));
+}
+
+.monaco-diff-editor.side-by-side .editor.modified {
+	box-shadow: -6px 0 5px -5px var(--vscode-scrollbar-shadow);
+	border-left: 1px solid var(--vscode-diffEditor-border);
+}
+
+.monaco-diff-editor.side-by-side .editor.original {
+	box-shadow: 6px 0 5px -5px var(--vscode-scrollbar-shadow);
+	border-right: 1px solid var(--vscode-diffEditor-border);
+}
+
+.monaco-diff-editor .diffViewport {
+	background: var(--vscode-scrollbarSlider-background);
+}
+
+.monaco-diff-editor .diffViewport:hover {
+	background: var(--vscode-scrollbarSlider-hoverBackground);
+}
+
+.monaco-diff-editor .diffViewport:active {
+	background: var(--vscode-scrollbarSlider-activeBackground);
+}
+
+.monaco-editor .diagonal-fill {
+	background-image: linear-gradient(
+		-45deg,
+		var(--vscode-diffEditor-diagonalFill) 12.5%,
+		#0000 12.5%, #0000 50%,
+		var(--vscode-diffEditor-diagonalFill) 50%, var(--vscode-diffEditor-diagonalFill) 62.5%,
+		#0000 62.5%, #0000 100%
+	);
+	background-size: 8px 8px;
+}
+
+.monaco-diff-editor .gutter {
+	position: relative;
+	overflow: hidden;
+	flex-shrink: 0;
+	flex-grow: 0;
+
+	& > div {
+		position: absolute;
+	}
+
+	.gutterItem {
+		opacity: 0;
+		transition: opacity 0.7s;
+
+		&.showAlways {
+			opacity: 1;
+			transition: none;
+		}
+
+		&.noTransition {
+			transition: none;
+		}
+	}
+
+	&:hover .gutterItem {
+		opacity: 1;
+		transition: opacity 0.1s ease-in-out;
+	}
+
+	.gutterItem {
+		.background {
+			position: absolute;
+			height: 100%;
+			left: 50%;
+			width: 1px;
+
+			border-left: 2px var(--vscode-menu-separatorBackground) solid;
+		}
+
+		.buttons {
+			position: absolute;
+			/*height: 100%;*/
+			width: 100%;
+
+			display: flex;
+			justify-content: center;
+			align-items: center;
+
+			.monaco-toolbar {
+				height: fit-content;
+				.monaco-action-bar  {
+					line-height: 1;
+
+					.actions-container {
+						width: fit-content;
+						border-radius: 4px;
+						background: var(--vscode-editorGutter-itemBackground);
+
+						.action-item {
+							&:hover {
+								background: var(--vscode-toolbar-hoverBackground);
+							}
+
+							.action-label {
+								color: var(--vscode-editorGutter-itemGlyphForeground);
+								padding: 1px 2px;
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+
+.monaco-diff-editor .diff-hidden-lines-compact {
+	display: flex;
+	height: 11px;
+	.line-left, .line-right {
+		height: 1px;
+		border-top: 1px solid;
+		border-color: var(--vscode-editorCodeLens-foreground);
+		opacity: 0.5;
+		margin: auto;
+		width: 100%;
+	}
+
+	.line-left {
+		width: 20px;
+	}
+
+	.text {
+		color: var(--vscode-editorCodeLens-foreground);
+		text-wrap: nowrap;
+		font-size: 11px;
+		line-height: 11px;
+		margin: 0 4px;
+	}
+}
+
+.monaco-editor .line-delete-selectable {
+	user-select: text !important;
+	-webkit-user-select: text !important;
+	z-index: 1 !important;
+}
+
+.line-delete-selectable .view-line {
+	user-select: text !important;
+	-webkit-user-select: text !important;
+}
+
+/* ---- vs/editor/browser/widget/diffEditor/components/accessibleDiffViewer.css ---- */
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+.monaco-diff-editor .diff-review {
+	position: absolute;
+
+}
+
+.monaco-component.diff-review {
+	user-select: none;
+	-webkit-user-select: none;
+	z-index: 99;
+
+
+	.diff-review-line-number {
+		text-align: right;
+		display: inline-block;
+		color: var(--vscode-editorLineNumber-foreground);
+	}
+
+	.diff-review-summary {
+		padding-left: 10px;
+	}
+
+	.diff-review-shadow {
+		position: absolute;
+		box-shadow: var(--vscode-scrollbar-shadow) 0 -6px 6px -6px inset;
+	}
+
+	.diff-review-row {
+		white-space: pre;
+	}
+
+	.diff-review-table {
+		display: table;
+		min-width: 100%;
+	}
+
+	.diff-review-row {
+		display: table-row;
+		width: 100%;
+	}
+
+	.diff-review-spacer {
+		display: inline-block;
+		width: 10px;
+		vertical-align: middle;
+	}
+
+	.diff-review-spacer > .codicon {
+		font-size: 9px !important;
+	}
+
+	.diff-review-actions {
+		display: inline-block;
+		position: absolute;
+		right: 10px;
+		top: 2px;
+		z-index: 100;
+	}
+
+	.diff-review-actions .action-label {
+		width: 16px;
+		height: 16px;
+		margin: 2px 0;
+	}
+
+	.revertButton {
+		cursor: pointer;
+	}
+
+	.action-label {
+		background: var(--vscode-editorActionList-background);
+	}
+}
+
+/* ---- vs/editor/browser/widget/multiDiffEditor/style.css ---- */
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+.monaco-component.multiDiffEditor {
+	position: relative;
+	width: 100%;
+	height: 100%;
+	overflow-y: hidden;
+	background: var(--vscode-multiDiffEditor-background);
+
+	> div {
+		position: absolute;
+		top: 0;
+		left: 0;
+		width: 100%;
+		height: 100%;
+
+		&.placeholder {
+			display: grid;
+			place-items: center;
+			place-content: center;
+			visibility: hidden;
+
+			&.visible {
+				visibility: visible;
+			}
+		}
+	}
+
+	> .multi-diff-root-floating-menu {
+		position: absolute;
+		inset: auto var(--vscode-spacing-size280) var(--vscode-spacing-size240) auto;
+		width: auto;
+	}
+
+	.active {
+		--vscode-multiDiffEditor-border: var(--vscode-focusBorder);
+	}
+
+	.multiDiffEntry {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		overflow: hidden;
+
+		.collapse-button {
+			cursor: pointer;
+		}
+
+		.header {
+			z-index: 1000;
+
+			.header-content {
+				display: flex;
+				align-items: center;
+				color: var(--vscode-foreground);
+
+				&.shadow {
+					box-shadow: var(--vscode-scrollbar-shadow) 0 6px 6px -6px;
+				}
+
+				.file-path {
+					display: flex;
+					flex: 1 1 auto;
+					min-width: 0;
+					overflow: hidden;
+
+					.title {
+						flex: 0 1 auto;
+						min-width: 0;
+						overflow: hidden;
+						line-height: 22px;
+						text-overflow: ellipsis;
+
+						&.modified {
+							display: flex;
+							align-items: center;
+						}
+
+						&.modified > .monaco-icon-label {
+							flex: 0 1 auto;
+							min-width: 0;
+						}
+
+						&.original {
+							flex: 1 1 auto;
+						}
+					}
+
+					.multi-diff-resource-label-accessory:empty {
+						display: none;
+					}
+
+					.status:not(.added):not(.deleted):not(.renamed) {
+						display: none;
+					}
+				}
+
+				.actions {
+					flex: 0 0 auto;
+				}
+			}
+		}
+
+		.editorParent {
+			display: flex;
+			flex: 1;
+			flex-direction: column;
+			overflow: hidden;
+		}
+
+		.editorContainer {
+			flex: 1;
+		}
+
+		.binary-file-placeholder {
+			display: none;
+			flex: 1;
+			place-items: center;
+			color: var(--vscode-descriptionForeground);
+
+			&:focus-visible {
+				outline: var(--vscode-strokeThickness) solid var(--vscode-focusBorder);
+				outline-offset: calc(-1 * var(--vscode-strokeThickness));
+			}
+
+			.binary-file-placeholder-content {
+				display: flex;
+				flex-direction: column;
+				align-items: center;
+				gap: var(--vscode-spacing-size80);
+			}
+		}
+	}
+
+	&.multiDiffEditor-standard {
+		.multiDiffEntry {
+			.collapse-button {
+				margin: 0 var(--vscode-spacing-size60);
+
+				a {
+					display: block;
+				}
+			}
+
+			.header {
+				background: var(--vscode-editor-background);
+
+				&:not(.collapsed) .header-content {
+					border-bottom: var(--vscode-strokeThickness) solid var(--vscode-sideBarSectionHeader-border);
+				}
+
+				.header-content {
+					margin: var(--vscode-spacing-size80) 0 0;
+					padding: var(--vscode-spacing-size40) var(--vscode-spacing-size60);
+					border-top: var(--vscode-strokeThickness) solid var(--vscode-multiDiffEditor-border);
+					background: var(--vscode-multiDiffEditor-headerBackground);
+
+					.file-path {
+						.title {
+							font-size: 14px;
+						}
+
+						.status {
+							margin: 0 var(--vscode-spacing-size100);
+							font-weight: var(--vscode-fontWeight-semiBold);
+							line-height: 22px;
+							opacity: 0.75;
+						}
+					}
+
+					.actions {
+						padding: 0 var(--vscode-spacing-size80);
+					}
+				}
+			}
+
+			.editorParent {
+				border-bottom: var(--vscode-strokeThickness) solid var(--vscode-multiDiffEditor-border);
+			}
+		}
+	}
+
+	&.multiDiffEditor-compact {
+		.multiDiffEntry {
+			box-sizing: border-box;
+
+			&::after {
+				position: absolute;
+				right: var(--vscode-spacing-size100);
+				bottom: 0;
+				left: var(--vscode-spacing-size100);
+				z-index: 1001;
+				height: var(--vscode-strokeThickness);
+				pointer-events: none;
+				content: '';
+				background: var(--vscode-panel-border);
+			}
+
+			&.header-hovered,
+			&.header-focused {
+				z-index: 1002;
+				overflow: visible;
+			}
+
+			&.header-hovered::after,
+			&.header-focused::after {
+				right: 0;
+				left: 0;
+				z-index: 1004;
+			}
+
+			&.header-hovered::before,
+			&.header-focused::before {
+				position: absolute;
+				top: calc(-1 * var(--vscode-strokeThickness));
+				right: 0;
+				left: 0;
+				z-index: 1004;
+				height: var(--vscode-strokeThickness);
+				pointer-events: none;
+				content: '';
+				background: var(--vscode-panel-border);
+			}
+
+			&.first-diff-entry.header-hovered::before,
+			&.first-diff-entry.header-focused::before {
+				top: 0;
+			}
+
+			.collapse-button {
+				margin: 0 var(--vscode-spacing-size60);
+
+				a {
+					display: flex;
+					align-items: center;
+					justify-content: center;
+					padding: var(--vscode-spacing-size40);
+					border-radius: var(--vscode-cornerRadius-medium);
+
+					&:hover {
+						background: var(--vscode-toolbar-hoverBackground);
+					}
+
+					&:active {
+						background: var(--vscode-toolbar-activeBackground);
+					}
+
+					&:focus-visible {
+						outline: var(--vscode-strokeThickness) solid var(--vscode-focusBorder);
+						outline-offset: calc(-1 * var(--vscode-strokeThickness));
+					}
+
+					&:focus:not(:focus-visible) {
+						outline: none;
+					}
+				}
+			}
+
+			.header {
+				position: relative;
+				background: var(--vscode-multiDiffEditor-background);
+
+				&[role='button'] {
+					cursor: pointer;
+				}
+
+				.header-content {
+					box-sizing: border-box;
+					height: var(--vscode-spacing-size320);
+					margin: 0;
+					padding: 0;
+					border: none;
+					background: transparent;
+
+					.file-path {
+						.title {
+							font-size: var(--vscode-fontSize-body1);
+						}
+
+						.status {
+							display: inline-flex;
+							align-items: center;
+							justify-content: center;
+							width: var(--vscode-spacing-size160);
+							min-width: var(--vscode-spacing-size160);
+							margin: 0 var(--vscode-spacing-size100);
+							font-size: var(--vscode-fontSize-body2);
+							font-weight: var(--vscode-fontWeight-semiBold);
+							line-height: 22px;
+							opacity: 0.9;
+
+							&.added {
+								color: var(--vscode-gitDecoration-addedResourceForeground);
+							}
+
+							&.deleted {
+								color: var(--vscode-gitDecoration-deletedResourceForeground);
+							}
+
+							&.renamed {
+								color: var(--vscode-gitDecoration-modifiedResourceForeground);
+							}
+						}
+					}
+
+					.actions {
+						padding: 0 var(--vscode-spacing-size80);
+
+						.actions-container {
+							gap: var(--vscode-spacing-size40);
+
+							.action-item:not(.multi-diff-action-always-visible) {
+								visibility: hidden;
+							}
+
+							.action-item:not(.checkbox-action-item) .action-label {
+								padding: var(--vscode-spacing-size40);
+							}
+						}
+					}
+				}
+
+				&:hover .header-content {
+					background: var(--vscode-list-hoverBackground);
+				}
+
+				&:active .header-content {
+					background: var(--vscode-toolbar-activeBackground);
+				}
+
+				&[aria-expanded='false'] + .editorParent {
+					border: none;
+				}
+
+				&:focus {
+					outline: none;
+				}
+
+				&:focus-visible .header-content {
+					outline: var(--vscode-strokeThickness) solid var(--vscode-focusBorder);
+					outline-offset: calc(-1 * var(--vscode-strokeThickness));
+				}
+			}
+
+			&:hover .header .header-content .actions .actions-container .action-item,
+			&:focus-within .header .header-content .actions .actions-container .action-item {
+				visibility: visible;
+			}
+
+			.editorParent {
+				border: none;
+			}
+		}
+
+		&:focus-within .multiDiffEntry.active {
+			z-index: 1002;
+			overflow: visible;
+		}
+
+		&:focus-within .multiDiffEntry.active::after {
+			right: 0;
+			left: 0;
+			z-index: 1004;
+		}
+
+		&:focus-within .multiDiffEntry.active::before {
+			position: absolute;
+			top: calc(-1 * var(--vscode-strokeThickness));
+			right: 0;
+			left: 0;
+			z-index: 1004;
+			height: var(--vscode-strokeThickness);
+			pointer-events: none;
+			content: '';
+			background: var(--vscode-panel-border);
+		}
+
+		&:focus-within .multiDiffEntry.first-diff-entry.active::before {
+			top: 0;
+		}
+
+		&:focus-within .multiDiffEntry.active .header .header-content,
+		&:focus-within .multiDiffEntry.active .header:hover .header-content,
+		&:focus-within .multiDiffEntry.active .header:active .header-content {
+			background: var(--vscode-list-inactiveSelectionBackground);
+		}
+
+		.diff-hidden-lines .center {
+			overflow: hidden;
+			box-shadow: none;
+		}
+
+		.diff-hidden-lines .first {
+			box-sizing: border-box;
+			justify-content: flex-start;
+			padding-left: var(--vscode-spacing-size60);
+		}
+
+		.fold-unchanged {
+			box-sizing: border-box;
+		}
+
+		.editor.original .diff-hidden-lines .center {
+			border-top-left-radius: var(--vscode-cornerRadius-medium);
+			border-bottom-left-radius: var(--vscode-cornerRadius-medium);
+		}
+
+		.editor.modified .diff-hidden-lines .center {
+			border-top-right-radius: var(--vscode-cornerRadius-medium);
+			border-bottom-right-radius: var(--vscode-cornerRadius-medium);
+		}
+	}
+
+	&.multiDiffEditor-card {
+		.multiDiffEntry {
+			padding: 0 var(--vscode-spacing-size80);
+
+			&::before,
+			&::after {
+				display: none;
+				content: none;
+			}
+
+			.header {
+				.header-content {
+					margin: var(--vscode-spacing-size40) 0 0;
+					border: var(--vscode-strokeThickness) solid var(--vscode-widget-border, var(--vscode-editorWidget-border, transparent));
+					border-bottom: none;
+					border-radius: var(--vscode-cornerRadius-medium) var(--vscode-cornerRadius-medium) 0 0;
+					background: var(--vscode-sideBarSectionHeader-background);
+				}
+
+				&[aria-expanded='false'] .header-content {
+					border-bottom: var(--vscode-strokeThickness) solid var(--vscode-widget-border, var(--vscode-editorWidget-border, transparent));
+					border-radius: var(--vscode-cornerRadius-medium);
+				}
+
+				&:hover .header-content {
+					background:
+						linear-gradient(var(--vscode-toolbar-hoverBackground, transparent), var(--vscode-toolbar-hoverBackground, transparent)),
+						var(--vscode-sideBarSectionHeader-background);
+				}
+
+				&:active .header-content {
+					background:
+						linear-gradient(var(--vscode-toolbar-activeBackground, transparent), var(--vscode-toolbar-activeBackground, transparent)),
+						var(--vscode-sideBarSectionHeader-background);
+				}
+			}
+
+			.editorParent {
+				overflow: hidden;
+				border: var(--vscode-strokeThickness) solid var(--vscode-widget-border, var(--vscode-editorWidget-border, transparent));
+				border-top: none;
+				border-radius: 0 0 var(--vscode-cornerRadius-medium) var(--vscode-cornerRadius-medium);
+			}
+
+			&:focus-within .header .header-content {
+				border-color: var(--vscode-focusBorder) var(--vscode-focusBorder) transparent var(--vscode-focusBorder);
+				background:
+					linear-gradient(var(--vscode-list-focusBackground, transparent), var(--vscode-list-focusBackground, transparent)),
+					var(--vscode-sideBarSectionHeader-background);
+			}
+
+			&:focus-within .header[aria-expanded='false'] .header-content {
+				border-bottom-color: var(--vscode-focusBorder);
+			}
+
+			&:focus-within .editorParent {
+				border-color: var(--vscode-widget-border, var(--vscode-editorWidget-border, transparent)) var(--vscode-focusBorder) var(--vscode-focusBorder) var(--vscode-focusBorder);
+			}
+
+			.header.shadow[aria-expanded='true'] .header-content {
+				height: calc(var(--vscode-spacing-size320) + var(--vscode-spacing-size40));
+				margin-top: 0;
+				border-top-color: transparent;
+				border-radius: 0;
+				box-shadow: var(--vscode-scrollbar-shadow) 0 6px 6px -6px;
+			}
+		}
+
+		&:focus-within .multiDiffEntry.active .header .header-content,
+		&:focus-within .multiDiffEntry.active .header:hover .header-content,
+		&:focus-within .multiDiffEntry.active .header:active .header-content {
+			background:
+				linear-gradient(var(--vscode-list-focusBackground, transparent), var(--vscode-list-focusBackground, transparent)),
+				var(--vscode-sideBarSectionHeader-background);
+		}
+	}
+}
+
+:is(.hc-black, .hc-light) .monaco-component.multiDiffEditor.multiDiffEditor-card .multiDiffEntry:focus-within {
+	.header .header-content {
+		border-color: var(--vscode-contrastActiveBorder, var(--vscode-focusBorder)) var(--vscode-contrastActiveBorder, var(--vscode-focusBorder)) transparent var(--vscode-contrastActiveBorder, var(--vscode-focusBorder));
+	}
+
+	.header[aria-expanded='false'] .header-content {
+		border-bottom-color: var(--vscode-contrastActiveBorder, var(--vscode-focusBorder));
+	}
+
+	.editorParent {
+		border-color: var(--vscode-widget-border, var(--vscode-editorWidget-border, transparent)) var(--vscode-contrastActiveBorder, var(--vscode-focusBorder)) var(--vscode-contrastActiveBorder, var(--vscode-focusBorder)) var(--vscode-contrastActiveBorder, var(--vscode-focusBorder));
+	}
+
+	.header.shadow[aria-expanded='true'] .header-content {
+		border-top-color: transparent;
+	}
+}
+
 /* ---- vs/editor/standalone/browser/standalone-tokens.css ---- */
 /*---------------------------------------------------------------------------------------------
  *  Copyright (c) Microsoft Corporation. All rights reserved.

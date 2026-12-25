@@ -57,7 +57,22 @@ import init, { RustacoEditor as Core, RustacoView, languageOfMimeType, detectLan
 } from './pkg/rustaco_wasm.js';
 import { heightBeyondLastLine, RevealType, scrollTopToReveal } from './reveal.js';
 import { ApplyUpdateResult, ConfigurationChangedEvent, EditorOption, EditorOptions } from './editor-options.js';
-import { applyThemeOptions, colorize, colorizeElement, colorizeModelLine, currentThemeInfo, defineTheme, onDidChangeTheme, registerEditorContainer, setTheme } from './theme.js';
+import { applyThemeOptions, colorize, colorizeElement, colorizeModelLine, currentThemeInfo, defineTheme, onDidChangeTheme, registerEditorContainer, setTheme, tokenizeToString } from './theme.js';
+import { ensureMarkdown, renderMarkdownHtml, renderMarkdownPlainText } from './markdown.js';
+import { createWebWorker } from './workers.js';
+import {
+  addKeybindingRule as addKeybindingRuleService,
+  addKeybindingRules as addKeybindingRulesService,
+  createContextKey as createContextKeyService,
+  evaluateWhen, executeCommand as executeCommandService,
+  getCommand, hasCommand, parseWhen,
+  registerCommand as registerCommandService,
+  resolveKeybinding,
+} from './services.js';
+import {
+  createDiffEditor, createMultiFileDiffEditor, getDiffEditors,
+  initDiffEditor, onDidCreateDiffEditor,
+} from './diff.js';
 import { Position, Range, Selection, Token, URI } from './types.js';
 import {
   LanguageFeatureRegistry, getEncodedLanguageId, getLanguages,
@@ -75,9 +90,10 @@ export { Position, Range, Selection, URI as Uri };
 
 let initPromise = null;
 
-/** Loads the WebAssembly module. Await this before calling `create`. */
+/** Loads the WebAssembly module and the pinned markdown renderer.
+ * Await this before calling `create`. */
 export function ready(input) {
-  initPromise ??= init(input);
+  initPromise ??= Promise.all([init(input), ensureMarkdown()]).then(([wasm]) => wasm);
   return initPromise;
 }
 
@@ -175,7 +191,7 @@ function keybindingFor(e) {
   if (e.ctrl || e.meta) binding |= 2048;
   if (e.shift) binding |= 1024;
   if (e.alt) binding |= 512;
-  return keybindings.get(binding) ?? null;
+  return resolveKeybinding(binding) ?? (keybindings.has(binding) ? { command: keybindings.get(binding) } : null);
 }
 
 /** What the editor that copied `text` noted about it, or null. */
@@ -191,6 +207,13 @@ function clipboardMetadata(data, text) {
 }
 
 // Options of the model or the service, whose change is not a change of the editor's configuration.
+// The diff editor's decoration classes, rendered as `cdr` overlay
+// boxes (Monaco's view overlays) rather than line classes.
+const DIFF_DECORATION_CLASSES = new Set([
+  'line-insert', 'line-delete', 'char-insert', 'char-delete',
+  'char-insert diff-range-empty', 'char-delete diff-range-empty',
+  'diff-unchanged-lines',
+]);
 const NOT_EDITOR_OPTIONS = new Set([
   'value', 'language', 'model', 'theme', 'tabSize', 'indentSize', 'insertSpaces', 'detectIndentation',
   'trimAutoWhitespace', 'largeFileOptimizations', 'autoDetectHighContrast',
@@ -1886,17 +1909,48 @@ function gotoPreview(link, range) {
   return gotoPreviewText(before, inside, after);
 }
 
-/** One markdown string as the widget sync takes it (core-parsed). */
-function markdownContentSync(markdown) {
+/** Monaco's code-block renderer for markdown: tokenized source in a
+ * span, language resolved by alias (case-insensitive) as
+ * `EditorMarkdownCodeBlockRenderer` does. */
+function markdownCodeBlock(lang, text) {
+  const root = document.createElement('span');
+  let languageId = 'plaintext';
+  if (lang) {
+    const wanted = lang.toLowerCase();
+    for (const language of getLanguages()) {
+      if (language.id.toLowerCase() === wanted
+        || (language.aliases ?? []).some((alias) => alias.toLowerCase() === wanted)) {
+        languageId = language.id;
+        break;
+      }
+    }
+  }
+  try {
+    root.innerHTML = tokenizeToString(text, languageId);
+  } catch {
+    const source = document.createElement('div');
+    source.className = 'monaco-tokenized-source';
+    source.textContent = text;
+    root.append(source);
+  }
+  return root;
+}
+
+/** One markdown string as the widget sync takes it: pinned
+ * marked+DOMPurify HTML (milestone 8), with the core subset as the
+ * pre-`ready()` fallback. */
+function markdownContentSync(markdown, allowedOrigins = []) {
+  const rendered = renderMarkdownHtml(markdown, markdownCodeBlock, allowedOrigins);
+  if (rendered) return { html: rendered.html, blocks: [], hasCode: rendered.hasCode };
   const parsed = JSON.parse(hoverMarkdown(
     markdown.value ?? '', markdown.isTrusted ?? false,
     !!markdown.supportHtml, !!markdown.supportThemeIcons));
-  return { blocks: parsed.blocks, hasCode: parsed.hasCode };
+  return { html: '', blocks: parsed.blocks, hasCode: parsed.hasCode };
 }
 
 /** The plain text of one markdown string (copy/accessible content). */
 function markdownPlainText(markdown) {
-  return hoverMarkdownText(
+  return renderMarkdownPlainText(markdown) ?? hoverMarkdownText(
     markdown.value ?? '', markdown.isTrusted ?? false,
     !!markdown.supportHtml, !!markdown.supportThemeIcons);
 }
@@ -2518,6 +2572,7 @@ export class StandaloneEditor {
   /** Where the view was asked to scroll to, which a short text may not reach (`rawScrollTop`). */
   #wantedScrollTop = 0;
   #contentHeight = 0;
+  #contentWidth = 0;
   // As in Monaco, one queue delivers the events of all emitters of the editor.
   #queue = new DeliveryQueue();
   #emitters = Object.fromEntries([
@@ -2550,6 +2605,7 @@ export class StandaloneEditor {
   // The token spans of a line by line number, with the encoded tokens they were made from: a line whose tokens
   // did not change keeps its spans across renders.
   #spanCache = new Map();
+  #minimapCache = { key: '', data: null };
   #resizeObserver = null;
   #highlightTimer = undefined;
   #themeRegistration = null;
@@ -2577,6 +2633,11 @@ export class StandaloneEditor {
   // Folding: the hidden ranges as [start, end] pairs, the debounced
   // recomputation, and the mouse-down half of a folding click.
   #hiddenRanges = [];
+  // Hidden areas set from outside folding (the diff editor's
+  // unchanged-region hiding, Monaco's `setHiddenAreas`), as
+  // inclusive [start, end] pairs merged into `#hiddenRanges`.
+  #externalHiddenRanges = [];
+  #contextKeys = new Map();
   #foldingTimer = 0;
   #foldingPending = null;
   #foldingResolve = null;
@@ -2689,7 +2750,7 @@ export class StandaloneEditor {
       lineHeight: 0,
       fontFamily: "Consolas, 'Courier New', monospace",
       lineNumbers: 'on',
-      glyphMargin: true,
+      glyphMargin: false,
       minimap: { enabled: true },
       wordWrap: 'off',
       renderWhitespace: 'selection',
@@ -2961,6 +3022,7 @@ export class StandaloneEditor {
     this.#foldingPending = null;
     this.#foldingGeneration++;
     this.#hiddenRanges = [];
+    this.#externalHiddenRanges = [];
     this.#foldingMouse = null;
     for (const listener of this.#modelListeners.splice(0)) listener.dispose();
     this.#model = null;
@@ -3412,7 +3474,7 @@ export class StandaloneEditor {
         // The sticky-scroll Action2 commands are not editor actions
         // in standalone Monaco; triggering them is inert. The
         // keyboard path while a sticky line is focused runs them.
-        if (globalCommands.has(handlerId)) {
+        if (hasCommand(handlerId) || globalCommands.has(handlerId)) {
           return this.#executeCommand(handlerId,
             Array.isArray(payload) ? payload : [payload]);
         }
@@ -3850,6 +3912,22 @@ export class StandaloneEditor {
     return this.#root;
   }
 
+  getContainerDomNode() {
+    return this.#root.parentElement;
+  }
+
+  hasWidgetFocus() {
+    return this.#root.contains(document.activeElement);
+  }
+
+  onDidFocusEditorWidget(listener, thisArgs, disposables) {
+    return this.#emitters.focus.event(listener, thisArgs, disposables);
+  }
+
+  onDidBlurEditorWidget(listener, thisArgs, disposables) {
+    return this.#emitters.blur.event(listener, thisArgs, disposables);
+  }
+
   getScrollTop() {
     return this.#model ? this.#scroller.scrollTop : -1;
   }
@@ -4055,17 +4133,18 @@ export class StandaloneEditor {
   getLayoutInfo() {
     const rect = this.#root.getBoundingClientRect();
     const lh = this.#lineHeight();
-    const glyphMarginWidth = this.#options.glyphMargin !== false ? lh : 0;
+    const glyphMarginWidth = this.#options.glyphMargin === true ? lh : 0;
     const lineNumbersWidth = this.#options.lineNumbers === 'off' ? 0 : 5 * (this.#options.fontSize || 14) * 0.6;
-    const decorationsWidth = (this.#options.fontSize || 14) * 0.6;
+    // Monaco: `lineDecorationsWidth` (10) plus folding controls (16).
+    const decorationsWidth = 10 + (this.#options.folding !== false ? 16 : 0);
     const minimapWidth = this.#options.minimap?.enabled !== false ? 80 : 0;
     const contentLeft = glyphMarginWidth + lineNumbersWidth + decorationsWidth;
     return {
       width: rect.width, height: rect.height,
-      glyphMarginLeft: 0, glyphMarginWidth,
+      glyphMarginLeft: 0, glyphMarginWidth, glyphMarginDecorationLaneCount: 1,
       lineNumbersLeft: glyphMarginWidth, lineNumbersWidth,
       decorationsLeft: glyphMarginWidth + lineNumbersWidth, decorationsWidth,
-      contentLeft, contentWidth: Math.max(0, rect.width - contentLeft - minimapWidth - 14),
+      contentLeft, contentWidth: rect.width - contentLeft - minimapWidth,
       minimap: { minimapLeft: rect.width - minimapWidth - 14, minimapWidth, minimapHeightIsEditorHeight: true, minimapIsSampling: false, minimapScale: 1, minimapLineHeight: 1, minimapCanvasInnerWidth: minimapWidth, minimapCanvasInnerHeight: rect.height, minimapCanvasOuterWidth: minimapWidth, minimapCanvasOuterHeight: rect.height },
       verticalScrollbarWidth: 14, horizontalScrollbarHeight: 12,
       overviewRuler: { top: 0, right: 0, width: 14, height: rect.height },
@@ -4152,7 +4231,8 @@ export class StandaloneEditor {
     // only appears once its widget exists.
     const scrollTop = this.getScrollTop();
     let firstLine = this.#visibleRange()[0];
-    if (firstLine > 1 && this.#lineTop(firstLine) > scrollTop) firstLine--;
+    if (firstLine > 1 && !this.#isHiddenLine(firstLine - 1)
+      && this.#lineTop(firstLine) > scrollTop) firstLine--;
     return {
       cursorState: this.getSelections().map((s) => ({
         inSelectionMode: !(s.startLineNumber === s.endLineNumber && s.startColumn === s.endColumn),
@@ -4172,7 +4252,7 @@ export class StandaloneEditor {
             scrollTop,
           },
         } : {}),
-        ...(this.#options.folding !== false ? {
+        ...(this.#options.folding !== false || this.#options.inDiffEditor ? {
           'editor.contrib.folding': this.#foldingViewState(),
         } : {}),
         'editor.contrib.wordHighlighter':
@@ -4181,6 +4261,9 @@ export class StandaloneEditor {
     };
   }
   #foldingViewState() {
+    // In a diff editor folding is disabled and Monaco's folding
+    // contribution saves an empty memento.
+    if (this.#options.inDiffEditor) return {};
     const memento = this.#core.foldingMemento();
     const collapsedRegions = memento.collapsedRegions.map(([startLineNumber, endLineNumber, isCollapsed, source, checksum]) => ({
       startLineNumber, endLineNumber, isCollapsed, source, checksum,
@@ -4234,12 +4317,27 @@ export class StandaloneEditor {
     this.#syncWindow(true);
   }
   addCommand(keybinding, handler, context) {
-    const id = `rustaco.command.${++commandCount}`;
+    const id = `DYNAMIC_${++commandCount}`;
     this.#commands.set(id, handler);
-    if (keybinding) keybindings.set(keybinding, id);
+    if (keybinding) {
+      addKeybindingRuleService({ keybinding, command: id, when: context });
+    }
     return id;
   }
+  createContextKey(key, defaultValue) {
+    const serviceKey = createContextKeyService(key, defaultValue);
+    if (!this.#contextKeys.has(key)) this.#contextKeys.set(key, defaultValue);
+    return {
+      set: (value) => { this.#contextKeys.set(key, value); serviceKey.set(value); },
+      reset: () => { this.#contextKeys.set(key, defaultValue); serviceKey.reset(); },
+      get: () => serviceKey.get(),
+    };
+  }
   addAction(descriptor) {
+    if ((typeof descriptor.id !== 'string') || (typeof descriptor.label !== 'string')
+      || (typeof descriptor.run !== 'function')) {
+      throw new Error('Invalid action descriptor, `id`, `label` and `run` are required properties!');
+    }
     const action = {
       // Monaco prefixes a contributed action's id with the
       // editor id; lookup by the raw id still works.
@@ -4250,8 +4348,11 @@ export class StandaloneEditor {
       run: (editor) => descriptor.run(editor ?? this),
     };
     this.#actions.set(descriptor.id, action);
-    for (const kb of action.keybindings) keybindings.set(kb, descriptor.id);
-    return { dispose: () => this.#actions.delete(descriptor.id) };
+    const rules = addKeybindingRulesService(action.keybindings.map((kb) => ({
+      keybinding: kb, command: descriptor.id,
+      when: descriptor.keybindingContext ?? descriptor.precondition,
+    })));
+    return { dispose: () => { rules.dispose(); this.#actions.delete(descriptor.id); } };
   }
   // The public action shape carries no context-menu fields;
   // those live in Monaco's menu registry, not on the action.
@@ -4361,6 +4462,7 @@ export class StandaloneEditor {
     }
     this.#render();
     this.#syncViewZones();
+    this.#emitters.viewZones?.fire();
   }
 
   /** A zone's reserved height in pixels (0 in a hidden area). */
@@ -4557,7 +4659,8 @@ export class StandaloneEditor {
 
   getTopForLineNumber(lineNumber, includeViewZones = false) {
     if (!this.#model) return 0;
-    const line = Math.max(1, Math.min(lineNumber | 0, this.#core.getLineCount()));
+    const count = this.#core.getLineCount();
+    const line = Math.max(1, Math.min(lineNumber | 0, count));
     // Monaco converts to a view line first; with `includeViewZones`
     // the whitespace above that view line is excluded, so the
     // result is the top of the zone area above the line.
@@ -4581,9 +4684,30 @@ export class StandaloneEditor {
     return this.#modelToViewLine(line);
   }
 
-  getBottomForLineNumber(lineNumber) {
+  getBottomForLineNumber(lineNumber, includeViewZones = false) {
     if (!this.#model) return 0;
-    return this.getTopForLineNumber(lineNumber) + this.#lineHeight();
+    const line = Math.max(1, Math.min(lineNumber | 0, this.#core.getLineCount()));
+    let bottom = this.getTopForLineNumber(line) + this.#lineHeight();
+    if (includeViewZones) {
+      for (const entry of this.#zoneLayout().entries) {
+        if (entry.key === line + 1) bottom += entry.height;
+      }
+    }
+    return bottom;
+  }
+
+  onDidChangeViewZones(listener, thisArgs, disposables) {
+    this.#emitters.viewZones ??= new Emitter({ deliveryQueue: this.#queue });
+    return this.#emitters.viewZones.event(listener, thisArgs, disposables);
+  }
+
+  onDidContentSizeChange(listener, thisArgs, disposables) {
+    this.#emitters.contentSize ??= new Emitter({ deliveryQueue: this.#queue });
+    return this.#emitters.contentSize.event(listener, thisArgs, disposables);
+  }
+
+  getContentWidth() {
+    return this.#contentWidth || 0;
   }
 
   /**
@@ -4616,13 +4740,14 @@ export class StandaloneEditor {
       if (!entry) continue;
       minWidth = Math.max(minWidth, record.zone.minWidthInPx ?? 0);
       const top = this.#zoneEntryTop(entry);
-      const visible = entry.height > 0
-        && top + entry.height > scrollTop
-        && top < scrollTop + viewportHeight;
-      if (visible) anyVisible = true;
+      const inViewport = top < scrollTop + viewportHeight
+        && ((entry.height > 0 && top + entry.height > scrollTop)
+          || (entry.height === 0 && !this.#zoneInHiddenArea(record)
+            && top >= scrollTop));
+      if (inViewport) anyVisible = true;
       zones.push({
         id: record.id,
-        visible,
+        visible: inViewport,
         top,
         marginTop: top,
         height: entry.height,
@@ -4630,7 +4755,7 @@ export class StandaloneEditor {
       contentNodes.push(record.zone.domNode ?? null);
       marginNodes.push(record.zone.marginDomNode ?? null);
       try {
-        record.zone.onDomNodeTop?.(visible ? top - scrollTop : -1000000 - scrollTop);
+        record.zone.onDomNodeTop?.(inViewport ? top - scrollTop : -1000000 - scrollTop);
       } catch (error) {
         setTimeout(() => { throw error; });
       }
@@ -4863,8 +4988,56 @@ export class StandaloneEditor {
     const flat = this.#core.foldingHiddenRanges();
     const ranges = [];
     for (let i = 0; i + 1 < flat.length; i += 2) ranges.push([flat[i], flat[i + 1]]);
-    this.#hiddenRanges = ranges;
-    return ranges;
+    for (const range of this.#externalHiddenRanges) ranges.push(range);
+    ranges.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const merged = [];
+    for (const [start, end] of ranges) {
+      const last = merged[merged.length - 1];
+      if (last && start <= last[1] + 1) last[1] = Math.max(last[1], end);
+      else merged.push([start, end]);
+    }
+    this.#hiddenRanges = merged;
+    return merged;
+  }
+
+  /**
+   * Monaco's internal `setHiddenAreas` (the diff editor's
+   * unchanged-region hiding): ranges of lines not rendered, on top
+   * of folding's. `onDidChangeHiddenAreas` fires when they change.
+   */
+  setHiddenAreas(ranges) {
+    const next = (ranges || [])
+      .map((r) => [r.startLineNumber, r.endLineNumber])
+      .filter(([start, end]) => end >= start && start >= 1)
+      .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    if (JSON.stringify(next) === JSON.stringify(this.#externalHiddenRanges)) return;
+    this.#externalHiddenRanges = next;
+    this.#refreshHiddenRanges();
+    this.#zoneLayoutCache = null;
+    this.#emitters.hiddenAreas?.fire();
+    this.#render(true);
+    this.#syncWindow(true);
+    this.#visibleLinesChanged();
+  }
+
+  onDidChangeHiddenAreas(listener, thisArgs, disposables) {
+    this.#emitters.hiddenAreas ??= new Emitter({ deliveryQueue: this.#queue });
+    return this.#emitters.hiddenAreas.event(listener, thisArgs, disposables);
+  }
+
+  /** Monaco's internal `getWhitespaces`: the view zones, for the diff alignment. */
+  getWhitespaces() {
+    return [...this.#viewZones.values()].map((record) => ({
+      id: record.id,
+      afterLineNumber: record.afterLineNumber,
+      height: this.#zoneHeight(record),
+    }));
+  }
+
+  /** View lines a model line wraps to (the diff alignment's wrapping heights). */
+  _modelLineViewLineCount(lineNumber) {
+    if (!this.#model) return 1;
+    return this.#wrapSegments(this.#model.getLineContent(lineNumber)).length;
   }
 
   #isHiddenLine(line) {
@@ -7240,6 +7413,9 @@ export class StandaloneEditor {
       detail,
       documentation,
       documentationIsMarkdown: typeof item.documentation === 'object' && !!item.documentation,
+      documentationHtml: !s.explainMode && typeof item.documentation === 'object' && item.documentation
+        ? (renderMarkdownHtml(item.documentation, markdownCodeBlock, this.#options.markdownImages?.allowedOrigins ?? [])?.html ?? '')
+        : '',
       loading: !!s.detailsLoading,
       left: placement.left - rootRect.left,
       top: detailsTop - rootRect.top,
@@ -11692,7 +11868,7 @@ export class StandaloneEditor {
         kind: 'markdown',
         contents: part.contents
           .filter((content) => !isEmptyMarkdownString(content))
-          .map((content) => markdownContentSync(content)),
+          .map((content) => markdownContentSync(content, this.#options.markdownImages?.allowedOrigins ?? [])),
         // The verbosity actions render only when the provider
         // offers either direction.
         canIncreaseVerbosity: part.source
@@ -12329,7 +12505,7 @@ export class StandaloneEditor {
         : d.options.glyphMarginHoverMessage;
       if (!message || isEmptyMarkdownString(message)) continue;
       for (const markdown of Array.isArray(message) ? message : [message]) {
-        contents.push(markdownContentSync(markdown));
+        contents.push(markdownContentSync(markdown, this.#options.markdownImages?.allowedOrigins ?? []));
       }
     }
     if (!contents.length) {
@@ -13350,6 +13526,7 @@ export class StandaloneEditor {
 
   /** The command service, as far as code actions reach it. */
   async #executeCommand(id, args = []) {
+    if (hasCommand(id)) return executeCommandService(id, ...args);
     const registered = globalCommands.get(id);
     if (registered !== undefined) {
       const accessor = () => undefined;
@@ -16097,15 +16274,18 @@ export class StandaloneEditor {
         return true;
       }
       case 'editor.action.pasteAs':
+        this.#pasteAs(false);
+        return true;
       case 'editor.action.pasteAsText':
+        this.#pasteAs(true);
+        return true;
       case 'editor.action.clipboardCopyWithSyntaxHighlightingAction':
       case 'editor.action.inspectTokens':
       case 'editor.action.forceRetokenize':
       case 'editor.action.debugEditorGpuRenderer':
-        // Registered as Monaco registers them; the paste-as picker
-        // needs paste-edit providers, copy-with-syntax needs the
-        // clipboard HTML path, and the developer actions need the
-        // token inspector / GPU renderer (recorded gaps).
+        // Registered as Monaco registers them; copy-with-syntax
+        // needs the clipboard HTML path, and the developer actions
+        // need the token inspector / GPU renderer (recorded gaps).
         return true;
       default:
         return false;
@@ -17873,7 +18053,7 @@ export class StandaloneEditor {
       const documentation = doc.documentation;
       return typeof documentation === 'string'
         ? { kind: doc.kind, text: documentation }
-        : { kind: doc.kind, markdown: markdownContentSync(documentation) };
+        : { kind: doc.kind, markdown: markdownContentSync(documentation, this.#options.markdownImages?.allowedOrigins ?? []) };
     });
     state.widgetCreated = true;
     const placement = JSON.parse(this.#rustView.updateParameterHintsWidget(JSON.stringify({
@@ -20797,6 +20977,14 @@ export class StandaloneEditor {
 
   #applyOptions() {
     const o = this.#options;
+    // Monaco's `extraEditorClassName` on the editor root (the diff
+    // editor's original/modified markers).
+    if (this.#root) {
+      for (const cls of [...this.#root.classList]) {
+        if (cls.endsWith('-in-monaco-diff-editor')) this.#root.classList.remove(cls);
+      }
+      if (o.extraEditorClassName) this.#root.classList.add(o.extraEditorClassName);
+    }
     this.#core.setFindOptions(o.find ?? {});
     this.#applyFoldingOptions();
     for (const name of CORE_OPTIONS) {
@@ -20856,6 +21044,106 @@ export class StandaloneEditor {
     return segments;
   }
 
+
+  /** Minimap + overview ruler paint data (milestone 8), cached by
+   * model/theme/decorations version so a render does not rescan the
+   * document. Segments are [text, colour] token runs. */
+  #minimapRenderData(info, colors) {
+    const o = this.#options;
+    if (!this.#model) return null;
+    const key = [
+      this.#model.uri.toString(), this.#model.getVersionId(),
+      this.#model.core.tokenEpoch(), info.base, this.#themeVersion,
+      this.#decorationsVersion, JSON.stringify(o.minimap ?? {}),
+    ].join('|');
+    if (this.#minimapCache.key === key) return this.#minimapCache.data;
+    const resolve = (color) => {
+      if (!color) return '';
+      if (typeof color === 'object') return colors.get(color.id) || '';
+      return colors.get(color) || color;
+    };
+    const dark = info.base === 'vs-dark' || info.base === 'hc-black';
+    // Only decorations that paint in the minimap/overview: reading
+    // every decoration (bracket pairs alone are ~100k on a large
+    // file) on each version change taxed typing badly.
+    const byId = new Map();
+    for (const d of this.#model.getOverviewRulerDecorations(this.#id)) byId.set(d.id, d);
+    if (o.minimap?.enabled !== false) {
+      const full = new Range(1, 1, this.#core.getLineCount(), 1);
+      for (const d of this.#model.getDecorationsInRange(full, this.#id, false, false, true)) {
+        byId.set(d.id, d);
+      }
+    }
+    const decorations = [...byId.values()];
+    const sectionByLine = new Map();
+    const minimapDecorations = [];
+    const overview = [];
+    for (const d of decorations) {
+      const opts = d.options;
+      if (opts.minimap?.sectionHeaderText) {
+        sectionByLine.set(d.range.startLineNumber, {
+          text: opts.minimap.sectionHeaderText,
+          style: opts.minimap.sectionHeaderStyle || 1,
+        });
+      } else if (opts.minimap) {
+        minimapDecorations.push({
+          startLine: d.range.startLineNumber, endLine: d.range.endLineNumber,
+          startColumn: d.range.startColumn, endColumn: d.range.endColumn,
+          color: resolve(dark && opts.minimap.darkColor ? opts.minimap.darkColor : opts.minimap.color),
+          position: opts.minimap.position ?? 1,
+        });
+      }
+      if (opts.overviewRuler) {
+        overview.push({
+          startLine: d.range.startLineNumber, endLine: d.range.endLineNumber,
+          color: resolve(dark && opts.overviewRuler.darkColor
+            ? opts.overviewRuler.darkColor : opts.overviewRuler.color),
+          position: opts.overviewRuler.position ?? 2,
+        });
+      }
+    }
+    const colorMap = info.colorMap || [];
+    const foreground = colors.get('editor.foreground') || '';
+    const lines = [];
+    // The overview ruler needs only decorations; scanning every
+    // line's tokens when the minimap is off would tax large files
+    // for nothing (the bench caught exactly that).
+    const count = o.minimap?.enabled === false ? 0 : this.#core.getLineCount();
+    const maxColumn = o.minimap?.maxColumn || 120;
+    for (let n = 1; n <= count; n++) {
+      const text = this.#core.getLineContent(n).slice(0, maxColumn);
+      const raw = this.#model.core.currentEncodedLineTokens(n);
+      const segments = [];
+      let start = 0;
+      if (raw?.length) {
+        for (let i = 0; i + 1 < raw.length; i += 2) {
+          const end = Math.min(raw[i], text.length);
+          if (end > start) {
+            segments.push([text.slice(start, end),
+              colorMap[(raw[i + 1] >> 15) & 0x1ff] || foreground]);
+          }
+          start = end;
+        }
+      }
+      if (start < text.length) segments.push([text.slice(start), foreground]);
+      lines.push({ segments, section: sectionByLine.get(n) || null });
+    }
+    const data = {
+      lines,
+      decorations: minimapDecorations,
+      overview,
+      background: colors.get('minimap.background') || colors.get('editor.background') || '',
+      selection: colors.get('minimap.selectionHighlight') || '',
+      sliderBackground: colors.get('minimapSlider.background') || '',
+      sliderHover: colors.get('minimapSlider.hoverBackground') || '',
+      sliderActive: colors.get('minimapSlider.activeBackground') || '',
+      sectionHeader: colors.get('minimap.sectionHeaderForeground') || foreground,
+      overviewBorder: colors.get('editorOverviewRuler.border') || '',
+    };
+    this.#minimapCache = { key, data };
+    return data;
+  }
+
   // `force` is an internal request from the decorations or tokens frame: it renders unless everything the render
   // reads is as it was at the last one. `bypass` is the public `render(true)`, which redraws regardless.
   #render(force = false, bypass = false) {
@@ -20910,6 +21198,12 @@ export class StandaloneEditor {
     if (height !== this.#contentHeight) {
       this.#contentHeight = height;
       this.#scrollTo(this.#wantedScrollTop);
+      this.#emitters.contentSize?.fire({
+        contentHeight: height,
+        contentWidth: this.#contentWidth,
+        contentHeightChanged: true,
+        contentWidthChanged: false,
+      });
     }
     const { first, last } = count ? this.#windowFor(viewCount, this.#scroller.scrollTop) : { first: 1, last: 0 };
     this.#first = first;
@@ -20940,6 +21234,15 @@ export class StandaloneEditor {
       }
     }
     const currentLine = selections[0]?.positionLineNumber;
+    // Monaco's current-line highlight renders on the view line the
+    // cursor maps to: the nearest visible line when it is hidden.
+    let effectiveCurrentLine = currentLine;
+    for (const [hs, he] of this.#hiddenRanges) {
+      if (currentLine >= hs && currentLine <= he) {
+        effectiveCurrentLine = he + 1 <= count ? he + 1 : hs - 1;
+        break;
+      }
+    }
     const colorMap = currentThemeInfo().colorMap;
     const lines = [];
     const texts = [];
@@ -21012,10 +21315,27 @@ export class StandaloneEditor {
             d.range.startLineNumber === n ? d.range.startColumn - 1 : 0,
             d.range.endLineNumber === n ? d.range.endColumn - 1 : text.length,
             opts.className,
+            0,
+          ]);
+        } else if (opts.className && DIFF_DECORATION_CLASSES.has(opts.className)) {
+          // The diff editor's line/char classes are Monaco `cdr`
+          // overlay boxes, not classes on the line element: a char
+          // class on the line would paint the whole line.
+          overlays.push([
+            opts.isWholeLine ? 0
+              : d.range.startLineNumber === n ? d.range.startColumn - 1 : 0,
+            opts.isWholeLine ? text.length
+              : d.range.endLineNumber === n ? d.range.endColumn - 1 : text.length,
+            `cdr ${opts.className}`,
+            opts.isWholeLine ? 1
+              : (d.range.endLineNumber > n ? 2 : 0),
           ]);
         } else if (opts.className) lineClasses.push(opts.className);
+        if (opts.marginClassName) marginClasses.push(`cmdr ${opts.marginClassName}`);
         if (opts.glyphMarginClassName) glyphClasses.push(opts.glyphMarginClassName);
-        if (opts.linesDecorationsClassName) linesDecorationsClasses.push(opts.linesDecorationsClassName);
+        if (opts.linesDecorationsClassName) {
+          linesDecorationsClasses.push(`cldr ${opts.linesDecorationsClassName}`);
+        }
         if (opts.firstLineDecorationClassName && d.range.startLineNumber === n) {
           linesDecorationsClasses.push(`cldr ${opts.firstLineDecorationClassName}`);
           if (opts.linesDecorationsTooltip) linesDecorationsTooltip = opts.linesDecorationsTooltip;
@@ -21080,9 +21400,24 @@ export class StandaloneEditor {
           indent: (text.match(/^[ \t]*/)[0].replace(/\t/g, ' '.repeat(this.#tabSize || 4))).length,
           inline: inline.map(([a, b, cls]) => [Math.max(0, a - segStart), Math.max(0, b - segStart), cls]),
           overlays: overlays
-            .filter(([a, b]) => b > segStart && a < segEnd)
-            .map(([a, b, cls]) => [Math.max(0, a - segStart), Math.max(0, b - segStart), cls]),
-          current: n === currentLine,
+            .filter(([a, b, , whole]) => whole || (b > segStart && a < segEnd)
+              || (a === b && a >= segStart && a <= segEnd))
+            .sort(([a1, b1, c1, w1], [a2, b2, c2, w2]) => {
+              // Monaco's overlay order: whole-line char boxes, then
+              // line boxes, then char boxes.
+              const rank = (cls, whole) => cls.includes('char-') && whole === 1 ? 0
+                : cls.includes('line-') ? 1 : cls.includes('char-') ? 2 : 3;
+              return rank(c1, w1) - rank(c2, w2);
+            })
+            .map(([a, b, cls, whole]) => [
+              Math.max(0, a - segStart), Math.max(0, b - segStart), cls, whole || 0,
+            ]),
+          current: n === effectiveCurrentLine,
+          active: n === currentLine,
+          finalNewline: n === count && text.length === 0
+            ? (this.#options.renderFinalNewline === 'off' ? 2
+              : this.#options.renderFinalNewline === 'on' ? 0 : 1)
+            : 0,
           continuation: segIndex > 0,
         });
         texts.push(text.slice(segStart, segEnd));
@@ -21101,8 +21436,8 @@ export class StandaloneEditor {
       lineCount: count,
       lineHeight: lh,
       contentHeight: height,
-      contentWidth: Math.max(
-        maxWidth * (o.fontSize || 14) * 0.6 + 50, zoneMinWidth),
+      contentWidth: (this.#contentWidth = Math.max(
+        maxWidth * (o.fontSize || 14) * 0.6 + 50, zoneMinWidth)),
       scrollTop: this.#scroller.scrollTop,
       scrollLeft: this.#scroller.scrollLeft,
       selections: selections.map((s) => [s.startLineNumber, s.startColumn, s.endLineNumber, s.endColumn, s.positionLineNumber, s.positionColumn]),
@@ -21112,9 +21447,18 @@ export class StandaloneEditor {
       // Lane count from the rendered window's decorations only: reading
       // all decorations here would flush decoration-change events early.
       glyphLanes: o.glyphMargin !== false
-        && decorations.some((d) => d.options?.glyphMarginClassName) ? 1 : 0,
+        && (o.inDiffEditor
+          || decorations.some((d) => d.options?.glyphMarginClassName)) ? 1 : 0,
       folding: o.folding !== false && o.showFoldingControls !== 'never',
       minimap: o.minimap?.enabled !== false,
+      minimapSide: o.minimap?.side || 'right',
+      minimapScale: o.minimap?.scale || 1,
+      minimapMaxColumn: o.minimap?.maxColumn || 120,
+      minimapShowSlider: o.minimap?.showSlider || 'mouseover',
+      minimapRenderCharacters: o.minimap?.renderCharacters !== false,
+      minimapData: this.#minimapRenderData(info, colors),
+      visibleFirst: firstModel,
+      visibleLast: lastModel,
       renderWhitespace: o.renderWhitespace || 'selection',
       cursorStyle: o.cursorStyle || 'line',
       cursorBlinking: o.cursorBlinking || 'blink',
@@ -21125,7 +21469,7 @@ export class StandaloneEditor {
       fontSize: this.#zoomedFontSize(),
       letterSpacing: o.letterSpacing || 0,
       tabSize: this.#tabSize || o.tabSize || 4,
-      ariaLabel: o.ariaLabel || 'Editor content',
+      ariaLabel: o.ariaLabel === undefined ? 'Editor content' : o.ariaLabel,
       readOnly: !!o.readOnly,
       domReadOnly: !!o.domReadOnly,
       sticky,
@@ -21546,8 +21890,13 @@ export class StandaloneEditor {
     }
     // Registered commands / keybindings first.
     const binding = keybindingFor(e);
-    if (binding && this.#commands?.has(binding)) {
-      this.#commands.get(binding)(this);
+    if (binding && this.#commands?.has(binding.command)) {
+      this.#commands.get(binding.command)(this, ...(binding.commandArgs ? [binding.commandArgs] : []));
+      return true;
+    }
+    if (binding && (hasCommand(binding.command) || this.#actions.has(binding.command))) {
+      void this.#executeCommand(binding.command,
+        binding.commandArgs !== undefined ? [binding.commandArgs] : []);
       return true;
     }
     if (this.#codeActionKey(e)) return true;
@@ -21740,6 +22089,64 @@ export class StandaloneEditor {
     return `<div style="color: ${fg};background-color: ${bg};font-family: ${o.fontFamily};font-weight: normal;font-size: ${o.fontSize || 14}px;line-height: ${this.#lineHeight()}px;white-space: pre;">${body}</div>`;
   }
 
+  /** `dropOrPasteInto`'s paste-as actions over the default
+   * providers (plain text, HTML, uri-list paths): read the
+   * clipboard, offer the edits Monaco's providers offer, apply the
+   * chosen one as a paste. The post-edit widget and custom
+   * providers have no standalone surface; recorded in the plan. */
+  async #pasteAs(textOnly) {
+    if (!this.#model || this.#options.readOnly) return;
+    let text = '';
+    let html = '';
+    let uriList = '';
+    try {
+      if (navigator.clipboard?.read) {
+        for (const item of await navigator.clipboard.read()) {
+          for (const type of item.types) {
+            const value = await (await item.getType(type)).text();
+            if (type === 'text/plain') text = value;
+            else if (type === 'text/html') html = value;
+            else if (type === 'text/uri-list') uriList = value;
+          }
+        }
+      }
+    } catch { /* clipboard read denied: fall through to readText */ }
+    if (!text && !html && !uriList) {
+      try { text = await navigator.clipboard.readText(); } catch { return; }
+    }
+    const edits = [];
+    if (uriList) {
+      const uris = uriList.split(/\r?\n/).filter((l) => l && !l.startsWith('#'));
+      const paths = uris.map((u) => {
+        try {
+          const parsed = URI.parse(u);
+          return parsed.scheme === 'file' ? parsed.fsPath : u;
+        } catch { return u; }
+      });
+      if (paths.length) {
+        edits.push({
+          label: paths.length > 1 ? 'Insert Paths' : 'Insert Path',
+          text: paths.join(' '),
+        });
+      }
+    } else if (text) {
+      edits.push({ label: 'Insert Plain Text', text });
+    }
+    if (html && !textOnly) edits.push({ label: 'Insert HTML', text: html });
+    if (!edits.length) return;
+    const apply = (edit) => this.#paste(
+      { text: edit.text, pasteOnNewLine: false, multicursorText: null, isBlock: false },
+      'keyboard');
+    if (textOnly || edits.length === 1) {
+      apply(edits[0]);
+      return;
+    }
+    this.#quickPick(edits.map((edit) => ({ label: edit.label, edit })), {
+      placeholder: 'Select Paste Type',
+      onAccept: (pick) => apply(pick.edit),
+    });
+  }
+
   #onPaste(e) {
     const text = e.text;
     if (!text) return undefined;
@@ -21762,6 +22169,9 @@ export function create(container, options) {
   return new StandaloneEditor(container, options);
 }
 
+// The diff editor's inner editors are ordinary standalone editors.
+initDiffEditor((container, options) => new StandaloneEditor(container, options));
+
 /** A `monaco`-shaped namespace, so `import { monaco } from './rustaco.js'` reads like Monaco. */
 export const monaco = {
   editor: {
@@ -21772,18 +22182,18 @@ export const monaco = {
     defineTheme,
     setTheme,
     remeasureFonts: () => { for (const editor of editors) editor.render(true); },
-    addCommand: (descriptor) => { globalCommands.set(descriptor.id, descriptor); return { dispose: () => globalCommands.delete(descriptor.id) }; },
+    addCommand: (descriptor) => registerCommandService(descriptor.id, descriptor),
     addEditorAction: (descriptor) => { globalActions.push(descriptor); for (const editor of editors) editor.addAction(descriptor); return { dispose: () => { const i = globalActions.indexOf(descriptor); if (i >= 0) globalActions.splice(i, 1); } }; },
-    addKeybindingRule: (rule) => { if (rule.keybinding) keybindings.set(rule.keybinding, rule.command); },
-    addKeybindingRules: (rules) => { for (const rule of rules) if (rule.keybinding) keybindings.set(rule.keybinding, rule.command); },
-    registerCommand: (id, handler) => { globalCommands.set(id, handler); return { dispose: () => globalCommands.delete(id) }; },
+    addKeybindingRule: (rule) => addKeybindingRuleService(rule),
+    addKeybindingRules: (rules) => addKeybindingRulesService(rules),
+    registerCommand: (id, handler) => registerCommandService(id, handler),
     registerLinkOpener: (opener) => { linkOpeners.push(opener); return { dispose: () => { const i = linkOpeners.indexOf(opener); if (i >= 0) linkOpeners.splice(i, 1); } }; },
     registerEditorOpener: (opener) => { editorOpeners.push(opener); return { dispose: () => { const i = editorOpeners.indexOf(opener); if (i >= 0) editorOpeners.splice(i, 1); } }; },
-    createDiffEditor: () => { throw new Error('Diff editor is deferred to milestone 8'); },
-    createMultiFileDiffEditor: () => { throw new Error('Diff editor is deferred to milestone 8'); },
-    getDiffEditors: () => [],
-    onDidCreateDiffEditor: () => ({ dispose() {} }),
-    createWebWorker: () => { throw new Error('Web workers are milestone 8'); },
+    createDiffEditor,
+    createMultiFileDiffEditor,
+    getDiffEditors,
+    onDidCreateDiffEditor,
+    createWebWorker,
     EditorOption,
     EditorOptions,
     EditorZoom: {

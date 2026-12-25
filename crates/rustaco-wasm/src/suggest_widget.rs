@@ -57,6 +57,8 @@ pub struct SuggestDetailsSync {
     pub detail: String,
     pub documentation: String,
     pub documentation_is_markdown: bool,
+    /// Pinned markdown HTML for the documentation, when markdown.
+    pub documentation_html: String,
     pub loading: bool,
     pub left: f64,
     pub top: f64,
@@ -942,9 +944,18 @@ impl SuggestWidgetDom {
             } else {
                 self.details_docs.set_class_name("docs");
             }
-            // Markdown rendering is pinned for milestone 8; plain text here.
-            self.details_docs
-                .set_text_content(Some(&details.documentation));
+            if details.documentation_is_markdown && !details.documentation_html.is_empty() {
+                // Pinned marked+DOMPurify HTML (milestone 8), wrapped
+                // as Monaco's suggest details render it.
+                self.details_docs
+                    .set_inner_html(&format!(
+                        "<div class=\"rendered-markdown\">{}</div>",
+                        details.documentation_html
+                    ));
+            } else {
+                self.details_docs
+                    .set_text_content(Some(&details.documentation));
+            }
             if !details.detail.is_empty() && !details.documentation.is_empty() {
                 classes.push("detail-and-doc");
             }

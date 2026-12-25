@@ -219,7 +219,7 @@
    "path": "editor.onDidCreateDiffEditor",
    "kind": "function",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.getEditors",
@@ -231,19 +231,19 @@
    "path": "editor.getDiffEditors",
    "kind": "function",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.createDiffEditor",
    "kind": "function",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.createMultiFileDiffEditor",
    "kind": "function",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.ICommandDescriptor",
@@ -351,7 +351,7 @@
    "path": "editor.createWebWorker",
    "kind": "function",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.colorizeElement",
@@ -453,7 +453,7 @@
    "path": "editor.MonacoWebWorker",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IInternalWebWorkerOptions",
@@ -483,7 +483,7 @@
    "path": "editor.IStandaloneDiffEditorConstructionOptions",
    "kind": "interface",
    "owner": 5,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IStandaloneCodeEditor",
@@ -495,7 +495,7 @@
    "path": "editor.IStandaloneDiffEditor",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.ICommandHandler",
@@ -829,7 +829,7 @@
    "path": "editor.IDiffEditorModel",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IDiffEditorViewModel",
@@ -890,7 +890,7 @@
    "path": "editor.IDiffEditorViewState",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IEditorViewState",
@@ -1033,19 +1033,19 @@
    "path": "editor.DiffEditorViewMode",
    "kind": "type",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IDiffEditorBaseOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IDiffEditorOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.ConfigurationChangedEvent",
@@ -1561,7 +1561,7 @@
    "path": "editor.IDiffEditorConstructionOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.ICodeEditor",
@@ -1573,7 +1573,7 @@
    "path": "editor.IDiffEditor",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.FontInfo",
@@ -2797,19 +2797,19 @@
    "path": "worker.IMirrorTextModel",
    "kind": "interface",
    "owner": 8,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "worker.IMirrorModel",
    "kind": "interface",
    "owner": 8,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "worker.IWorkerContext",
    "kind": "interface",
    "owner": 8,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.css",

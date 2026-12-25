@@ -1,0 +1,660 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Diff editor conformance page</title>
+<div id="editor" style="width:1000px;height:400px"></div>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script type="module">
+  const side = new URLSearchParams(location.search).get('side');
+  let api;
+  if (side === 'monaco') {
+    api = await new Promise((resolve) => {
+      require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+      require(['vs/editor/editor.main'], () => resolve(window.monaco));
+    });
+  } else {
+    const rustaco = await import('../../web/rustaco.js');
+    await rustaco.ready();
+    api = rustaco.monaco;
+  }
+  const container = document.getElementById('editor');
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const events = [];
+  api.editor.onDidCreateEditor((e) => events.push(['createEditor', e.getId(), e.getEditorType()]));
+  api.editor.onDidCreateDiffEditor((e) => events.push(['createDiffEditor', e.getId(), e.getEditorType()]));
+
+  const extra = side === 'monaco'
+    ? { editContext: false, pasteAs: { enabled: false } }
+    : {};
+  let current = null;
+  async function make(opts, orig, mod) {
+    container.innerHTML = '';
+    const de = api.editor.createDiffEditor(container, {
+      theme: 'vs-dark', fontFamily: 'monospace', fontSize: 14, lineHeight: 20,
+      automaticLayout: false, ...extra, ...opts,
+    });
+    de.onDidUpdateDiff(() => events.push(['updateDiff', JSON.stringify(de.getLineChanges())]));
+    de.onDidChangeModel(() => events.push(['changeModel']));
+    de.onDidDispose(() => events.push(['disposeDiff']));
+    const om = api.editor.createModel(orig, 'plaintext');
+    const mm = api.editor.createModel(mod, 'plaintext');
+    current = { de, om, mm };
+    de.setModel({ original: om, modified: mm });
+    await waitDiff(de);
+    await sleep(60);
+    return current;
+  }
+  async function waitDiff(de) {
+    for (let i = 0; i < 100; i++) {
+      if (de.getLineChanges() !== null) return;
+      await sleep(30);
+    }
+    throw new Error('diff never computed');
+  }
+  function cleanup() {
+    if (current) {
+      current.de.dispose();
+      current.om.dispose();
+      current.mm.dispose();
+      current = null;
+    }
+    container.innerHTML = '';
+  }
+
+  const round = (n) => Math.round(n);
+  const sortedCls = (el) => [...el.classList].sort().join(' ');
+  const text = (el) => el.textContent.replace(/\u00a0/g, ' ');
+  function geometry(el) {
+    const rect = el.getBoundingClientRect();
+    const rootRect = container.getBoundingClientRect();
+    return {
+      cls: el.className && el.className.baseVal !== undefined ? el.className.baseVal : el.className,
+      left: round(rect.left - rootRect.left),
+      top: round(rect.top - rootRect.top),
+      width: round(rect.width),
+      height: round(rect.height),
+      display: el.style.display || '',
+      visibility: el.style.visibility || '',
+    };
+  }
+  function editorSnapshot(editor) {
+    const root = editor.getDomNode();
+    const option = (name) => editor.getOption(api.editor.EditorOption[name]);
+    const layout = editor.getLayoutInfo();
+    return {
+      id: editor.getId(),
+      rootCls: sortedCls(root),
+      modelUri: editor.getModel()?.uri.toString() ?? null,
+      options: {
+        readOnly: option('readOnly'),
+        glyphMargin: option('glyphMargin'),
+        inDiffEditor: option('inDiffEditor'),
+        extraEditorClassName: option('extraEditorClassName'),
+        ariaLabel: option('ariaLabel'),
+        folding: option('folding'),
+        minimapEnabled: option('minimap')?.enabled,
+        wordWrap: option('wordWrap'),
+        wordWrapOverride1: option('wordWrapOverride1'),
+        wordWrapOverride2: option('wordWrapOverride2'),
+        revealHorizontalRightPadding: option('revealHorizontalRightPadding'),
+        automaticLayout: option('automaticLayout'),
+        codeLens: option('codeLens'),
+        fixedOverflowWidgets: option('fixedOverflowWidgets'),
+        stickyScrollEnabled: option('stickyScroll')?.enabled,
+        dropIntoEditorEnabled: option('dropIntoEditor')?.enabled,
+      },
+      layout: {
+        width: layout.width, height: layout.height,
+        glyphMarginWidth: layout.glyphMarginWidth,
+        lineNumbersWidth: layout.lineNumbersWidth,
+        decorationsLeft: layout.decorationsLeft,
+        decorationsWidth: layout.decorationsWidth,
+        contentLeft: layout.contentLeft,
+        contentWidth: layout.contentWidth,
+        verticalScrollbarWidth: layout.verticalScrollbarWidth,
+      },
+      textareaAria: root.querySelector('textarea')?.getAttribute('aria-label'),
+      viewLines: [...root.querySelectorAll('.view-lines .view-line')].map((el) => ({
+        cls: sortedCls(el), text: text(el), top: el.style.top, height: el.style.height,
+      })),
+      marginLines: [...root.querySelectorAll('.margin-view-overlays > div')].map((el) => ({
+        top: el.style.top,
+        children: [...el.children].map((child) => ({
+          cls: sortedCls(child), text: text(child),
+          left: child.style.left, width: child.style.width,
+        })),
+      })),
+      overlays: [...root.querySelectorAll('.view-overlays > div')]
+        .filter((el) => el.querySelector('.cdr'))
+        .map((el) => ({
+          top: el.style.top, height: el.style.height,
+          children: [...el.children].map((child) => ({
+            cls: sortedCls(child), left: child.style.left, width: child.style.width,
+          })),
+        })),
+      zones: [...root.querySelectorAll('.view-zones > div')].map((el) => ({
+        cls: sortedCls(el), top: el.style.top, height: el.style.height,
+        display: el.style.display, text: text(el),
+      })),
+      marginZones: [...root.querySelectorAll('.margin-view-zones > div')].map((el) => ({
+        cls: sortedCls(el), top: el.style.top, height: el.style.height,
+        display: el.style.display, text: text(el),
+        children: [...el.children].map((child) => sortedCls(child)),
+      })),
+      visibleRanges: editor.getVisibleRanges().map((r) => [
+        r.startLineNumber, r.startColumn, r.endLineNumber, r.endColumn,
+      ]),
+      position: editor.getPosition(),
+      scrollTop: editor.getScrollTop(),
+      scrollLeft: editor.getScrollLeft(),
+      contentHeight: editor.getContentHeight(),
+    };
+  }
+  function snapshot(de) {
+    const root = container.querySelector('.monaco-diff-editor');
+    return {
+      id: de.getId(),
+      type: de.getEditorType(),
+      rootCls: root.className,
+      rootStyle: root.getAttribute('style'),
+      children: [...root.children].map(geometry),
+      lineChanges: de.getLineChanges(),
+      modelSame: de.getModel()?.original === current.om
+        && de.getModel()?.modified === current.mm,
+      original: editorSnapshot(de.getOriginalEditor()),
+      modified: editorSnapshot(de.getModifiedEditor()),
+      gutterItems: [...root.querySelectorAll('.gutterItem')].map((el) => ({
+        cls: sortedCls(el),
+        top: el.parentElement.style.top,
+        height: el.parentElement.style.height,
+        label: el.querySelector('.action-label')?.getAttribute('aria-label'),
+        icon: el.querySelector('.action-label')?.className,
+        buttonsTop: el.querySelector('.buttons')?.style.top,
+      })),
+      overviewViewport: (() => {
+        const el = root.querySelector('.diffViewport');
+        return el ? { top: el.style.top, height: el.style.height, width: el.style.width } : null;
+      })(),
+      contentHeight: de.getContentHeight(),
+      diffEditors: api.editor.getDiffEditors().length,
+      editors: api.editor.getEditors().map((e) => e.getId()),
+      events: [...events],
+    };
+  }
+  function lightSnapshot(de) {
+    const root = container.querySelector('.monaco-diff-editor');
+    return {
+      rootCls: root.className,
+      rootStyle: root.getAttribute('style'),
+      children: [...root.children].map(geometry),
+      lineChanges: de.getLineChanges(),
+      originalLayout: de.getOriginalEditor().getLayoutInfo().width,
+      modifiedLayout: de.getModifiedEditor().getLayoutInfo().width,
+      originalReadOnly: de.getOriginalEditor().getOption(api.editor.EditorOption.readOnly),
+      cldrCount: root.querySelectorAll('.cldr').length,
+      events: [...events],
+    };
+  }
+
+  const lines = (n, changeAt, changed) => Array.from(
+    { length: n }, (_, i) => (i + 1 === changeAt ? changed : `line ${i + 1}`)).join('\n') + '\n';
+
+  const cases = {
+    async sideBySideBasic() {
+      const { de } = await make({},
+        'line one\nline two\nline three\nline four\nline five\n',
+        'line one\nline two changed\nline three\nline four\nline five\nline six\n');
+      const result = { snapshot: snapshot(de), viewState: de.saveViewState() };
+      cleanup();
+      return result;
+    },
+    async pureInsertDelete() {
+      const { de } = await make({},
+        'a\nb\nc\nd\ne\n', 'a\nc\nd\nx\ne\nf\n');
+      const result = snapshot(de);
+      cleanup();
+      return result;
+    },
+    async identical() {
+      const { de } = await make({}, 'same\ntext\n', 'same\ntext\n');
+      const result = {
+        snapshot: snapshot(de),
+        computation: (() => {
+          const r = de.getDiffComputationResult();
+          return { identical: r.identical, quitEarly: r.quitEarly, changes2: r.changes2.length };
+        })(),
+      };
+      cleanup();
+      return result;
+    },
+    async emptyOriginal() {
+      const { de } = await make({}, '', 'new\nlines\n');
+      const result = snapshot(de);
+      cleanup();
+      return result;
+    },
+    async emptyModified() {
+      const { de } = await make({}, 'gone\n', '');
+      const result = snapshot(de);
+      cleanup();
+      return result;
+    },
+    async inline() {
+      const { de } = await make({ renderSideBySide: false },
+        'a\nb\nc\nd\n', 'a\nB changed\nc\nd\ne added\n');
+      const result = snapshot(de);
+      cleanup();
+      return result;
+    },
+    async hideUnchanged() {
+      const { de } = await make(
+        { hideUnchangedRegions: { enabled: true } },
+        lines(30, 15, 'line 15'), lines(30, 15, 'changed 15'));
+      const result = {
+        snapshot: snapshot(de),
+        widgets: [...container.querySelectorAll('.diff-hidden-lines-widget')].map((el) => ({
+          top: el.style.top, height: el.style.height, text: text(el),
+          firstWidth: el.querySelector('.first')?.style.width,
+          topCls: el.querySelector('.top')?.className,
+          bottomCls: el.querySelector('.bottom')?.className,
+        })),
+        viewState: de.saveViewState(),
+      };
+      cleanup();
+      return result;
+    },
+    async hideUnchangedInteract() {
+      const { de } = await make(
+        { hideUnchangedRegions: { enabled: true } },
+        lines(30, 15, 'line 15'), lines(30, 15, 'changed 15'));
+      const stages = [];
+      const widgetText = () => [...container.querySelectorAll('.diff-hidden-lines-widget')]
+        .map((el) => text(el).trim());
+      stages.push({ stage: 'initial', widgets: widgetText(),
+        visible: de.getModifiedEditor().getVisibleRanges().map((r) => [r.startLineNumber, r.endLineNumber]) });
+      // Show more below on the first modified widget.
+      const bottom = container.querySelectorAll('.editor.modified .diff-hidden-lines .bottom')[0]
+        || container.querySelectorAll('.diff-hidden-lines .bottom')[1];
+      bottom.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+      window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+      await sleep(60);
+      stages.push({ stage: 'showMoreBelow', widgets: widgetText(),
+        visible: de.getModifiedEditor().getVisibleRanges().map((r) => [r.startLineNumber, r.endLineNumber]) });
+      // Unfold all via the default control.
+      const control = container.querySelector('.editor.modified .default-control')
+        || container.querySelectorAll('.default-control')[1];
+      control.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }));
+      await sleep(60);
+      stages.push({ stage: 'unfoldFirst', widgets: widgetText(),
+        visible: de.getModifiedEditor().getVisibleRanges().map((r) => [r.startLineNumber, r.endLineNumber]),
+        foldGlyphs: container.querySelectorAll('.fold-unchanged').length });
+      de.updateOptions({ hideUnchangedRegions: { enabled: false } });
+      await sleep(60);
+      stages.push({ stage: 'disabled', widgets: widgetText(),
+        visible: de.getModifiedEditor().getVisibleRanges().map((r) => [r.startLineNumber, r.endLineNumber]) });
+      cleanup();
+      return stages;
+    },
+    async updateOptions() {
+      const { de } = await make({ renderSideBySide: false },
+        'a\nb\nc\n', 'a\nB\nc\nd\n');
+      const stages = [{ stage: 'inline', ...lightSnapshot(de) }];
+      de.updateOptions({ renderSideBySide: true });
+      await sleep(60);
+      stages.push({ stage: 'sideBySide', ...lightSnapshot(de) });
+      de.updateOptions({ renderIndicators: false, originalEditable: true });
+      await sleep(60);
+      stages.push({ stage: 'noIndicatorsEditable', ...lightSnapshot(de) });
+      de.updateOptions({ renderIndicators: true, originalEditable: false, renderSideBySide: true });
+      await sleep(60);
+      cleanup();
+      return stages;
+    },
+    async goToDiff() {
+      const { de } = await make({},
+        'a\nb\nc\nd\ne\nf\ng\n', 'a\nB\nc\nd\nE\nf\ng\n');
+      const positions = [];
+      const record = (label) => positions.push([label, de.getPosition(), de.getSelection()]);
+      record('start');
+      de.goToDiff('next'); record('next');
+      de.goToDiff('next'); record('next2');
+      de.goToDiff('next'); record('wrap');
+      de.goToDiff('previous'); record('prev');
+      de.setPosition({ lineNumber: 7, column: 1 });
+      de.goToDiff('next'); record('fromLast');
+      de.setPosition({ lineNumber: 1, column: 1 });
+      de.revealFirstDiff();
+      await sleep(60);
+      record('revealFirst');
+      de.focus();
+      await sleep(30);
+      const focused = de.hasTextFocus()
+        && de.getModifiedEditor().hasTextFocus();
+      const result = { positions, focused, scrollTop: de.getModifiedEditor().getScrollTop() };
+      cleanup();
+      return result;
+    },
+    async setModelNullDispose() {
+      const { de } = await make({}, 'a\nb\n', 'a\nB\n');
+      const before = {
+        diffEditors: api.editor.getDiffEditors().length,
+        editors: api.editor.getEditors().length,
+      };
+      de.setModel(null);
+      await sleep(60);
+      const afterNull = {
+        model: de.getModel(),
+        lineChanges: de.getLineChanges(),
+        originalModel: de.getOriginalEditor().getModel(),
+        modifiedModel: de.getModifiedEditor().getModel(),
+        events: [...events],
+      };
+      de.dispose();
+      await sleep(60);
+      const afterDispose = {
+        diffEditors: api.editor.getDiffEditors().length,
+        editors: api.editor.getEditors().length,
+        containerHtmlLength: container.innerHTML.length,
+        events: [...events],
+      };
+      current.om.dispose();
+      current.mm.dispose();
+      current = null;
+      return { before, afterNull, afterDispose };
+    },
+    async createViewModel() {
+      container.innerHTML = '';
+      const de = api.editor.createDiffEditor(container, {
+        theme: 'vs-dark', fontFamily: 'monospace', fontSize: 14, lineHeight: 20,
+        automaticLayout: false, ...extra,
+      });
+      de.onDidUpdateDiff(() => events.push(['updateDiff', JSON.stringify(de.getLineChanges())]));
+      de.onDidChangeModel(() => events.push(['changeModel']));
+      const om = api.editor.createModel('a\nb\n', 'plaintext');
+      const mm = api.editor.createModel('a\nB\n', 'plaintext');
+      current = { de, om, mm };
+      const vm = de.createViewModel({ original: om, modified: mm });
+      const beforeWait = de.getLineChanges();
+      await vm.waitForDiff();
+      de.setModel(vm);
+      await sleep(60);
+      const afterSet = { lineChanges: de.getLineChanges(), modelSame: de.getModel().original === om };
+      vm.dispose();
+      await sleep(60);
+      const afterVmDispose = { lineChanges: de.getLineChanges(), events: [...events] };
+      cleanup();
+      return { beforeWait, afterSet, afterVmDispose };
+    },
+    async layoutDimension() {
+      const { de } = await make({ dimension: { width: 600, height: 200 } },
+        'a\nb\n', 'a\nB\n');
+      const stages = [{ stage: 'dimension', ...lightSnapshot(de) }];
+      de.layout();
+      await sleep(60);
+      stages.push({ stage: 'layoutNoArg', ...lightSnapshot(de) });
+      de.layout({ width: 800, height: 300 });
+      await sleep(60);
+      stages.push({ stage: 'layout800', ...lightSnapshot(de) });
+      de.layout({ width: 1000, height: 400 });
+      await sleep(60);
+      stages.push({ stage: 'layout1000', ...lightSnapshot(de) });
+      cleanup();
+      const ratio = await make({ splitViewDefaultRatio: 0.25 }, 'a\nb\n', 'a\nB\n');
+      stages.push({ stage: 'ratio025', ...lightSnapshot(ratio.de) });
+      cleanup();
+      return stages;
+    },
+    async ignoreTrimWhitespace() {
+      const { de } = await make({}, 'a \n b\n', 'a\nb\n');
+      const stages = [{ stage: 'ignore', lineChanges: de.getLineChanges() }];
+      de.updateOptions({ ignoreTrimWhitespace: false });
+      await sleep(120);
+      stages.push({ stage: 'respect', lineChanges: de.getLineChanges() });
+      de.updateOptions({ ignoreTrimWhitespace: true });
+      await sleep(120);
+      cleanup();
+      return stages;
+    },
+    async algorithms() {
+      const results = [];
+      for (const diffAlgorithm of ['legacy', 'advanced', 'advanced-external', 'advanced-wasm']) {
+        const { de } = await make({ diffAlgorithm }, 'a\nb\nc\n', 'a\nx\nc\nd\n');
+        results.push({ diffAlgorithm, lineChanges: de.getLineChanges() });
+        cleanup();
+      }
+      // Reset Monaco's global diff configuration for later cases.
+      const reset = await make({ diffAlgorithm: 'advanced' }, 'a\n', 'a\n');
+      cleanup();
+      void reset;
+      return results;
+    },
+    async editModified() {
+      const { de, mm } = await make({}, 'a\nb\nc\n', 'a\nb\nc\n');
+      const before = events.filter((e) => e[0] === 'updateDiff').length;
+      mm.setValue('a\nB\nc\nd\n');
+      await sleep(500);
+      const result = {
+        before,
+        after: events.filter((e) => e[0] === 'updateDiff').length,
+        lineChanges: de.getLineChanges(),
+      };
+      cleanup();
+      return result;
+    },
+    async scrollSync() {
+      const { de } = await make({}, lines(100, -1, ''), lines(100, 50, 'changed 50'));
+      de.getModifiedEditor().setScrollTop(400);
+      await sleep(80);
+      const first = {
+        original: de.getOriginalEditor().getScrollTop(),
+        modified: de.getModifiedEditor().getScrollTop(),
+      };
+      de.getOriginalEditor().setScrollTop(200);
+      await sleep(80);
+      const second = {
+        original: de.getOriginalEditor().getScrollTop(),
+        modified: de.getModifiedEditor().getScrollTop(),
+      };
+      cleanup();
+      return { first, second };
+    },
+    async gutterRevert() {
+      const { de, mm } = await make({}, 'a\nb\nc\n', 'a\nB\nc\n');
+      const label = container.querySelector('.gutterItem .action-label');
+      label.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }));
+      await sleep(500);
+      const result = { value: mm.getValue(), lineChanges: de.getLineChanges() };
+      cleanup();
+      return result;
+    },
+    async accessibleViewer() {
+      const { de } = await make({}, 'a\nb\nc\nd\n', 'a\nB\nc\nD\n');
+      de.accessibleDiffViewerNext();
+      await sleep(80);
+      const root = container.querySelector('.monaco-diff-editor');
+      const accessible = root.querySelector('.diff-review, .accessibleDiffViewer');
+      const stages = [{
+        stage: 'open',
+        accessibleCls: accessible.className,
+        accessibleVisibility: accessible.style.visibility,
+        originalVisibility: root.querySelector('.editor.original').style.visibility,
+        modifiedVisibility: root.querySelector('.editor.modified').style.visibility,
+        rows: [...accessible.querySelectorAll('.diff-review-row')].map((el) => ({
+          cls: el.className, aria: el.getAttribute('aria-label'),
+          tabIndex: el.tabIndex, text: text(el),
+        })),
+        actions: [...accessible.querySelectorAll('.diff-review-actions .action-label')]
+          .map((el) => el.getAttribute('aria-label')),
+      }];
+      de.accessibleDiffViewerNext();
+      await sleep(80);
+      stages.push({
+        stage: 'next',
+        rows: [...accessible.querySelectorAll('.diff-review-row')].map((el) => ({
+          cls: el.className, aria: el.getAttribute('aria-label'), text: text(el),
+        })),
+      });
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true }));
+      await sleep(80);
+      stages.push({
+        stage: 'closed',
+        accessibleCls: accessible.className,
+        accessibleVisibility: accessible.style.visibility,
+        originalVisibility: root.querySelector('.editor.original').style.visibility,
+      });
+      cleanup();
+      return stages;
+    },
+    async multiFileInitial() {
+      container.innerHTML = '';
+      const multi = api.editor.createMultiFileDiffEditor(container);
+      await sleep(80);
+      const describe = (el, depth) => depth > 4 ? null : {
+        cls: el.className, text: el.children.length ? '' : text(el).trim(),
+        children: [...el.children].map((child) => describe(child, depth + 1)),
+      };
+      const result = {
+        tree: describe(container.firstElementChild, 0),
+        hasDispose: typeof multi.dispose,
+      };
+      multi.dispose();
+      await sleep(30);
+      result.afterDisposeHtmlLength = container.innerHTML.length;
+      return result;
+    },
+    async showMoves() {
+      const { de } = await make(
+        { experimental: { showMoves: true } },
+        'a\nb\nc\nd\ne\nf\ng\nh\n', 'e\nf\ng\nh\na\nb\nc\nd\n');
+      await sleep(80);
+      const svg = container.querySelector('.moved-blocks-lines');
+      const result = {
+        lineChanges: de.getLineChanges(),
+        svg: {
+          cls: svg.getAttribute('class'),
+          left: svg.style.left, width: svg.style.width, height: svg.style.height,
+          children: [...svg.children].map((el) => el.tagName),
+        },
+        children: [...container.querySelector('.monaco-diff-editor').children].map(geometry),
+      };
+      de.updateOptions({ experimental: { showMoves: false } });
+      await sleep(120);
+      cleanup();
+      return result;
+    },
+    async renderGutterMenuFalse() {
+      const { de, mm } = await make({ renderGutterMenu: false },
+        'a\nb\nc\n', 'a\nB\nc\nd\n');
+      const root = container.querySelector('.monaco-diff-editor');
+      const buttons = [...container.querySelectorAll('.revertButton')];
+      const result = {
+        children: [...root.children].map(geometry),
+        buttons: buttons.map((el) => ({
+          cls: el.className, title: el.title, html: el.innerHTML,
+          display: el.style.display,
+        })),
+      };
+      buttons[0]?.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }));
+      await sleep(500);
+      result.valueAfterRevert = mm.getValue();
+      result.lineChanges = de.getLineChanges();
+      cleanup();
+      const reset = await make({ renderGutterMenu: true }, 'a\n', 'a\n');
+      cleanup();
+      void reset;
+      return result;
+    },
+    async trueInline() {
+      const { de } = await make(
+        { renderSideBySide: false, experimental: { useTrueInlineView: true } },
+        'a\nhello world\nc\n', 'a\nhello there\nc\n');
+      const result = snapshot(de);
+      de.updateOptions({ experimental: { useTrueInlineView: false } });
+      await sleep(60);
+      cleanup();
+      return result;
+    },
+    async diffWordWrap() {
+      const long = 'word '.repeat(40).trim();
+      const { de } = await make({ diffWordWrap: 'on' },
+        `short\n${long}\nend\n`, `short\n${long} changed\nend\n`);
+      const result = {
+        originalLines: [...container.querySelectorAll('.editor.original .view-line')]
+          .map((el) => ({ text: text(el), top: el.style.top })),
+        modifiedLines: [...container.querySelectorAll('.editor.modified .view-line')]
+          .map((el) => ({ text: text(el), top: el.style.top })),
+        lineChanges: de.getLineChanges(),
+      };
+      cleanup();
+      const reset = await make({ diffWordWrap: 'inherit' }, 'a\n', 'a\n');
+      cleanup();
+      void reset;
+      return result;
+    },
+    async ariaLabels() {
+      const { de } = await make({
+        originalAriaLabel: 'Original file',
+        modifiedAriaLabel: 'Modified file',
+        accessibilityVerbose: true,
+      }, 'a\nb\n', 'a\nB\n');
+      const result = {
+        originalAria: de.getOriginalEditor().getOption(api.editor.EditorOption.ariaLabel),
+        modifiedAria: de.getModifiedEditor().getOption(api.editor.EditorOption.ariaLabel),
+        textareas: [...container.querySelectorAll('textarea')]
+          .map((el) => el.getAttribute('aria-label')),
+      };
+      de.updateOptions({ accessibilityVerbose: false });
+      await sleep(60);
+      result.afterVerboseOff = {
+        originalAria: de.getOriginalEditor().getOption(api.editor.EditorOption.ariaLabel),
+        modifiedAria: de.getModifiedEditor().getOption(api.editor.EditorOption.ariaLabel),
+      };
+      cleanup();
+      return result;
+    },
+    async compactMode() {
+      const { de } = await make({ compactMode: true }, 'a\nb\n', 'a\nc\n');
+      const result = lightSnapshot(de);
+      de.updateOptions({ compactMode: false });
+      await sleep(60);
+      cleanup();
+      return result;
+    },
+  };
+
+  window.runCase = async (name) => {
+    events.length = 0;
+    try {
+      return await cases[name]();
+    } finally {
+      cleanup();
+    }
+  };
+  window.caseNames = Object.keys(cases);
+  // Rustaco-only: Monaco's standalone multi-file editor cannot set
+  // models, so content rendering is asserted structurally here.
+  window.multiFileContent = async () => {
+    container.innerHTML = '';
+    const multi = api.editor.createMultiFileDiffEditor(container);
+    const om1 = api.editor.createModel('a\nb\n', 'plaintext', api.Uri.parse('file:///one-original.txt'));
+    const mm1 = api.editor.createModel('a\nB\n', 'plaintext', api.Uri.parse('file:///one.txt'));
+    const om2 = api.editor.createModel('x\n', 'plaintext', api.Uri.parse('file:///two-original.txt'));
+    const mm2 = api.editor.createModel('x\ny\n', 'plaintext', api.Uri.parse('file:///two.txt'));
+    multi.setViewModel([
+      { original: om1, modified: mm1 },
+      { original: om2, modified: mm2, collapsed: true },
+    ]);
+    await sleep(400);
+    const result = {
+      entries: container.querySelectorAll('.multiDiffEntry').length,
+      headers: [...container.querySelectorAll('.multiDiffEntry .header')].map((el) => text(el).trim()),
+      diffEditors: multi.getDiffEditors().length,
+      lineChanges: multi.getDiffEditors().map((de) => de.getLineChanges()),
+      placeholderVisible: container.querySelector('.placeholder')?.classList.contains('visible'),
+    };
+    multi.dispose();
+    om1.dispose(); mm1.dispose(); om2.dispose(); mm2.dispose();
+    result.afterDisposeHtmlLength = container.innerHTML.length;
+    return result;
+  };
+  window.ready = true;
+</script>

@@ -2,7 +2,7 @@
 // Owner ruling (2026-12-24): copy Monaco's editor CSS verbatim as pinned
 // assets (MIT). Each file keeps its Microsoft copyright header; the
 // concatenation order follows editor.main.js import order for the files
-// the view uses. Diff/GPU CSS is excluded (deferred/dropped in M6).
+// the view uses. GPU CSS is excluded (dropped in M6); diff editor CSS joined in M8.
 const fs = require('node:fs');
 const path = require('node:path');
 const ROOT = path.resolve(__dirname, '..');
@@ -84,6 +84,9 @@ const FILES = [
   'editor/contrib/floatingMenu/browser/floatingMenu.css',
   'editor/contrib/middleScroll/browser/middleScroll.css',
   'editor/contrib/inlineProgress/browser/inlineProgressWidget.css',
+  'editor/browser/widget/diffEditor/style.css',
+  'editor/browser/widget/diffEditor/components/accessibleDiffViewer.css',
+  'editor/browser/widget/multiDiffEditor/style.css',
   'editor/standalone/browser/standalone-tokens.css',
 ];
 fs.mkdirSync(OUT, { recursive: true });

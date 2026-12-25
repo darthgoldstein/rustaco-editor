@@ -1,0 +1,3 @@
+/* Lazily registered codicon rules; see scripts/gen-codicons.cjs. */
+.codicon-color-picker-close:before { content: '\ea76'; }
+:root { --vscode-icon-color-picker-close-content: '\ea76'; --vscode-icon-color-picker-close-font-family: 'codicon'; }

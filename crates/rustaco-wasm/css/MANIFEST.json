@@ -76,6 +76,9 @@
     "editor/contrib/floatingMenu/browser/floatingMenu.css",
     "editor/contrib/middleScroll/browser/middleScroll.css",
     "editor/contrib/inlineProgress/browser/inlineProgressWidget.css",
+    "editor/browser/widget/diffEditor/style.css",
+    "editor/browser/widget/diffEditor/components/accessibleDiffViewer.css",
+    "editor/browser/widget/multiDiffEditor/style.css",
     "editor/standalone/browser/standalone-tokens.css"
   ]
 }

@@ -2,16 +2,17 @@
 // `json`, `typescript` in the standalone bundle): the defaults
 // objects Monaco's `languages/features/*/register.js` create before
 // any worker loads, with their options, mode configuration and
-// change events. The workers behind them (diagnostics, completion
-// and the rest of the language services) are milestone 8, so
-// `getWorker` and friends reject and encountering a language does
-// not set a mode up yet; the defaults surface itself is exact.
+// change events. The workers behind them are the pinned Monaco
+// language workers (milestone 8, web/workers.js); `getWorker` and
+// friends answer them with models synced, as Monaco's worker
+// managers do. Mode setup on language encounter (diagnostics and
+// provider registration from the worker) is recorded in
+// docs/PORT_PLAN.md.
 
 import { Emitter } from './events.js';
 import { onLanguage } from './languages.js';
-
-const workerNotPorted = (name) => () => Promise.reject(new Error(
-  `${name}: the bundled language workers are not ported yet (milestone 8)`));
+import { modelApi, modelService } from './model.js';
+import { languageWorker } from './workers.js';
 
 // -- CSS (`languages/features/css/register.js`) ------------------------------
 
@@ -240,7 +241,7 @@ export const json = {
     diagnostics: true,
     selectionRanges: true,
   }),
-  getWorker: workerNotPorted('languages.json.getWorker'),
+  getWorker: null, // wired below, once jsonDefaults exists
 };
 
 // -- TypeScript (`languages/features/typescript/register.js`) ----------------
@@ -411,8 +412,8 @@ export const typescript = {
     {},
     tsModeConfigurationDefault,
   ),
-  getTypeScriptWorker: workerNotPorted('languages.typescript.getTypeScriptWorker'),
-  getJavaScriptWorker: workerNotPorted('languages.typescript.getJavaScriptWorker'),
+  getTypeScriptWorker: null, // wired below
+  getJavaScriptWorker: null,
   typescriptVersion: '5.9.3',
   ModuleKind: enumObject([
     ['None', 0], ['CommonJS', 1], ['AMD', 2], ['UMD', 3], ['System', 4],
@@ -434,3 +435,149 @@ export const typescript = {
     ['Classic', 1], ['NodeJs', 2],
   ]),
 };
+
+// -- Worker getters (Monaco's worker managers) ------------------------------
+
+const jsonWorker = languageWorker('json', () => ({
+  languageSettings: json.jsonDefaults.diagnosticsOptions,
+  languageId: json.jsonDefaults.languageId,
+  enableSchemaRequest: json.jsonDefaults.diagnosticsOptions.enableSchemaRequest,
+}));
+json.getWorker = jsonWorker.getWorker;
+
+function tsWorker(defaults, modeId) {
+  return languageWorker(modeId, () => ({
+    compilerOptions: defaults.getCompilerOptions(),
+    extraLibs: defaults.getExtraLibs(),
+    customWorkerPath: defaults.workerOptions.customWorkerPath,
+    inlayHintsOptions: defaults.inlayHintsOptions,
+  }));
+}
+typescript.getTypeScriptWorker =
+  tsWorker(typescript.typescriptDefaults, 'typescript').getWorker;
+typescript.getJavaScriptWorker =
+  tsWorker(typescript.javascriptDefaults, 'javascript').getWorker;
+
+// CSS/HTML have no public getWorker in Monaco; the workers are still
+// reachable through the defaults' language ids for mode setup.
+const cssWorkers = new Map();
+export const cssWorkerFor = (defaults) => {
+  if (!cssWorkers.has(defaults.languageId)) {
+    cssWorkers.set(defaults.languageId, languageWorker(defaults.languageId, () => ({
+      options: defaults.options,
+      languageId: defaults.languageId,
+    })));
+  }
+  return cssWorkers.get(defaults.languageId);
+};
+const htmlWorkers = new Map();
+export const htmlWorkerFor = (defaults) => {
+  if (!htmlWorkers.has(defaults.languageId)) {
+    htmlWorkers.set(defaults.languageId, languageWorker(defaults.languageId, () => ({
+      languageSettings: defaults.options,
+      languageId: defaults.languageId,
+    })));
+  }
+  return htmlWorkers.get(defaults.languageId);
+};
+
+// -- Diagnostics mode setup --------------------------------------------------
+// Monaco's DiagnosticsAdapter: on language encounter, validate models
+// in that language through the pinned worker and publish markers
+// under the language id, debounced 500ms after content changes.
+
+const LSP_SEVERITY = { 1: 8, 2: 4, 3: 2, 4: 1 };
+function lspMarkers(diagnostics) {
+  return (diagnostics ?? []).map((d) => ({
+    severity: LSP_SEVERITY[d.severity] ?? 8,
+    message: d.message,
+    code: d.code !== undefined ? String(d.code) : undefined,
+    source: d.source,
+    startLineNumber: d.range.start.line + 1,
+    startColumn: d.range.start.character + 1,
+    endLineNumber: d.range.end.line + 1,
+    endColumn: d.range.end.character + 1,
+  }));
+}
+
+const TS_SEVERITY = { 0: 4, 1: 8, 2: 2, 3: 2 };
+function tsMarkers(model, diagnostics) {
+  return (diagnostics ?? []).map((d) => {
+    const start = model.getPositionAt(d.start ?? 0);
+    const end = model.getPositionAt((d.start ?? 0) + (d.length ?? 0));
+    let message = d.messageText;
+    while (message && typeof message === 'object') message = message.messageText;
+    return {
+      severity: TS_SEVERITY[d.category] ?? 8,
+      message: String(message ?? ''),
+      code: d.code !== undefined ? String(d.code) : undefined,
+      startLineNumber: start.lineNumber,
+      startColumn: start.column,
+      endLineNumber: end.lineNumber,
+      endColumn: end.column,
+    };
+  });
+}
+
+async function validateModel(model) {
+  const languageId = model.getLanguageId();
+  const uri = model.uri.toString();
+  try {
+    if (languageId === 'json' && json.jsonDefaults.modeConfiguration.diagnostics) {
+      if (!json.jsonDefaults.diagnosticsOptions.validate) return;
+      const getWorker = await json.getWorker();
+      const worker = await getWorker(model.uri);
+      modelApi.setModelMarkers(model, languageId, lspMarkers(await worker.doValidation(uri)));
+    } else if (['css', 'less', 'scss'].includes(languageId)) {
+      const defaults = css[`${languageId}Defaults`];
+      if (!defaults?.modeConfiguration.diagnostics || !defaults.options.validate) return;
+      const getWorker = await cssWorkerFor(defaults).getWorker();
+      const worker = await getWorker(model.uri);
+      modelApi.setModelMarkers(model, languageId, lspMarkers(await worker.doValidation(uri)));
+    } else if (languageId === 'html' && html.htmlDefaults.modeConfiguration.diagnostics) {
+      const getWorker = await htmlWorkerFor(html.htmlDefaults).getWorker();
+      const worker = await getWorker(model.uri);
+      if (typeof worker.doValidation === 'function') {
+        modelApi.setModelMarkers(model, languageId, lspMarkers(await worker.doValidation(uri)));
+      }
+    } else if (languageId === 'typescript' || languageId === 'javascript') {
+      const defaults = languageId === 'typescript'
+        ? typescript.typescriptDefaults : typescript.javascriptDefaults;
+      if (!defaults.modeConfiguration.diagnostics) return;
+      const options = defaults.getDiagnosticsOptions();
+      const getWorker = languageId === 'typescript'
+        ? await typescript.getTypeScriptWorker() : await typescript.getJavaScriptWorker();
+      const worker = await getWorker(model.uri);
+      const markers = [];
+      if (!options.noSemanticValidation) {
+        markers.push(...tsMarkers(model, await worker.getSemanticDiagnostics(uri)));
+      }
+      if (!options.noSyntaxValidation) {
+        markers.push(...tsMarkers(model, await worker.getSyntacticDiagnostics(uri)));
+      }
+      modelApi.setModelMarkers(model, languageId, markers);
+    }
+  } catch {
+    // A worker failure leaves markers as they were, as Monaco's
+    // adapter does on unexpected errors.
+  }
+}
+
+const DIAGNOSTIC_LANGUAGES = new Set(
+  ['json', 'css', 'less', 'scss', 'html', 'typescript', 'javascript']);
+const watched = new WeakSet();
+function watchModel(model) {
+  if (!model || watched.has(model)) return;
+  watched.add(model);
+  let timer = null;
+  const schedule = () => {
+    if (!DIAGNOSTIC_LANGUAGES.has(model.getLanguageId())) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => validateModel(model), 500);
+  };
+  model.onDidChangeContent(schedule);
+  schedule();
+}
+modelService.onModelAdded(watchModel);
+modelService.onModelLanguageChanged(({ model }) => watchModel(model));
+for (const model of modelService.getModels()) watchModel(model);
