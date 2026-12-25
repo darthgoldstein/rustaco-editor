@@ -8,12 +8,9 @@
   #editor { width: 1000px; height: 640px; }
 </style>
 <div id="editor"></div>
-<script>
-  // Monaco's real editor worker, as a production page would use it.
-  self.MonacoEnvironment = {
-    getWorkerUrl: () => '../../node_modules/monaco-editor/min/vs/base/worker/workerMain.js',
-  };
-</script>
+<!-- No MonacoEnvironment: the old workerMain.js URL does not exist in
+     monaco-editor 0.58, so both editors' workers silently failed in
+     earlier runs. Defaults spawn the real workers on both sides. -->
 <script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
 <script type="module">
   // One page, one editor per load: ?side=monaco|rustaco. The runner loads

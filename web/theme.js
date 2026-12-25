@@ -1,9 +1,10 @@
 // Monaco's standalone theme service and colorizer (`standaloneThemeService.js` and `colorizer.js` of
 // monaco-editor 0.58.0), over the core. The theme is global: every editor and colorized element shares it.
 //
-// The `.monaco-colors` stylesheet holds the colours the theme defines, as `--vscode-…` variables, and the
-// token classes. The registered colour defaults and the theming participants' rules are not ported yet
-// (see docs/PORT_PLAN.md), so a colour the theme does not define has no variable.
+// The `.monaco-colors` stylesheet holds every registered colour resolved
+// for the theme (registered defaults included, milestone 8), as
+// `--vscode-…` variables, and the token classes. The theming
+// participants' extra rules are not ported yet (see docs/PORT_PLAN.md).
 
 import { awaitFactory } from './languages.js';
 import { modelService } from './model.js';
@@ -16,6 +17,7 @@ import {
   setAutoDetectHighContrast as coreSetAutoDetectHighContrast,
   setColorMap as coreSetColorMap,
   setTheme as coreSetTheme,
+  tokenizeToString as coreTokenizeToString,
 } from './pkg/rustaco_wasm.js';
 
 const styleElements = new Set();
@@ -26,8 +28,14 @@ let media = null;
 
 const variableName = (id) => `--vscode-${id.replaceAll('.', '-')}`;
 
+/** A theme colour by id (registered defaults included). */
+export function themeColor(id) {
+  return new Map(currentThemeInfo().colors).get(id) ?? null;
+}
+
 function themeCss(info) {
-  const variables = info.colors.map(([id, color]) => `\t${variableName(id)}: ${color};`).join('\n');
+  const variables = info.colors
+    .map(([id, color]) => `\t${variableName(id)}: ${color};`).join('\n');
   return [
     `.monaco-editor, .monaco-diff-editor, .monaco-component {\n${variables}\n}`,
     info.tokenCss,
@@ -133,6 +141,19 @@ export async function colorize(text, languageId, options) {
   // Monaco waits for the language's tokens provider factory.
   await awaitFactory(String(languageId));
   return coreColorize(String(text), String(languageId), tabSizeOf(options));
+}
+
+/** Synchronous colorize for markdown code blocks (the pinned markdown
+ * renderer's sync code-block hook); the factory wait is the caller's. */
+export function colorizeSync(text, languageId, tabSize = 4) {
+  registerEditorContainer(document.body);
+  return coreColorize(String(text), String(languageId), tabSize);
+}
+
+/** Monaco's `tokenizeToString` (markdown code blocks). */
+export function tokenizeToString(text, languageId) {
+  registerEditorContainer(document.body);
+  return coreTokenizeToString(String(text), String(languageId));
 }
 
 /** Monaco's `editor.colorizeModelLine(model, lineNumber, tabSize)`. */

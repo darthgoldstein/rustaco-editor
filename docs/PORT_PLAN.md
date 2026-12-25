@@ -1,6 +1,6 @@
 # Port plan: Monaco to Rust/WebAssembly, one-to-one
 
-Status: milestones 0 to 5 are done; milestone 6 (view and input) is implemented with the recorded gaps in its entry (section 7) and section 10; milestone 7's contrib scope is complete except the explicitly ruled milestone 8/9 items listed in its entry (section 7) and section 10, with the per-feature gaps recorded there. This document
+Status: milestones 0 to 5 are done; milestone 6 (view and input) is implemented with the recorded gaps in its entry (section 7) and section 10; milestone 7's contrib scope is complete except the explicitly ruled milestone 8/9 items; milestone 8's pinned components are wired in with the recorded gaps in its entry (section 7) and section 10. This document
 defines what "one-to-one" means, which parts are ported and which are reused unchanged, and what gates each milestone.
 Anything that would be an approximation is either a gate that must
 close or a named decision for the owner.
@@ -154,6 +154,7 @@ seed and count (see the head of each file).
 | `inline-run.cjs` | inline completions: ghost text, accept/partial accept, toolbar, suggest augmentation and provider/event trace after scripted steps | 26 of 26 cases |
 | `misc-run.cjs` | comment, bracket matching, smart select, marker navigation and the other small contribs, compared after scripted steps | 14 of 14 cases |
 | `contrib2-run.cjs` | remaining contribs: floating menu, middle scroll, symbol icons, unusual line terminators, section headers, inline progress, view zones/ZoneWidget, sticky scroll, compared after scripted steps | 15 of 15 cases |
+| `diff-run.cjs` | diff editor: DOM structure/classes/geometry, line changes, decorations, view zones, gutter/overview/sash, hide-unchanged regions, accessible diff viewer, events and view state in separate Monaco/Rustaco pages, plus one Rustaco-only multi-file content case (Monaco's standalone wrapper cannot set models) | 27 of 27 cases |
 | `gaps-run.cjs` | workspace edits, EditDeltaInfo, doc comments, language defaults and the other remaining-gap surfaces, compared by trace | 20 of 20 cases |
 | `languages-run.cjs` | language registration/configuration, selector scoring, custom tokens providers and factories, compared by trace | 16 of 16 cases |
 | `view-run.cjs` | view: DOM snapshot, pixel screenshot and event trace against the Monaco oracle | 12 of 12 snapshot/event-trace cases, pixel-exact 0 of 11 |
@@ -1170,11 +1171,98 @@ divergences.
    this entry stand as named; they are not hidden by this conclusion.
 8. **Pinned components wired in.** Language workers, markdown, sanitising, diff engine, codicons. Gates:
    each runs unchanged and produces the same output in the Rustaco page as in Monaco.
+   The diff-editor slice is implemented: `createDiffEditor`, `getDiffEditors` and
+   `onDidCreateDiffEditor` over two Rustaco editors, with Monaco's pinned diff
+   computation vendored unchanged (`linesDiffComputers`, `linesDiffWithFallback`,
+   `rangeMapping` and the `@vscode/diff` closure under `web/pinned`), side-by-side
+   and inline rendering, diff decorations, alignment/deleted-code view zones,
+   hide-unchanged regions, gutter revert, overview ruler, sash, moved-block lines,
+   the accessible diff viewer, `goToDiff`/`revealFirstDiff`, view-model and
+   view-state handling, and the multi-file editor's initial DOM. Recorded gaps:
+   `diffEditorBreadcrumbs` (no document-symbol outline model feeds the
+   hide-unchanged widget, so it shows the hidden-lines label only) and
+   `structuralDiff` (no structural-diff provider registry or internal command;
+   not faked); multi-file content is a Rustaco extension API
+   (`setViewModel`/`setModel` with model pairs) because Monaco's standalone
+   wrapper exposes no way to set models, and its virtualised scrolling, header
+   actions and binary-file handling are basic; diff computation runs on the main
+   thread after a lazy pinned load rather than in Monaco's worker, and
+   `maxFileSize` is not enforced; moved-block compare mode, accessibility
+   signals, screen-reader-mode breakpoint behaviour and the global
+   command/keybinding/menu services behind the diff commands are approximated
+   (the command ids are honoured through `trigger`); deleted-code and
+   accessible-viewer lines render plain `mtk1` spans rather than syntax tokens;
+   `diffWordWrap` drives the inner editors' `wordWrap` for rendering where
+   Monaco keeps the computed `wordWrap` and wraps through `wordWrapOverride1`;
+   Monaco's standalone global-configuration
+   pollution between editors is not replicated.
+   The other pinned components are wired in unchanged: codicon font and icon
+   rules generated from the pinned package (823 icons, lazy colour-picker
+   alias); Monaco's markdown renderer and DOMPurify sanitiser vendored under
+   `web/pinned` (hover/suggest/hints render pinned HTML); the language
+   workers (editor/css/html/json/typescript) vendored unchanged with
+   `createWebWorker`, model sync and the `languages.*` worker getters, and
+   diagnostics markers published from the pinned workers; registered colour
+   defaults (439 colours resolved into `.monaco-colors` for every theme);
+   minimap and overview-ruler painting including section headers,
+   decorations, selection and the viewport slider; standalone command,
+   keybinding, context-key, notification and dialog services; and the
+   paste-as actions over the default paste providers. Bulk-edit preview and
+   file/custom edits match standalone Monaco exactly (no preview handler;
+   file/custom edits throw Monaco's error) — building preview UI would
+   diverge from the oracle. Recorded gaps ruled to milestone 9: language
+   provider registration from the workers (completion/hover/symbols beyond
+   diagnostics), worker offload of editor computations (word suggestions,
+   links, diff), the drop/paste post-edit widget and `inlineProgress`
+   trigger, `diffEditorBreadcrumbs`, `structuralDiff`, theming participants'
+   extra CSS rules, pixel-exact minimap/overview/scrollbar painting, and the
+   remaining API declarations (316 of 465 ported).
 9. **Full API.** Every declaration in `editor.api.d.ts` covered; divergence register empty.
 10. **VS Code-only platform code.** The `base` and `platform` services and utilities that only the full VS
     Code app uses (for example Electron and native-platform services) and that the editor never reaches. Ported
     last, once everything the editor needs is done. Gates: the file list recorded in milestone 0 is empty, and
     the editor's conformance suite still passes.
+11. **Rust TypeScript language service.** Replace the pinned
+    `typescriptServices.js` (9,075,748 bytes; stored split into three
+    byte-slice parts with a reassembly loader since milestone 8, because
+    the single file exceeds the GitHub connector's 7,657,983-byte
+    per-file push limit) with a Rust port of the TypeScript compiler's
+    language-service subset, so the whole editor is Rust instead of
+    carrying a 9MB JavaScript compiler in the worker. Rationale: the
+    experiment is whether a fully Rust Monaco is performant, and the
+    pinned worker is the largest remaining JavaScript component; a Rust
+    service also removes the 9MB parse/JIT startup cost Monaco pays when
+    the TypeScript worker first loads. Exactness is non-negotiable, as
+    everywhere else: diagnostics, completions, hover, rename and the
+    rest must match the pinned JS worker, oracle-tested the same way as
+    every other feature, with divergence treated as a failing test.
+    Ruled out: oxc (no full type checking, so diagnostics and
+    completions would diverge — a different implementation, not the
+    same behaviour) and the TypeScript 7 WASM build for now (~51MB
+    `tsc.wasm`, experimental API, and a different TypeScript version
+    than Monaco 0.58 pins, so outputs would drift; Monaco itself keeps
+    the JavaScript TypeScript 6 client-side until the WASM package
+    leaves experimental). Desk-spike size estimate (2026-12-25, no
+    build): Rustaco's ~104k lines of Rust compile to 6.18MB of WASM
+    (~59 bytes/line); the TypeScript compiler is ~300k lines, so a
+    naive port is ~17MB and the language-service subset Monaco needs
+    (parser, binder, checker, services) roughly 9–12MB raw, 3–5MB
+    gzipped, against the JS bundle's 9.1MB raw / 1.59MB gzipped — so
+    the win is startup and steady-state performance, not bytes, and
+    splitting stays necessary regardless. Design: lazy modules at
+    feature boundaries rather than one monolithic WASM — parser first
+    (~1.4MB by the oxc parser anchor) for highlighting and basic
+    editing, binder+checker deferred until diagnostics or completions
+    are first requested, `lib.*.d.ts` data loaded on demand per
+    target/lib settings, and per-feature service modules, so sessions
+    that never ask for type checking never pay for it. Sequencing:
+    after milestones 9 and 10, so the editor itself is finished first;
+    the first slice is parser+binder with oracle tests, to measure
+    whether the compiler port's pace resembles the editor port's
+    before committing to the checker. Gates: per-feature oracle
+    conformance against the pinned JS worker, startup/latency/memory
+    benchmarks against it on large TypeScript files, and the pinned
+    file removed only when the Rust service matches it.
 
 ## 8. Timeline
 
@@ -1340,3 +1428,15 @@ step, and 20 scroll frames over 33ms against Monaco's 53. The remaining
 typing-busy gap is the asynchronous work Monaco offloads to workers
 (word-based suggestions, tokenization) plus the per-feature computations
 recorded above; the WASM module is 5,683,402 bytes.
+
+Milestone 8's pinned components are wired in (branch
+`muse/milestone-8-pinned`): codicons, pinned markdown/sanitiser, pinned
+language workers with `createWebWorker` and diagnostics, registered colour
+defaults, minimap/overview rendering, standalone services, paste-as, and
+the diff editor over the pinned diff computation. Conformance at the close:
+codicon 1/1 (823 icons), markdown 16/16, theme 61/61, workers 7/7,
+services 11/11, minimap 10/10, diff 27/27, hover 35/35, hints 21/21,
+view 12/12 (pixel-exact 0/11, recorded), api 203/203; suggest 46/47 with
+the same Monaco-side null-widget flake recorded at the milestone 7 close.
+316 of 465 API declarations are ported. The gaps ruled to milestone 9 are
+named in the milestone 8 entry; next is milestone 9, the full API.

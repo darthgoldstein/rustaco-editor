@@ -1,0 +1,53 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Codicon conformance page</title>
+<div id="editor" style="width:600px;height:300px"></div>
+<div id="icons"></div>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script type="module">
+  const side = new URLSearchParams(location.search).get('side');
+  let api;
+  if (side === 'monaco') {
+    api = await new Promise((resolve) => {
+      require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+      require(['vs/editor/editor.main'], () => resolve(window.monaco));
+    });
+  } else {
+    const rustaco = await import('../../web/rustaco.js');
+    await rustaco.ready();
+    api = rustaco.monaco;
+  }
+  const editor = api.editor.create(document.getElementById('editor'), {
+    value: 'const x = 1;', language: 'javascript', theme: 'vs-dark',
+    minimap: { enabled: false },
+  });
+  window.ready = Promise.resolve();
+  window.measure = async (ids) => {
+    await document.fonts.ready;
+    const host = document.getElementById('icons');
+    host.textContent = '';
+    const out = {};
+    for (const id of ids) {
+      const el = document.createElement('span');
+      el.className = `codicon codicon-${id}`;
+      host.append(el);
+      const style = getComputedStyle(el);
+      const before = getComputedStyle(el, '::before');
+      const rect = el.getBoundingClientRect();
+      out[id] = {
+        content: before.content,
+        fontFamily: style.fontFamily,
+        fontSize: style.fontSize,
+        width: Math.round(rect.width * 100) / 100,
+        height: Math.round(rect.height * 100) / 100,
+        rootContent: getComputedStyle(document.documentElement)
+          .getPropertyValue(`--vscode-icon-${id}-content`).trim(),
+        rootFont: getComputedStyle(document.documentElement)
+          .getPropertyValue(`--vscode-icon-${id}-font-family`).trim(),
+      };
+    }
+    out.__fontLoaded = document.fonts.check('16px codicon');
+    editor.dispose();
+    return out;
+  };
+</script>

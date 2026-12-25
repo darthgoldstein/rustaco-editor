@@ -93,7 +93,7 @@ export const SETTINGS = {
   "fontVariations": false,
   "formatOnPaste": false,
   "formatOnType": false,
-  "glyphMargin": true,
+  "glyphMargin": false,
   "gotoLocation.multiple": null,
   "gotoLocation.multipleDefinitions": "peek",
   "gotoLocation.multipleTypeDefinitions": "peek",

@@ -31,6 +31,22 @@ fn round_float(number: f64, decimal_points: u32) -> f64 {
     (number * decimal).round() / decimal
 }
 
+/// Whether the exact binary value of `a` is at least `milli / 1000`.
+fn binary_at_least(a: f64, milli: i64) -> bool {
+    // a = mantissa * 2^exponent, exactly.
+    let bits = a.to_bits();
+    let exponent = ((bits >> 52) & 0x7ff) as i32 - 1075;
+    let mantissa = (bits & ((1u64 << 52) - 1)) | (1u64 << 52);
+    // Compare mantissa * 2^exponent * 1000 with milli.
+    let left = u128::from(mantissa) * 1000;
+    let right = milli as u128;
+    if exponent >= 0 {
+        left << exponent >= right
+    } else {
+        left >= right << (-exponent)
+    }
+}
+
 impl Color {
     pub fn new(r: i64, g: i64, b: i64, a: f64) -> Color {
         Color {
@@ -50,13 +66,156 @@ impl Color {
         self.a == 1.0
     }
 
+    /// `HSLA.fromRGBA`.
+    fn hsla(&self) -> (f64, f64, f64, f64) {
+        let r = f64::from(self.r) / 255.0;
+        let g = f64::from(self.g) / 255.0;
+        let b = f64::from(self.b) / 255.0;
+        let max = r.max(g).max(b);
+        let min = r.min(g).min(b);
+        let l = (min + max) / 2.0;
+        let chroma = max - min;
+        let (mut h, mut s) = (0.0, 0.0);
+        if chroma > 0.0 {
+            s = (if l <= 0.5 {
+                chroma / (2.0 * l)
+            } else {
+                chroma / (2.0 - 2.0 * l)
+            })
+            .min(1.0);
+            h = if max == r {
+                (g - b) / chroma + if g < b { 6.0 } else { 0.0 }
+            } else if max == g {
+                (b - r) / chroma + 2.0
+            } else {
+                (r - g) / chroma + 4.0
+            };
+            h = (h * 60.0).round();
+        }
+        (
+            h.clamp(0.0, 360.0).trunc(),
+            round_float(s.clamp(0.0, 1.0), 3),
+            round_float(l.clamp(0.0, 1.0), 3),
+            self.a,
+        )
+    }
+
+    /// `HSLA.toRGBA`.
+    fn from_hsla(h: f64, s: f64, l: f64, a: f64) -> Color {
+        let h = h.clamp(0.0, 360.0).trunc() / 360.0;
+        let s = round_float(s.clamp(0.0, 1.0), 3);
+        let l = round_float(l.clamp(0.0, 1.0), 3);
+        let hue2rgb = |p: f64, q: f64, mut t: f64| {
+            if t < 0.0 {
+                t += 1.0;
+            }
+            if t > 1.0 {
+                t -= 1.0;
+            }
+            if t < 1.0 / 6.0 {
+                p + (q - p) * 6.0 * t
+            } else if t < 1.0 / 2.0 {
+                q
+            } else if t < 2.0 / 3.0 {
+                p + (q - p) * (2.0 / 3.0 - t) * 6.0
+            } else {
+                p
+            }
+        };
+        let (r, g, b) = if s == 0.0 {
+            (l, l, l)
+        } else {
+            let q = if l < 0.5 { l * (1.0 + s) } else { l + s - l * s };
+            let p = 2.0 * l - q;
+            (
+                hue2rgb(p, q, h + 1.0 / 3.0),
+                hue2rgb(p, q, h),
+                hue2rgb(p, q, h - 1.0 / 3.0),
+            )
+        };
+        Color::new(
+            (r * 255.0).round() as i64,
+            (g * 255.0).round() as i64,
+            (b * 255.0).round() as i64,
+            a,
+        )
+    }
+
+    pub fn lighten(&self, factor: f64) -> Color {
+        let (h, s, l, a) = self.hsla();
+        Color::from_hsla(h, s, l + l * factor, a)
+    }
+
+    pub fn darken(&self, factor: f64) -> Color {
+        let (h, s, l, a) = self.hsla();
+        Color::from_hsla(h, s, l - l * factor, a)
+    }
+
+    pub fn transparent(&self, factor: f64) -> Color {
+        Color::new(i64::from(self.r), i64::from(self.g), i64::from(self.b), self.a * factor)
+    }
+
+    fn relative_luminance(&self) -> f64 {
+        let component = |value: u8| {
+            let c = f64::from(value) / 255.0;
+            if c <= 0.03928 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        round_float(
+            0.2126 * component(self.r) + 0.7152 * component(self.g) + 0.0722 * component(self.b),
+            4,
+        )
+    }
+
+    pub fn is_darker_than(&self, other: &Color) -> bool {
+        self.relative_luminance() < other.relative_luminance()
+    }
+
+    pub fn is_lighter_than(&self, other: &Color) -> bool {
+        self.relative_luminance() > other.relative_luminance()
+    }
+
+    /// `Color.getLighterColor`.
+    pub fn lighter_than(of: &Color, relative: &Color, factor: f64) -> Color {
+        if of.is_lighter_than(relative) {
+            return *of;
+        }
+        let factor = if factor == 0.0 { 0.5 } else { factor };
+        let lum1 = of.relative_luminance();
+        let lum2 = relative.relative_luminance();
+        of.lighten(factor * (lum2 - lum1) / lum2)
+    }
+
+    /// `Color.getDarkerColor`.
+    pub fn darker_than(of: &Color, relative: &Color, factor: f64) -> Color {
+        if of.is_darker_than(relative) {
+            return *of;
+        }
+        let factor = if factor == 0.0 { 0.5 } else { factor };
+        let lum1 = of.relative_luminance();
+        let lum2 = relative.relative_luminance();
+        of.darken(factor * (lum1 - lum2) / lum1)
+    }
+
     /// `Color.toString`: `#rrggbb` when opaque, else `rgba(r, g, b, a)` with two decimals.
     pub fn css(&self) -> String {
         if self.is_opaque() {
             format!("#{:02x}{:02x}{:02x}", self.r, self.g, self.b)
         } else {
-            // `+(a).toFixed(2)` in JavaScript: two decimals, then the shortest form of that number.
-            let a = format!("{:.2}", self.a);
+            // `+(a).toFixed(2)` in JavaScript: the two-decimal value
+            // closest to the exact binary alpha, ties away from zero.
+            // Alpha is kept at three decimals, so only a trailing 5 is
+            // a decimal tie, and then the binary value decides.
+            let milli = (self.a * 1000.0).round() as i64;
+            let mut hundredths = milli / 10;
+            let rem = milli % 10;
+            if rem > 5 || (rem == 5 && binary_at_least(self.a, milli)) {
+                hundredths += 1;
+            }
+            let a = format!("{:.2}", hundredths as f64 / 100.0);
             let a = a.trim_end_matches('0').trim_end_matches('.');
             format!("rgba({}, {}, {}, {})", self.r, self.g, self.b, a)
         }
@@ -555,6 +714,18 @@ fn builtin_themes() -> Vec<(String, ThemeData)> {
         .collect()
 }
 
+/// The registered colour defaults (`registerColor` calls of the pinned
+/// Monaco build, generated by `scripts/gen-color-defaults.cjs`), in
+/// registry order.
+fn color_defaults() -> &'static [serde_json::Value] {
+    use std::sync::OnceLock;
+    static DEFAULTS: OnceLock<Vec<serde_json::Value>> = OnceLock::new();
+    DEFAULTS.get_or_init(|| {
+        serde_json::from_str(include_str!("../data/color-defaults.json"))
+            .expect("color-defaults.json parses")
+    })
+}
+
 pub fn is_builtin_theme(name: &str) -> bool {
     matches!(name, "vs" | "vs-dark" | "hc-black" | "hc-light")
 }
@@ -610,11 +781,9 @@ impl StandaloneTheme {
         }
     }
 
-    /// `getColors`: the theme's colours, with the base theme's where it inherits and has none of its own.
-    pub fn colors(&self, builtin: &[(String, ThemeData)]) -> Vec<(String, Color)> {
-        if let Some(colors) = self.colors.borrow().as_ref() {
-            return colors.clone();
-        }
+    /// `getColors`: the theme's own colours, with the base theme's where
+    /// it inherits and has none of its own.
+    fn defined_colors(&self, builtin: &[(String, ThemeData)]) -> Vec<(String, Color)> {
         let mut colors: Vec<(String, Color)> = Vec::new();
         if let Some(own) = &self.data.colors {
             for (id, value) in own {
@@ -632,33 +801,174 @@ impl StandaloneTheme {
                 }
             }
         }
-        // The `symbolIcons` contribution's registered colours: the one
-        // part of the colour registry's defaults that is ported, so a
-        // theme that does not define them still colours symbol icons
-        // as Monaco does. The rest of the registry stays a recorded
-        // gap (section 7, milestone 5).
-        let foreground = colors
-            .iter()
-            .find(|(name, _)| name == "foreground")
-            .map(|(_, color)| color.css());
-        for (id, value) in
-            crate::contrib2::symbol_icon_colors(self.scheme(), foreground.as_deref())
-        {
-            if !colors.iter().any(|(name, _)| *name == id) {
-                colors.push((id, Color::from_hex(&value)));
+        colors
+    }
+
+    /// Every registered colour resolved for this theme, in registry
+    /// order: the colour variables Monaco's theme service writes into
+    /// `.monaco-colors` (`getColor(id, true)` per registered id).
+    pub fn colors(&self, builtin: &[(String, ThemeData)]) -> Vec<(String, Color)> {
+        if let Some(colors) = self.colors.borrow().as_ref() {
+            return colors.clone();
+        }
+        let defined = self.defined_colors(builtin);
+        let mut colors: Vec<(String, Color)> = Vec::new();
+        for entry in color_defaults() {
+            let id = entry["id"].as_str().unwrap_or_default();
+            if let Some(color) = self.resolve_color(&defined, id, &mut Vec::new()) {
+                colors.push((id.to_string(), color));
             }
         }
         *self.colors.borrow_mut() = Some(colors.clone());
         colors
     }
 
-    /// `getColor` without the colour registry's defaults, which are not ported yet: a colour the theme does
-    /// not define is absent here, where Monaco answers the registered default.
+    /// `getColor(id, true)`: the theme's colour, else the registered
+    /// default for the theme's scheme (`resolveDefaultColor`).
     pub fn color(&self, builtin: &[(String, ThemeData)], id: &str) -> Option<Color> {
-        self.colors(builtin)
-            .into_iter()
-            .find(|(name, _)| name == id)
-            .map(|(_, color)| color)
+        let defined = self.defined_colors(builtin);
+        self.resolve_color(&defined, id, &mut Vec::new())
+    }
+
+    fn resolve_color(
+        &self,
+        defined: &[(String, Color)],
+        id: &str,
+        seen: &mut Vec<String>,
+    ) -> Option<Color> {
+        if let Some((_, color)) = defined.iter().find(|(name, _)| name == id) {
+            return Some(*color);
+        }
+        if seen.iter().any(|name| name == id) {
+            return None;
+        }
+        seen.push(id.to_string());
+        let entry = color_defaults()
+            .iter()
+            .find(|entry| entry["id"].as_str() == Some(id))?;
+        let defaults = &entry["defaults"];
+        let value = if defaults.is_object()
+            && defaults.get("light").is_some()
+            && defaults.get("dark").is_some()
+        {
+            &defaults[self.scheme()]
+        } else {
+            defaults
+        };
+        let color = self.resolve_color_value(defined, value, seen);
+        seen.pop();
+        color
+    }
+
+    /// `resolveColorValue` / `executeTransform` over the generated
+    /// defaults table (`data/color-defaults.json`).
+    fn resolve_color_value(
+        &self,
+        defined: &[(String, Color)],
+        value: &serde_json::Value,
+        seen: &mut Vec<String>,
+    ) -> Option<Color> {
+        match value {
+            serde_json::Value::Null => None,
+            serde_json::Value::String(text) => {
+                if text.starts_with('#') {
+                    Some(Color::from_hex(text))
+                } else {
+                    self.resolve_color(defined, text, seen)
+                }
+            }
+            serde_json::Value::Object(map) => {
+                if let Some(rgba) = map.get("rgba").and_then(|v| v.as_array()) {
+                    let part = |i: usize| rgba.get(i).and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    return Some(Color::new(
+                        part(0) as i64,
+                        part(1) as i64,
+                        part(2) as i64,
+                        part(3),
+                    ));
+                }
+                // A raw transform object (`{ op: 7, color, with, ratio }`
+                // is Mix, written out in inputColors.js).
+                if map.get("op").and_then(|v| v.as_u64()) == Some(7) {
+                    let primary = self
+                        .resolve_color_value(defined, &map["color"], seen)
+                        .unwrap_or(Color::new(0, 0, 0, 0.0));
+                    let other = self
+                        .resolve_color_value(defined, &map["with"], seen)
+                        .unwrap_or(Color::new(0, 0, 0, 0.0));
+                    let ratio = map
+                        .get("ratio")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.5)
+                        .clamp(0.0, 1.0);
+                    let mix = |a: u8, b: u8| {
+                        (f64::from(a) + (f64::from(b) - f64::from(a)) * ratio) as i64
+                    };
+                    return Some(Color::new(
+                        mix(primary.r, other.r),
+                        mix(primary.g, other.g),
+                        mix(primary.b, other.b),
+                        primary.a + (other.a - primary.a) * ratio,
+                    ));
+                }
+                let factor = map.get("factor").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                match map.get("op").and_then(|v| v.as_str()) {
+                    Some("transparent") => self
+                        .resolve_color_value(defined, &map["value"], seen)
+                        .map(|color| color.transparent(factor)),
+                    Some("darken") => self
+                        .resolve_color_value(defined, &map["value"], seen)
+                        .map(|color| color.darken(factor)),
+                    Some("lighten") => self
+                        .resolve_color_value(defined, &map["value"], seen)
+                        .map(|color| color.lighten(factor)),
+                    Some("opacity") => self
+                        .resolve_color_value(defined, &map["value"], seen)
+                        .map(|color| {
+                            Color::new(
+                                i64::from(color.r),
+                                i64::from(color.g),
+                                i64::from(color.b),
+                                factor,
+                            )
+                        }),
+                    Some("lessProminent") => {
+                        let from = self.resolve_color_value(defined, &map["value"], seen)?;
+                        let transparency = map
+                            .get("transparency")
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or(0.0);
+                        match self.resolve_color_value(defined, &map["background"], seen) {
+                            None => Some(from.transparent(factor * transparency)),
+                            Some(background) => Some(
+                                if from.is_darker_than(&background) {
+                                    Color::lighter_than(&from, &background, factor)
+                                } else {
+                                    Color::darker_than(&from, &background, factor)
+                                }
+                                .transparent(transparency),
+                            ),
+                        }
+                    }
+                    Some("oneOf") => map["values"].as_array().and_then(|values| {
+                        values
+                            .iter()
+                            .find_map(|v| self.resolve_color_value(defined, v, seen))
+                    }),
+                    Some("ifDefinedThenElse") => {
+                        let id = map["if"].as_str().unwrap_or_default();
+                        let branch = if defined.iter().any(|(name, _)| name == id) {
+                            &map["then"]
+                        } else {
+                            &map["else"]
+                        };
+                        self.resolve_color_value(defined, branch, seen)
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
     }
 
     /// `tokenTheme`, computed on first read. Monaco writes the `editor.foreground`/`editor.background` rule

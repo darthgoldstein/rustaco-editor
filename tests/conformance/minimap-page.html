@@ -1,0 +1,87 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Minimap conformance page</title>
+<div id="editor" style="width:700px;height:400px"></div>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script type="module">
+  const side = new URLSearchParams(location.search).get('side');
+  let api;
+  if (side === 'monaco') {
+    api = await new Promise((resolve) => {
+      require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+      require(['vs/editor/editor.main'], () => resolve(window.monaco));
+    });
+  } else {
+    const rustaco = await import('../../web/rustaco.js');
+    await rustaco.ready();
+    api = rustaco.monaco;
+  }
+  const lines = [];
+  for (let i = 1; i <= 200; i++) {
+    lines.push(i % 50 === 1 ? `// MARK: Section ${i}` : `const value${i} = ${i}; // line ${i}`);
+  }
+  const extra = side === 'monaco' ? { editContext: false, pasteAs: { enabled: false } } : {};
+  const editor = api.editor.create(document.getElementById('editor'), {
+    value: lines.join('\n'), language: 'javascript', theme: 'vs-dark',
+    fontFamily: 'monospace', fontSize: 14, lineHeight: 20,
+    minimap: { enabled: true, showSlider: 'always' },
+    ...extra,
+  });
+  editor.setSelection(new api.Selection(10, 1, 12, 5));
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  window.run = async () => {
+    await sleep(600);
+    const results = [];
+    const record = (name, value) => results.push([name, value]);
+    const minimap = document.querySelector('.minimap');
+    record('minimap present', Boolean(minimap));
+    record('minimap children', [...minimap.children].map((c) => c.className || c.tagName.toLowerCase()));
+    const canvas = minimap.querySelector('canvas');
+    record('minimap canvas size', canvas ? [canvas.width > 0, canvas.height > 0] : null);
+    // Non-background pixels in the minimap canvas.
+    const countPixels = (cv) => {
+      if (!cv) return 0;
+      const ctx = cv.getContext('2d');
+      const data = ctx.getImageData(0, 0, cv.width, cv.height).data;
+      let count = 0;
+      const seen = new Set();
+      for (let i = 0; i < data.length; i += 4) {
+        const key = `${data[i]},${data[i + 1]},${data[i + 2]},${data[i + 3]}`;
+        seen.add(key);
+        if (data[i + 3] > 0) count++;
+      }
+      return { painted: count > 20, colours: seen.size > 2 };
+    };
+    record('minimap painted', countPixels(canvas));
+    const decorations = minimap.querySelector('.minimap-decorations-layer');
+    record('minimap decorations painted', countPixels(decorations));
+    const slider = minimap.querySelector('.minimap-slider');
+    record('minimap slider', slider ? {
+      display: getComputedStyle(slider).display,
+      heightPositive: slider.getBoundingClientRect().height > 0,
+    } : null);
+    const ruler = document.querySelector('.decorationsOverviewRuler');
+    record('overview ruler present', Boolean(ruler));
+
+    // Decorations with overview + minimap colours paint.
+    editor.deltaDecorations([], [{
+      range: new api.Range(20, 1, 25, 1),
+      options: {
+        overviewRuler: { color: '#ff0000', position: api.editor.OverviewRulerLane.Full },
+        minimap: { color: '#00ff00', position: api.editor.MinimapPosition.Gutter },
+      },
+    }]);
+    await sleep(400);
+    record('overview ruler painted', countPixels(ruler));
+    record('minimap decoration painted', countPixels(decorations));
+
+    // Disabling the minimap hides it.
+    editor.updateOptions({ minimap: { enabled: false } });
+    await sleep(300);
+    record('minimap disabled hidden',
+      getComputedStyle(document.querySelector('.minimap')).display === 'none'
+      || document.querySelector('.minimap').getBoundingClientRect().width === 0);
+    editor.dispose();
+    return results;
+  };
+</script>
