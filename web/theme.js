@@ -5,6 +5,7 @@
 // token classes. The registered colour defaults and the theming participants' rules are not ported yet
 // (see docs/PORT_PLAN.md), so a colour the theme does not define has no variable.
 
+import { awaitFactory } from './languages.js';
 import { modelService } from './model.js';
 import {
   colorize as coreColorize,
@@ -13,6 +14,7 @@ import {
   languageOfMimeType,
   osSchemeChanged,
   setAutoDetectHighContrast as coreSetAutoDetectHighContrast,
+  setColorMap as coreSetColorMap,
   setTheme as coreSetTheme,
 } from './pkg/rustaco_wasm.js';
 
@@ -104,6 +106,11 @@ export function setTheme(themeName) {
   apply(coreSetTheme(String(themeName)));
 }
 
+/** Monaco's `languages.setColorMap`: the token colours by id, or null for the theme's own. */
+export function setColorMap(colorMap) {
+  apply(coreSetColorMap(colorMap || null));
+}
+
 /** `setAutoDetectHighContrast` of the theme service, from an editor's option. */
 export function setAutoDetectHighContrast(autoDetect) {
   watchForcedColors();
@@ -123,6 +130,8 @@ const tabSizeOf = (options) => (typeof options?.tabSize === 'number' ? options.t
 /** Monaco's `editor.colorize(text, languageId, options)`. */
 export async function colorize(text, languageId, options) {
   registerEditorContainer(document.body);
+  // Monaco waits for the language's tokens provider factory.
+  await awaitFactory(String(languageId));
   return coreColorize(String(text), String(languageId), tabSizeOf(options));
 }
 

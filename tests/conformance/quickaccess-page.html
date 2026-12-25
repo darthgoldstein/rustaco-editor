@@ -1,0 +1,230 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Quick access conformance page</title>
+<div id="monaco" style="position:absolute;top:0;left:0;width:800px;height:500px"></div>
+<div id="rustaco" style="position:absolute;top:0;left:0;width:800px;height:500px;display:none"></div>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script type="module">
+  // Milestone 7 quick-access gates: Monaco and Rustaco on one page
+  // (quickaccess-run.cjs). Each case opens both editors over the
+  // same model (with the same document-symbol provider), runs the
+  // same scripted steps (F1 palette, help, go to line/offset, go
+  // to symbol, prefix switching, the indentation picks, find
+  // go-to-match) and compares the model, selections, options,
+  // actions, quick-input DOM, decorations and the event trace
+  // after every step.
+  import { ready, monaco as rustaco } from '../../web/rustaco.js';
+  const loaded = new Promise((resolve) => {
+    require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+    require(['vs/editor/editor.main'], () => resolve(window.monaco));
+  });
+  const editors = {};
+  const models = {};
+  const disposables = {};
+  const apis = {};
+  let trace = [];
+  window.ready = Promise.all([ready(), loaded]);
+
+  const rangeOf = ([sl, sc, el, ec]) => ({
+    startLineNumber: sl, startColumn: sc, endLineNumber: el, endColumn: ec,
+  });
+  const rangeText = (range) =>
+    `${range.startLineNumber},${range.startColumn}-${range.endLineNumber},${range.endColumn}`;
+  const symbolOf = (spec) => ({
+    name: spec.name,
+    detail: spec.detail ?? '',
+    kind: spec.kind,
+    tags: spec.tags ?? [],
+    containerName: spec.containerName,
+    range: rangeOf(spec.range),
+    selectionRange: rangeOf(spec.selectionRange),
+    children: (spec.children ?? []).map(symbolOf),
+  });
+
+  window.open = async (side, c) => {
+    const [, monaco] = await window.ready;
+    window.close(side);
+    document.getElementById('monaco').style.display = side === 'monaco' ? 'block' : 'none';
+    document.getElementById('rustaco').style.display = side === 'rustaco' ? 'block' : 'none';
+    const api = side === 'monaco' ? monaco : rustaco;
+    apis[side] = api;
+    trace = [];
+    disposables[side] = [];
+    const language = c.language ?? 'plaintext';
+    models[side] = {
+      main: api.editor.createModel(c.value, language, api.Uri.parse('file:///src/main.ts')),
+    };
+    if (c.symbols) {
+      disposables[side].push(api.languages.registerDocumentSymbolProvider(
+        language, {
+          provideDocumentSymbols: () => {
+            trace.push('symbols');
+            return c.symbols.map(symbolOf);
+          },
+        }));
+    }
+    const extra = side === 'monaco'
+      ? { editContext: false, pasteAs: { enabled: false }, minimap: { enabled: false } }
+      : { minimap: { enabled: false } };
+    const editor = api.editor.create(document.getElementById(side), {
+      model: models[side].main,
+      fontFamily: 'monospace', fontSize: 14, lineHeight: 20,
+      theme: c.theme ?? 'vs-dark', ...extra, ...c.options,
+    });
+    editors[side] = editor;
+    if (c.selections) {
+      editor.setSelections(c.selections.map(([al, ac, pl, pc]) => new api.Selection(al, ac, pl, pc)));
+    }
+    editor.onDidChangeCursorSelection((e) => trace.push(`selection:${e.source}:${e.reason}`));
+    editor.focus();
+    await new Promise((r) => setTimeout(r, 900));
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    trace = [];
+  };
+  window.close = (side) => {
+    editors[side]?.dispose();
+    editors[side] = null;
+    for (const d of disposables[side] ?? []) d.dispose();
+    disposables[side] = [];
+    models[side]?.main.dispose();
+    models[side] = null;
+  };
+  window.editor = (side) => editors[side];
+  window.api = (side) => apis[side];
+  window.clearTrace = () => { trace = []; };
+
+  const center = (el) => {
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    return [rect.left + rect.width / 2, rect.top + rect.height / 2];
+  };
+  const visible = (el) => el.getClientRects().length > 0
+    && getComputedStyle(el).visibility !== 'hidden'
+    && getComputedStyle(el).display !== 'none';
+  window.rowPoint = (side, index) => center(
+    document.getElementById(side)
+      .querySelectorAll('.quick-input-widget .monaco-list-row')[index]);
+  window.inputButtonPoint = (side) => center(
+    document.getElementById(side)
+      .querySelector('.quick-input-widget .quick-input-box .monaco-custom-toggle'));
+  window.itemButtonPoint = (side, index) => center(
+    document.getElementById(side)
+      .querySelectorAll('.quick-input-widget .monaco-list-row')[index]
+      ?.querySelector('.quick-input-list-entry-action-bar .action-label'));
+  window.editorPoint = (side) => {
+    const rect = document.getElementById(side).getBoundingClientRect();
+    return [rect.left + 300, rect.top + 300];
+  };
+
+  const ACTIONS = [
+    'editor.action.quickCommand', 'editor.action.gotoLine',
+    'editor.action.gotoOffset', 'editor.action.quickOutline',
+    'editor.action.indentUsingTabs', 'editor.action.indentUsingSpaces',
+    'editor.action.changeTabDisplaySize',
+  ];
+  const decorationsOf = (model) => (model?.getAllDecorations() ?? [])
+    .filter((d) => (d.options.description ?? '').includes('range-highlight'))
+    .map((d) => [d.options.description, rangeText(d.range),
+      !!d.options.isWholeLine,
+      d.options.overviewRuler?.position ?? null])
+    .sort();
+
+  window.snapshot = (side) => {
+    const root = document.getElementById(side);
+    const editor = editors[side];
+    const model = editor.getModel();
+    const active = document.activeElement;
+    const widget = root.querySelector('.quick-input-widget');
+    const widgetVisible = widget && visible(widget);
+    const findWidget = root.querySelector('.find-widget');
+    const focused = active?.closest?.('.quick-input-widget')
+      ? 'quick-input'
+      : active?.closest?.('.find-widget')
+        ? 'find'
+        : active && root.contains(active) ? 'editor' : null;
+    const input = widget?.querySelector('input.input');
+    return {
+      value: editor.getValue(),
+      sels: editor.getSelections()?.map((s) => [s.selectionStartLineNumber,
+        s.selectionStartColumn, s.positionLineNumber, s.positionColumn]) ?? null,
+      scrollTop: Math.round(editor.getScrollTop()),
+      focused,
+      modelOptions: model ? (() => {
+        const o = model.getOptions();
+        return [o.tabSize, o.indentSize, o.insertSpaces];
+      })() : null,
+      actions: ACTIONS.map((id) => {
+        const action = editor.getAction(id);
+        return action
+          ? [id, action.label, action.alias ?? null,
+            typeof action.isSupported === 'function'
+              ? action.isSupported() : null]
+          : [id, null];
+      }),
+      supportedCount: editor.getSupportedActions().length,
+      supported: editor.getSupportedActions().map((a) => a.id).sort(),
+      allCount: editor.getActions().length,
+      findVisible: !!(findWidget && visible(findWidget)),
+      quickInput: widgetVisible ? {
+        value: input?.value ?? null,
+        selection: input ? [input.selectionStart, input.selectionEnd] : null,
+        placeholder: input?.getAttribute('placeholder') ?? null,
+        ariaLabel: input?.getAttribute('aria-label') ?? null,
+        listAriaLabel: widget.querySelector('.quick-input-list .monaco-list')
+          ?.getAttribute('aria-label') ?? null,
+        activeDescendant: !!input?.getAttribute('aria-activedescendant'),
+        visibleCount: (() => {
+          const el = widget.querySelector('.quick-input-visible-count');
+          return el && visible(el) ? el.textContent.trim() : null;
+        })(),
+        count: (() => {
+          const el = widget.querySelector('.quick-input-count');
+          return el && visible(el) ? el.textContent.trim() : null;
+        })(),
+        message: (() => {
+          const el = widget.querySelector('.quick-input-message');
+          return el && visible(el) ? el.textContent.trim() : null;
+        })(),
+        inputButtons: [...widget.querySelectorAll(
+          '.quick-input-box .monaco-custom-toggle')].map((el) => [
+          el.className.split(/\s+/).filter((c) => c.startsWith('codicon-')).join(' '),
+          el.getAttribute('aria-label') ?? el.getAttribute('title'),
+          el.getAttribute('aria-checked'),
+        ]),
+        rows: [...widget.querySelectorAll('.monaco-list-row')]
+          .filter((row) => {
+            const list = widget.querySelector('.quick-input-list .monaco-list');
+            if (!list) return false;
+            const r = row.getBoundingClientRect();
+            const l = list.getBoundingClientRect();
+            return r.bottom > l.top && r.top < l.bottom;
+          })
+          .map((row) => [
+            row.getAttribute('aria-label'),
+            row.classList.contains('focused'),
+            row.classList.contains('selected'),
+            (() => {
+              const el = row.querySelector('.quick-input-list-separator');
+              return el && visible(el) ? el.textContent.trim() : '';
+            })(),
+            [...row.querySelectorAll('.codicon')]
+              .map((el) => el.className.split(/\s+/)
+                .filter((c) => c.startsWith('codicon-')).join(' ')).join(' ')
+              + (row.querySelector('.monaco-icon-label.strikethrough')
+                ? ' strikethrough' : ''),
+            [...row.querySelectorAll('.monaco-highlighted-label .highlight')]
+              .map((el) => el.textContent).join('|'),
+            row.querySelector('.quick-input-list-entry')
+              ?.getAttribute('data-quick-input-id') ?? '',
+            row.querySelector('.monaco-keybinding-key')
+              ? row.querySelector('.monaco-keybinding')
+                ?.getAttribute('aria-label') ?? '' : '',
+            !!row.querySelector(
+              '.quick-input-list-entry-action-bar .action-label'),
+          ]),
+      } : null,
+      decorations: decorationsOf(model),
+      trace: [...trace],
+    };
+  };
+</script>

@@ -1,0 +1,136 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Find conformance page</title>
+<div id="monaco" style="width:600px;height:300px"></div>
+<div id="rustaco" style="width:600px;height:300px"></div>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script type="module">
+  // Milestone 7 find/replace gates: Monaco and Rustaco on one page
+  // (find-run.cjs). The snapshot compares the widget DOM (structure,
+  // classes, ARIA, input values and focus), the matches count, the model
+  // value, the selections, the find decorations and the event trace after
+  // scripted steps.
+  import { ready, monaco as rustaco } from '../../web/rustaco.js';
+  const loaded = new Promise((resolve) => {
+    require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+    require(['vs/editor/editor.main'], () => resolve(window.monaco));
+  });
+  const editors = {};
+  let trace = [];
+  window.ready = Promise.all([ready(), loaded]);
+  window.open = async (side, c) => {
+    const [, monaco] = await window.ready;
+    editors[side]?.dispose();
+    editors[side] = null;
+    const api = side === 'monaco' ? monaco : rustaco;
+    const extra = side === 'monaco'
+      ? { editContext: false, quickSuggestions: false, wordBasedSuggestions: 'off', suggestOnTriggerCharacters: false, pasteAs: { enabled: false }, minimap: { enabled: false } }
+      : { minimap: { enabled: false } };
+    const editor = api.editor.create(document.getElementById(side), {
+      value: c.value, language: c.language ?? 'plaintext',
+      fontFamily: 'monospace', fontSize: 14, lineHeight: 20,
+      theme: c.theme ?? 'vs-dark', ...extra, ...c.options,
+    });
+    editors[side] = editor;
+    if (c.selections) editor.setSelections(c.selections.map(([al, ac, pl, pc]) => new api.Selection(al, ac, pl, pc)));
+    trace = [];
+    editor.onDidChangeModelContent((e) => trace.push(`content:${e.changes.map((ch) => `${ch.range.startLineNumber},${ch.range.startColumn}-${ch.range.endLineNumber},${ch.range.endColumn}=${JSON.stringify(ch.text)}`).join(';')}`));
+    editor.onDidChangeCursorSelection((e) => trace.push(`selection:${e.source}:${e.reason}`));
+    editor.focus();
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    trace = [];
+  };
+  window.editor = (side) => editors[side];
+  window.clearTrace = () => { trace = []; };
+  window.snapshot = (side) => {
+    const root = document.getElementById(side);
+    const editor = editors[side];
+    const widget = root.querySelector('.find-widget');
+    const optionsWidget = root.querySelector('.findOptionsWidget');
+    const describe = (el) => el ? {
+      class: el.className.split(/\s+/).filter(Boolean).sort().join(' '),
+      ariaLabel: el.getAttribute('aria-label'),
+      ariaChecked: el.getAttribute('aria-checked'),
+      ariaDisabled: el.getAttribute('aria-disabled'),
+      ariaExpanded: el.getAttribute('aria-expanded'),
+      tabindex: el.getAttribute('tabindex'),
+      role: el.getAttribute('role'),
+    } : null;
+    const input = (sel) => {
+      const el = widget?.querySelector(sel);
+      if (!el) return null;
+      return {
+        value: el.value,
+        placeholder: el.placeholder,
+        disabled: el.disabled,
+        ariaLabel: el.getAttribute('aria-label'),
+        ariaInvalid: el.getAttribute('aria-invalid'),
+        selection: [el.selectionStart, el.selectionEnd],
+        focused: document.activeElement === el,
+        class: el.className,
+      };
+    };
+    const findInput = widget?.querySelector('.find-part textarea');
+    const replaceInput = widget?.querySelector('.replace-part textarea');
+    const toggles = widget ? [...widget.querySelectorAll('.monaco-custom-toggle')].map(describe) : [];
+    const buttons = widget ? [...widget.querySelectorAll('.button')].map(describe) : [];
+    const model = editor.getModel();
+    const decorations = model ? model.getAllDecorations()
+      .filter((d) => /find|rangeHighlight/.test(d.options.description || d.options.className || ''))
+      .map((d) => ({
+        range: [d.range.startLineNumber, d.range.startColumn, d.range.endLineNumber, d.range.endColumn],
+        description: d.options.description ?? null,
+        className: d.options.className ?? null,
+        inlineClassName: d.options.inlineClassName ?? null,
+        isWholeLine: !!d.options.isWholeLine,
+        stickiness: d.options.stickiness ?? null,
+        zIndex: d.options.zIndex ?? null,
+        showIfCollapsed: !!d.options.showIfCollapsed,
+        overview: d.options.overviewRuler ? {
+          color: d.options.overviewRuler.color?.id ?? d.options.overviewRuler.color ?? null,
+          lane: d.options.overviewRuler.position ?? null,
+        } : null,
+        minimap: d.options.minimap ? {
+          color: d.options.minimap.color?.id ?? d.options.minimap.color ?? null,
+          position: d.options.minimap.position ?? null,
+        } : null,
+      }))
+      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))) : [];
+    const active = document.activeElement;
+    let focus = 'other';
+    if (active === findInput) focus = 'findInput';
+    else if (active === replaceInput) focus = 'replaceInput';
+    else if (editor.hasTextFocus()) focus = 'editor';
+    else if (widget?.contains(active)) focus = `widget:${active.getAttribute('aria-label')}`;
+    const message = root.querySelector('.monaco-inputbox-message')
+      ?? (side === 'monaco' ? document.querySelector('.context-view .monaco-inputbox-message') : null);
+    return {
+      widget: widget ? {
+        class: widget.className.split(/\s+/).filter(Boolean).sort().join(' '),
+        ariaHidden: widget.getAttribute('aria-hidden'),
+        ariaLabel: widget.getAttribute('aria-label'),
+        role: widget.getAttribute('role'),
+        width: Math.round(widget.getBoundingClientRect().width),
+        height: Math.round(widget.getBoundingClientRect().height),
+      } : null,
+      optionsWidget: optionsWidget ? {
+        class: optionsWidget.className,
+        display: getComputedStyle(optionsWidget).display,
+        toggles: [...optionsWidget.querySelectorAll('.monaco-custom-toggle')].map(describe),
+      } : null,
+      findInput: input('.find-part textarea'),
+      replaceInput: input('.replace-part textarea'),
+      toggles,
+      buttons,
+      matchesCount: widget?.querySelector('.matchesCount')?.textContent ?? null,
+      matchesTitle: widget?.querySelector('.matchesCount')?.getAttribute('title') ?? null,
+      validation: findInput?.getAttribute('aria-invalid') === 'true'
+        ? (message?.textContent ?? null) : null,
+      focus,
+      value: editor.getValue(),
+      sels: editor.getSelections()?.map((s) => [s.selectionStartLineNumber, s.selectionStartColumn, s.positionLineNumber, s.positionColumn]) ?? null,
+      decorations,
+      trace: [...trace],
+    };
+  };
+</script>

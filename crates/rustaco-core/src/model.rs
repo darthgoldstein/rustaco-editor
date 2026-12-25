@@ -223,6 +223,10 @@ pub struct TextModel {
     /// Monaco's `_attachedEditorCount`: how many editors show the model.
     attached_editor_count: usize,
     disposed: bool,
+    /// Monaco's buffer flag behind `mightContainUnusualLineTerminators`:
+    /// set when the built or inserted text contains U+2028/U+2029, and
+    /// cleared only by `removeUnusualLineTerminators`.
+    might_contain_unusual_line_terminators: bool,
     /// The model's language and cached line tokens.
     pub(crate) tokens: crate::model_tokens::ModelTokens,
     /// Which brackets the decorations show.
@@ -262,6 +266,9 @@ impl TextModel {
             decorations: Default::default(),
             attached_editor_count: 0,
             disposed: false,
+            might_contain_unusual_line_terminators: text
+                .iter()
+                .any(|&unit| unit == 0x2028 || unit == 0x2029),
             tokens: Default::default(),
             brackets: Default::default(),
             options: crate::model_options::ModelOptions::resolve(
@@ -326,6 +333,17 @@ impl TextModel {
 
     pub fn version_id(&self) -> u64 {
         self.version_id
+    }
+
+    /// Monaco's `mightContainUnusualLineTerminators`.
+    pub fn might_contain_unusual_line_terminators(&self) -> bool {
+        self.might_contain_unusual_line_terminators
+    }
+
+    /// The flag reset inside Monaco's `removeUnusualLineTerminators`;
+    /// the removal edits themselves go through `push_edit_operations`.
+    pub fn reset_unusual_line_terminators_flag(&mut self) {
+        self.might_contain_unusual_line_terminators = false;
     }
 
     /// Monaco's `getAlternativeVersionId()`.
@@ -718,6 +736,15 @@ impl TextModel {
         is_redoing: bool,
     ) -> Result<Applied, EditError> {
         let (ops, touching) = self.prepare_ops(edits)?;
+        if !self.might_contain_unusual_line_terminators
+            && ops.iter().any(|op| {
+                op.text
+                    .iter()
+                    .any(|&unit| unit == 0x2028 || unit == 0x2029)
+            })
+        {
+            self.might_contain_unusual_line_terminators = true;
+        }
         self.decorations.begin_batch();
         let ops = if may_reduce { self.reduce(ops) } else { ops };
         // Monaco's `applyEdits` notes, before the edit, the start line of each auto whitespace insertion.
@@ -1125,6 +1152,9 @@ impl TextModel {
         let full = Range::new(Position::new(1, 1), end);
         let range_length = self.offset_at(end);
         self.tree = PieceTree::from_text(&text);
+        self.might_contain_unusual_line_terminators = text
+            .iter()
+            .any(|&unit| unit == 0x2028 || unit == 0x2029);
         self.apply_default_eol(self.options.default_eol);
         self.decorations.clear();
         self.undo_stack.clear();

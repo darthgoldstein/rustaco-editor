@@ -109,7 +109,7 @@ impl Line {
         let list = list.filter(|l| !l.blank && !l.tokens.is_empty());
         let mut toks: Vec<Tok> = Vec::new();
         for t in list.map_or(&[][..], |l| &l.tokens) {
-            let meta = token_theme::metadata(&t.token_type);
+            let meta = t.meta();
             if let Some(last) = toks.last_mut() {
                 if last.meta == meta && last.language == t.language {
                     continue;

@@ -16,10 +16,11 @@ use std::ops::Range as IndexRange;
 use std::rc::Rc;
 
 use crate::model::{first_non_whitespace, ContentChange, TextModel};
-use crate::monarch::{request_language, LineState, MonarchError, Registry, Token};
+use crate::monarch::{bundled_registry, LineState, MonarchError, Registry, Token};
 use crate::position::{Position, Range};
 use crate::line_tokens::LineTokens;
-use crate::token_theme::{self, TokenTheme, BALANCED_BRACKETS_MASK, DEFAULT_METADATA};
+use crate::semantic_tokens::{self, SemanticSpan};
+use crate::token_theme::{TokenTheme, BALANCED_BRACKETS_MASK, DEFAULT_METADATA};
 
 /// `CHEAP_TOKENIZATION_LENGTH_LIMIT`.
 const CHEAP_LENGTH: usize = 2048;
@@ -81,7 +82,7 @@ impl LineTokenList {
     fn runs(&self) -> impl Iterator<Item = (usize, u32, &str)> {
         let mut last: Option<(u32, &str)> = None;
         self.tokens.iter().enumerate().filter_map(move |(i, t)| {
-            let mut meta = token_theme::metadata(&t.token_type);
+            let mut meta = t.meta();
             if self.balanced_at(i) {
                 meta |= BALANCED_BRACKETS_MASK;
             }
@@ -108,7 +109,9 @@ impl LineTokenList {
         let mut out: Vec<u32> = Vec::new();
         let mut last_metadata: Option<u32> = None;
         for (i, t) in self.tokens.iter().enumerate() {
-            let metadata = if self.balanced_at(i) {
+            let metadata = if let Some(metadata) = t.metadata {
+                metadata
+            } else if self.balanced_at(i) {
                 theme.match_token(reg.encode_language_id(&t.language), &t.token_type)
                     | BALANCED_BRACKETS_MASK
             } else {
@@ -178,6 +181,10 @@ pub(crate) struct ModelTokens {
     pub(crate) live: bool,
     /// The lines that each view shows (`AttachedViewHandler.lineRanges`), 1-based and with the last one.
     visible: BTreeMap<u32, (usize, usize)>,
+    /// Monaco's `SparseTokensStore`: the semantic tokens, sorted.
+    semantic: Vec<SemanticSpan>,
+    /// `SparseTokensStore.isComplete`: a document provider answered.
+    semantic_complete: bool,
 }
 
 impl Default for ModelTokens {
@@ -194,6 +201,8 @@ impl Default for ModelTokens {
             generation: 0,
             live: false,
             visible: BTreeMap::new(),
+            semantic: Vec::new(),
+            semantic_complete: false,
         }
     }
 }
@@ -206,10 +215,56 @@ impl ModelTokens {
 
     /// `todo_resetTokenization`: every line is to be tokenized again.
     pub(crate) fn flush(&mut self) {
+        self.flush_syntax();
+        self.semantic.clear();
+        self.semantic_complete = false;
+    }
+
+    /// The syntax tokens only: a tokenizer or theme change does not
+    /// drop the semantic tokens, which live in their own store.
+    pub(crate) fn flush_syntax(&mut self) {
         self.entries.clear();
         self.invalid.clear();
         self.has_tokens = false;
         self.epoch += 1;
+    }
+
+    /// `setSemanticTokens`: replace all semantic tokens.
+    pub(crate) fn set_semantic(&mut self, spans: Vec<SemanticSpan>, complete: bool) {
+        self.semantic = spans;
+        self.semantic_complete = complete;
+        self.epoch += 1;
+    }
+
+    /// `setPartialSemanticTokens`.
+    pub(crate) fn set_partial_semantic(&mut self, range: Range, spans: Vec<SemanticSpan>) {
+        semantic_tokens::set_partial(&mut self.semantic, range, spans);
+        self.epoch += 1;
+    }
+
+    pub(crate) fn has_complete_semantic(&self) -> bool {
+        self.semantic_complete
+    }
+
+    pub(crate) fn has_some_semantic(&self) -> bool {
+        !self.semantic.is_empty()
+    }
+
+    /// The semantic spans of one 1-based line.
+    fn semantic_line(&self, line: usize) -> &[SemanticSpan] {
+        let start = self.semantic.partition_point(|span| span.line < line);
+        let end = self.semantic.partition_point(|span| span.line <= line);
+        &self.semantic[start..end]
+    }
+
+    /// Merge the line's semantic spans over its classic tokens.
+    fn merged(&self, line: usize, classic: LineTokens) -> LineTokens {
+        let spans = self.semantic_line(line);
+        if spans.is_empty() {
+            classic
+        } else {
+            semantic_tokens::merge_line(&classic, spans)
+        }
     }
 
     /// `ContiguousTokensStore.hasTokens`, which stays when an edit takes the tokens.
@@ -235,6 +290,28 @@ impl ModelTokens {
         }
         self.background_complete = false;
         if self.entries.is_empty() {
+            // Semantic tokens still move with the text.
+            for change in changes {
+                let newline = u16::from(b'\n');
+                let eol_count = change.text.iter().filter(|&&u| u == newline).count();
+                let first_line_length = change
+                    .text
+                    .iter()
+                    .position(|&u| u == newline || u == u16::from(b'\r'))
+                    .unwrap_or(change.text.len());
+                let last_line_length = change
+                    .text
+                    .iter()
+                    .rposition(|&u| u == newline || u == u16::from(b'\r'))
+                    .map_or(change.text.len(), |index| change.text.len() - index - 1);
+                semantic_tokens::adjust_for_edit(
+                    &mut self.semantic,
+                    change.range,
+                    eol_count,
+                    first_line_length,
+                    last_line_length,
+                );
+            }
             return;
         }
         for change in changes {
@@ -245,6 +322,18 @@ impl ModelTokens {
                 .iter()
                 .position(|&u| u == newline || u == u16::from(b'\r'))
                 .unwrap_or(change.text.len());
+            let last_line_length = change
+                .text
+                .iter()
+                .rposition(|&u| u == newline || u == u16::from(b'\r'))
+                .map_or(change.text.len(), |index| change.text.len() - index - 1);
+            semantic_tokens::adjust_for_edit(
+                &mut self.semantic,
+                change.range,
+                eol_count,
+                first_line_length,
+                last_line_length,
+            );
             self.accept_edit(change.range, eol_count, first_line_length);
         }
     }
@@ -372,7 +461,7 @@ impl ModelTokens {
 fn looks_like(a: &Token, b: &Token) -> bool {
     a.language == b.language
         && (a.token_type == b.token_type
-            || token_theme::metadata(&a.token_type) == token_theme::metadata(&b.token_type))
+            || a.meta() == b.meta())
 }
 
 /// `ContiguousTokensEditing.delete`. `None` stays `None`, and a line whose text is all deleted has no tokens, which
@@ -411,6 +500,7 @@ fn delete(line: Option<Rc<LineTokenList>>, from: usize, to: usize) -> Option<Rc<
                 offset: last_end,
                 token_type: t.token_type.clone(),
                 language: t.language.clone(),
+                metadata: t.metadata,
             });
             last_end = new_end;
         }
@@ -453,6 +543,7 @@ fn append(
         offset: t.offset + line.len,
         token_type: t.token_type.clone(),
         language: t.language.clone(),
+        metadata: t.metadata,
     }));
     Some(Rc::new(LineTokenList {
         tokens,
@@ -507,7 +598,7 @@ impl TextModel {
         if self.tokens.language_id == language_id {
             return None;
         }
-        request_language(language_id);
+        bundled_registry().request_rich_language(language_id);
         self.tokens.flush();
         self.tokens.background_complete = false;
         let old = std::mem::replace(&mut self.tokens.language_id, language_id.to_string());
@@ -521,9 +612,21 @@ impl TextModel {
         Some(old)
     }
 
-    /// `todo_resetTokenization`: the tokens are dropped and made again, as when the theme changes.
+    /// A language configuration changed: the bracket pairs are made
+    /// again from the new configuration
+    /// (`handleLanguageConfigurationServiceChange`).
+    pub fn language_configuration_changed(&mut self) {
+        self.reset_bracket_tree();
+    }
+
+    /// `todo_resetTokenization`: the syntax tokens are dropped and
+    /// made again, as when the theme or the tokenizer changes. The
+    /// semantic tokens stay: they are another store.
     pub fn reset_tokenization(&mut self) {
-        self.reset_tokens();
+        self.tokens.flush_syntax();
+        if self.tokens.live {
+            self.refresh_visible_lines();
+        }
     }
 
     /// `todo_resetTokenization(false)` for a new text.
@@ -566,6 +669,7 @@ impl TextModel {
                 offset: 0,
                 token_type: String::new(),
                 language: self.tokens.language_id.clone(),
+                metadata: None,
             }],
         })
     }
@@ -586,10 +690,11 @@ impl TextModel {
         self.force_tokenization(reg, line)?;
         let len = self.line_max_column(line).map_or(0, |c| c - 1);
         let model_language = reg.encode_language_id(&self.tokens.language_id);
-        Ok(match self.tokens.current(line - 1) {
+        let classic = match self.tokens.current(line - 1) {
             Some(list) => list.encoded(reg, theme, model_language),
             None => LineTokens::default_for_language(len, model_language),
-        })
+        };
+        Ok(self.tokens.merged(line, classic))
     }
 
     /// The encoded tokens of a line as they are now, without forcing them, for drawing: a line that was never
@@ -602,10 +707,31 @@ impl TextModel {
     ) -> LineTokens {
         let len = self.line_max_column(line).map_or(0, |c| c - 1);
         let model_language = reg.encode_language_id(&self.tokens.language_id);
-        match self.tokens.current(line - 1) {
+        let classic = match self.tokens.current(line - 1) {
             Some(list) => list.encoded(reg, theme, model_language),
             None => LineTokens::default_for_language(len, model_language),
-        }
+        };
+        self.tokens.merged(line, classic)
+    }
+
+    /// `tokenization.setSemanticTokens`.
+    pub fn set_semantic_tokens(&mut self, spans: Vec<SemanticSpan>, complete: bool) {
+        self.tokens.set_semantic(spans, complete);
+    }
+
+    /// `tokenization.setPartialSemanticTokens`.
+    pub fn set_partial_semantic_tokens(&mut self, range: Range, spans: Vec<SemanticSpan>) {
+        self.tokens.set_partial_semantic(range, spans);
+    }
+
+    /// `tokenization.hasCompleteSemanticTokens`.
+    pub fn has_complete_semantic_tokens(&self) -> bool {
+        self.tokens.has_complete_semantic()
+    }
+
+    /// `tokenization.hasSomeSemanticTokens`.
+    pub fn has_some_semantic_tokens(&self) -> bool {
+        self.tokens.has_some_semantic()
     }
 
     /// `forceTokenization(line)`: tokenizes the invalid lines up to `line` (1-based).
@@ -616,7 +742,7 @@ impl TextModel {
     ) -> Result<(), MonarchError> {
         if self.tokens.generation != reg.generation() {
             self.tokens.generation = reg.generation();
-            self.tokens.flush();
+            self.tokens.flush_syntax();
         }
         self.tokens.ensure(self.line_count());
         if !self.tokens.has_tokenizer(reg)? {
@@ -790,7 +916,7 @@ impl TextModel {
         state: &LineState,
     ) -> (LineTokenList, LineState) {
         let language = &self.tokens.language_id;
-        match reg.tokenize_line(language, text, has_eol, state) {
+        match reg.tokenize_line_for_model(language, text, has_eol, state) {
             Ok((tokens, seams, end)) => {
                 let unbalanced = if reg.is_too_long(language, text.len()) {
                     (0..tokens.len()).collect()
@@ -816,6 +942,7 @@ impl TextModel {
                         offset: 0,
                         token_type: String::new(),
                         language: language.clone(),
+                        metadata: None,
                     }],
                     len: text.len(),
                     unbalanced: vec![0],
@@ -910,6 +1037,23 @@ impl TextModel {
                 .is_some_and(|c| c - 1 < CHEAP_LENGTH))
     }
 
+    /// `tokenizeIfCheap(line)`: force tokenization only when it is
+    /// cheap, as Monaco's suggest/inlay paths do; otherwise the
+    /// caller reads the line's current (possibly default) tokens.
+    pub fn tokenize_if_cheap(
+        &mut self,
+        reg: &Registry,
+        line: usize,
+    ) -> Result<(), MonarchError> {
+        if line == 0 || line > self.line_count() {
+            return Ok(());
+        }
+        if self.is_cheap_to_tokenize(reg, line)? {
+            self.force_tokenization(reg, line)?;
+        }
+        Ok(())
+    }
+
     /// The tokens of the line at `position` with `character` inserted there, or `None` when the model has no
     /// tokenizer (`getTokenTypeIfInsertingCharacter`, up to reading the token type).
     pub(crate) fn tokens_if_inserting(
@@ -933,6 +1077,7 @@ impl TextModel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::token_theme;
     use crate::model::Edit;
     use crate::monarch::bundled_registry;
 

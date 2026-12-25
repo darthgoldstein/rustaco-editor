@@ -1,0 +1,537 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Languages conformance page</title>
+<div id="monaco" style="position:absolute;top:0;left:0;width:800px;height:500px"></div>
+<div id="rustaco" style="position:absolute;top:0;left:0;width:800px;height:500px;display:none"></div>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script type="module">
+  // Milestone 7 language registration/configuration gate: the same
+  // scripted case runs against Monaco and Rustaco and the traces must
+  // match. Registration is global and permanent on both sides, so
+  // every case uses its own language ids.
+  import { ready, monaco as rustaco } from '../../web/rustaco.js';
+  const loaded = new Promise((resolve) => {
+    require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+    require(['vs/editor/editor.main'], () => resolve(window.monaco));
+  });
+  window.ready = Promise.all([ready(), loaded]);
+
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const tokens = (lines) => lines.map((line) => line.map((t) => [t.offset, t.type, t.language]));
+  const attempt = (fn) => {
+    try {
+      return fn();
+    } catch (error) {
+      return `throws: ${error.message}`;
+    }
+  };
+
+  /** Waits until a bundled tokenizer has loaded (Monaco loads them lazily). */
+  async function waitForTokens(api, text, languageId) {
+    for (let i = 0; i < 100; i++) {
+      const lines = api.editor.tokenize(text, languageId);
+      if (lines[0].some((t) => t.type)) return lines;
+      await sleep(50);
+    }
+    return api.editor.tokenize(text, languageId);
+  }
+
+  function makeEditor(side, api, model, options = {}) {
+    document.getElementById('monaco').style.display = side === 'monaco' ? '' : 'none';
+    document.getElementById('rustaco').style.display = side === 'rustaco' ? '' : 'none';
+    const editor = api.editor.create(document.getElementById(side), {
+      model,
+      fontFamily: 'monospace', fontSize: 14, lineHeight: 20,
+      theme: 'vs', minimap: { enabled: false },
+      wordBasedSuggestions: 'off',
+      ...(side === 'monaco' ? { editContext: false } : {}),
+      ...options,
+    });
+    editor.focus();
+    return editor;
+  }
+
+  const CASES = {
+    'getLanguages: bundled list and encoded ids': async (side, api) => {
+      const languages = api.languages.getLanguages();
+      const pick = (id) => languages.find((l) => l.id === id) ?? null;
+      return [
+        languages.length,
+        languages.slice(0, 4).map((l) => l.id),
+        languages.slice(-2).map((l) => l.id),
+        pick('plaintext'),
+        pick('json'),
+        pick('abap'),
+        ['plaintext', 'json', 'abap', 'css', 'html', 'javascript', 'typescript', 'nope-lang']
+          .map((id) => api.languages.getEncodedLanguageId(id)),
+        api.languages.IndentAction,
+      ];
+    },
+
+    'register: fields, detection, duplicate merge': async (side, api) => {
+      const trace = [];
+      const before = api.languages.getLanguages().length;
+      api.languages.register({
+        id: 'langa',
+        aliases: ['Lang A', 'la'],
+        extensions: ['.langa'],
+        filenames: ['Langafile'],
+        filenamePatterns: ['*.langa.conf'],
+        firstLine: '^#!.*langa',
+        mimetypes: ['text/x-langa'],
+        configuration: './langa.json',
+      });
+      const languages = api.languages.getLanguages();
+      trace.push(languages.length - before, languages[languages.length - 1]);
+      trace.push(api.languages.getEncodedLanguageId('langa') - 91);
+      const detect = (value, language, uri) => {
+        const model = api.editor.createModel(value, language, uri && api.Uri.parse(uri));
+        const id = model.getLanguageId();
+        model.dispose();
+        return id;
+      };
+      trace.push(detect('x', undefined, 'file:///src/main.langa'));
+      trace.push(detect('x', undefined, 'file:///src/Langafile'));
+      trace.push(detect('x', undefined, 'file:///src/app.langa.conf'));
+      trace.push(detect('#!/usr/bin/langa\nx', undefined, 'file:///src/script'));
+      trace.push(detect('x', 'text/x-langa', undefined));
+      trace.push(detect('x', 'Lang A', undefined));
+      trace.push(detect('x', 'langa', undefined));
+      // Registering the same id again appends and merges.
+      api.languages.register({ id: 'langa', extensions: ['.la2'] });
+      trace.push(api.languages.getLanguages().length - before);
+      trace.push(api.languages.getEncodedLanguageId('langa') - 91);
+      trace.push(detect('x', undefined, 'file:///src/main.la2'));
+      trace.push(detect('x', undefined, 'file:///src/main.langa'));
+      return trace;
+    },
+
+    'register: existing models re-evaluate': async (side, api) => {
+      const trace = [];
+      const byExtension = api.editor.createModel('x', undefined, api.Uri.parse('file:///a.langb'));
+      const byId = api.editor.createModel('x', 'langc');
+      const bySet = api.editor.createModel('x', 'plaintext');
+      api.editor.setModelLanguage(bySet, 'langd');
+      trace.push(byExtension.getLanguageId(), byId.getLanguageId(), bySet.getLanguageId());
+      for (const [name, model] of [['ext', byExtension], ['id', byId], ['set', bySet]]) {
+        model.onDidChangeLanguage((e) => trace.push(`${name} language ${e.oldLanguage}->${e.newLanguage} ${e.source}`));
+        model.onDidChangeLanguageConfiguration(() => trace.push(`${name} configuration`));
+      }
+      const sub = api.editor.onDidChangeModelLanguage((e) => trace.push(`modelLanguage ${e.oldLanguage}`));
+      api.languages.register({ id: 'langb', extensions: ['.langb'] });
+      trace.push(byExtension.getLanguageId());
+      api.languages.register({ id: 'langc' });
+      trace.push(byId.getLanguageId());
+      api.languages.register({ id: 'langd' });
+      trace.push(bySet.getLanguageId());
+      sub.dispose();
+      byExtension.dispose();
+      byId.dispose();
+      bySet.dispose();
+      return trace;
+    },
+
+    'onLanguage and onLanguageEncountered': async (side, api) => {
+      const trace = [];
+      api.languages.register({ id: 'lange' });
+      api.languages.onLanguageEncountered('lange', () => trace.push('encountered lange'));
+      api.languages.onLanguage('lange', () => trace.push('language lange'));
+      const model = api.editor.createModel('x', 'lange');
+      trace.push('created');
+      const model2 = api.editor.createModel('y', 'lange');
+      trace.push('created again');
+      api.languages.onLanguage('lange', () => trace.push('late language lange'));
+      api.languages.onLanguageEncountered('lange', () => trace.push('late encountered lange'));
+      await sleep(100);
+      trace.push('after wait');
+      model.dispose();
+      model2.dispose();
+      // Tokenizing does not encounter a language.
+      api.languages.onLanguageEncountered('python', () => trace.push('encountered python'));
+      api.languages.onLanguage('python', () => trace.push('language python'));
+      await waitForTokens(api, 'x = 1', 'python');
+      await sleep(100);
+      trace.push('tokenized python');
+      // An embedded language is encountered, not associated with a model.
+      api.languages.onLanguageEncountered('css', () => trace.push('encountered css'));
+      api.languages.onLanguage('css', () => trace.push('language css'));
+      await waitForTokens(api, '<style>a { color: red; }</style>', 'html');
+      await sleep(100);
+      trace.push('tokenized html');
+      return trace;
+    },
+
+    'score: selector varieties': async (side, api) => {
+      api.languages.register({ id: 'langf', extensions: ['.langf'] });
+      const uri = api.Uri.parse('file:///src/main.langf');
+      const selectors = [
+        'langf', '*', 'other', null, undefined, {},
+        { language: 'langf' }, { language: '*' }, { language: 'other' },
+        { scheme: 'file' }, { scheme: '*' }, { scheme: 'untitled' },
+        { language: 'langf', scheme: 'file' },
+        { language: 'langf', scheme: 'untitled' },
+        { pattern: '**/*.langf' }, { pattern: '*.langf' },
+        { pattern: '/src/*.langf' }, { pattern: '/src/main.langf' },
+        { pattern: { base: '/src', pattern: '*.langf' } },
+        { pattern: { base: '/other', pattern: '*.langf' } },
+        { pattern: { base: '/src/', pattern: 'main.*' } },
+        { language: 'langf', pattern: '**/*.other' },
+        [{ language: 'x' }, { scheme: '*' }],
+        [{ language: 'x' }, { language: 'langf' }],
+        { notebookType: 'jupyter' },
+        { language: 'langf', exclusive: true },
+        { language: 'langf', isBuiltin: true },
+      ];
+      return selectors.map((s) => api.languages.score(s, uri, 'langf'));
+    },
+
+    'provider selection: completion groups and exclusive': async (side, api) => {
+      const trace = [];
+      api.languages.register({ id: 'langg', extensions: ['.langg'] });
+      const item = (label) => ({ suggestions: [{ label, kind: 18, insertText: label }] });
+      const disposables = [
+        api.languages.registerCompletionItemProvider('*', {
+          provideCompletionItems: () => item('starItem'),
+        }),
+        api.languages.registerCompletionItemProvider('langg', {
+          provideCompletionItems: () => item('langItem'),
+        }),
+      ];
+      const model = api.editor.createModel('x', 'langg', api.Uri.parse('file:///a.langg'));
+      const editor = makeEditor(side, api, model);
+      const labels = async () => {
+        editor.trigger('test', 'editor.action.triggerSuggest');
+        await sleep(500);
+        const rows = [...document.getElementById(side)
+          .querySelectorAll('.suggest-widget .monaco-list-row')]
+          .map((row) => row.textContent.trim());
+        editor.trigger('test', 'hideSuggestWidget');
+        await sleep(100);
+        return rows;
+      };
+      trace.push(await labels());
+      disposables[1].dispose();
+      trace.push(await labels());
+      const exclusive = api.languages.registerCompletionItemProvider(
+        { language: 'langg', exclusive: true },
+        { provideCompletionItems: () => item('exclusiveItem') });
+      trace.push(await labels());
+      exclusive.dispose();
+      disposables[0].dispose();
+      editor.dispose();
+      model.dispose();
+      return trace;
+    },
+
+    'provider selection: hover order by score': async (side, api) => {
+      api.languages.register({ id: 'langh' });
+      const hover = (text) => ({
+        provideHover: () => ({ contents: [{ value: text }] }),
+      });
+      const disposables = [
+        api.languages.registerHoverProvider('*', hover('starHover')),
+        api.languages.registerHoverProvider('langh', hover('langHover')),
+        api.languages.registerHoverProvider({ scheme: 'file' }, hover('schemeHover')),
+        api.languages.registerHoverProvider({ pattern: '**/*.langh' }, hover('patternHover')),
+      ];
+      const model = api.editor.createModel('word', 'langh', api.Uri.parse('file:///a.langh'));
+      const editor = makeEditor(side, api, model);
+      editor.setPosition({ lineNumber: 1, column: 2 });
+      editor.trigger('test', 'editor.action.showHover');
+      await sleep(800);
+      const text = document.getElementById(side)
+        .querySelector('.monaco-hover:not(.hidden)')?.textContent.replace(/\s+/g, ' ').trim() ?? null;
+      for (const d of disposables) d.dispose();
+      editor.dispose();
+      model.dispose();
+      return [text];
+    },
+
+    'setLanguageConfiguration: custom language effects': async (side, api) => {
+      const trace = [];
+      api.languages.register({ id: 'langi', extensions: ['.langi'] });
+      api.languages.setMonarchTokensProvider('langi', {
+        tokenizer: { root: [[/[a-z]+/, 'identifier'], [/\s+/, 'white']] },
+      });
+      const configuration = api.languages.setLanguageConfiguration('langi', {
+        comments: { lineComment: '##' },
+        brackets: [['<', '>']],
+        autoClosingPairs: [{ open: '<', close: '>' }],
+        folding: { markers: { start: /^\s*##\s*region\b/, end: /^\s*##\s*endregion\b/ } },
+        wordPattern: /[a-z]+-[a-z]+/,
+        onEnterRules: [{
+          beforeText: /<$/,
+          action: { indentAction: api.languages.IndentAction.Indent },
+        }],
+      });
+      const model = api.editor.createModel('hello-world <x>', 'langi');
+      const editor = makeEditor(side, api, model);
+      editor.setPosition({ lineNumber: 1, column: 3 });
+      trace.push(model.getWordAtPosition({ lineNumber: 1, column: 3 })?.word ?? null);
+      editor.trigger('test', 'editor.action.commentLine');
+      await sleep(100);
+      trace.push(editor.getValue());
+      editor.trigger('test', 'editor.action.commentLine');
+      await sleep(100);
+      trace.push(editor.getValue());
+      // Bracket matching with the custom pair.
+      editor.setPosition({ lineNumber: 1, column: 13 });
+      editor.trigger('test', 'editor.action.jumpToBracket');
+      await sleep(100);
+      trace.push([editor.getPosition().lineNumber, editor.getPosition().column]);
+      // Auto-closing.
+      editor.setPosition({ lineNumber: 1, column: 16 });
+      document.execCommand('insertText', false, '<');
+      await sleep(100);
+      trace.push(editor.getValue(), editor.getPosition().column);
+      // On-enter indentation.
+      document.execCommand('insertText', false, '\n');
+      await sleep(100);
+      trace.push(editor.getValue());
+      editor.dispose();
+      model.dispose();
+      // Folding markers.
+      const foldingModel = api.editor.createModel(
+        '## region\na\nb\n## endregion\nc', 'langi');
+      const foldingEditor = makeEditor(side, api, foldingModel);
+      await sleep(600);
+      foldingEditor.trigger('test', 'editor.foldAll');
+      await sleep(600);
+      trace.push(foldingEditor.getVisibleRanges()
+        .map((r) => [r.startLineNumber, r.endLineNumber]));
+      foldingEditor.dispose();
+      foldingModel.dispose();
+      configuration.dispose();
+      return trace;
+    },
+
+    'setLanguageConfiguration: bundled priority and dispose': async (side, api) => {
+      const trace = [];
+      const early = api.languages.setLanguageConfiguration('rust', {
+        comments: { lineComment: '##' },
+      });
+      const model = api.editor.createModel('fn main() {}', 'rust');
+      const editor = makeEditor(side, api, model);
+      await sleep(1000);
+      editor.trigger('test', 'editor.action.commentLine');
+      await sleep(100);
+      trace.push(editor.getValue());
+      const late = api.languages.setLanguageConfiguration('rust', {
+        comments: { lineComment: '%%' },
+      });
+      editor.trigger('test', 'editor.action.commentLine');
+      await sleep(100);
+      trace.push(editor.getValue());
+      late.dispose();
+      editor.setValue('fn main() {}');
+      editor.trigger('test', 'editor.action.commentLine');
+      await sleep(100);
+      trace.push(editor.getValue());
+      early.dispose();
+      editor.dispose();
+      model.dispose();
+      return trace;
+    },
+
+    'unknown language errors': async (side, api) => {
+      const trace = [];
+      trace.push(attempt(() => api.languages.setLanguageConfiguration('nope-lang', {})));
+      trace.push(attempt(() => api.languages.setTokensProvider('nope-lang', {
+        getInitialState: () => ({ equals: () => true }),
+        tokenize: () => ({ tokens: [], endState: { equals: () => true } }),
+      })));
+      const monarch = attempt(() => api.languages.setMonarchTokensProvider('nope-lang', {
+        tokenizer: { root: [[/x/, 'keyword']] },
+      }));
+      trace.push(typeof monarch);
+      monarch?.dispose?.();
+      const factory = attempt(() => api.languages.registerTokensProviderFactory('nope-lang', {
+        create: () => null,
+      }));
+      trace.push(typeof factory);
+      factory?.dispose?.();
+      return trace;
+    },
+
+    'setMonarchTokensProvider: custom tokenization': async (side, api) => {
+      api.languages.register({ id: 'langj' });
+      const registration = api.languages.setMonarchTokensProvider('langj', {
+        keywords: ['if', 'else'],
+        tokenizer: {
+          root: [
+            [/[a-z]+/, { cases: { '@keywords': 'keyword', '@default': 'identifier' } }],
+            [/\d+/, 'number'],
+            [/\s+/, 'white'],
+            [/[{}]/, '@brackets'],
+          ],
+        },
+      });
+      const trace = [tokens(api.editor.tokenize('if x { 42 }', 'langj'))];
+      registration.dispose();
+      trace.push(tokens(api.editor.tokenize('if x { 42 }', 'langj')));
+      return trace;
+    },
+
+    'setTokensProvider: classic stateful provider': async (side, api) => {
+      api.languages.register({ id: 'langk' });
+      const registration = api.languages.setTokensProvider('langk', {
+        getInitialState: () => ({ comment: false, equals: (o) => o.comment === false, clone() { return this; } }),
+        tokenize(line, state) {
+          if (state.comment) {
+            return {
+              tokens: [{ startIndex: 0, scopes: 'comment' }],
+              endState: { comment: !line.includes('*/'), equals: (o) => o.comment === !line.includes('*/'), clone() { return this; } },
+            };
+          }
+          const at = line.indexOf('/*');
+          if (at >= 0) {
+            return {
+              tokens: [
+                { startIndex: 0, scopes: 'identifier' },
+                { startIndex: at, scopes: 'comment' },
+              ],
+              endState: { comment: true, equals: (o) => o.comment === true, clone() { return this; } },
+            };
+          }
+          return {
+            tokens: [{ startIndex: 5, scopes: 'keyword' }, { startIndex: 2, scopes: 'string' }],
+            endState: state,
+          };
+        },
+      });
+      const trace = [tokens(api.editor.tokenize('ab /* open\nstill\nclose */\nplain', 'langk'))];
+      registration.dispose();
+      trace.push(tokens(api.editor.tokenize('plain', 'langk')));
+      return trace;
+    },
+
+    'setTokensProvider: encoded provider': async (side, api) => {
+      api.languages.register({ id: 'langl' });
+      const languageId = api.languages.getEncodedLanguageId('langl');
+      const metadata = (foreground) => languageId | (1 << 8) | 1024 | (foreground << 14) | (2 << 23);
+      const state = { equals: () => true, clone: () => state };
+      const registration = api.languages.setTokensProvider('langl', {
+        getInitialState: () => state,
+        tokenizeEncoded: () => ({
+          tokens: new Uint32Array([0, metadata(5), 3, metadata(9)]),
+          endState: state,
+        }),
+      });
+      const trace = [];
+      trace.push(attempt(() => tokens(api.editor.tokenize('abcdef', 'langl'))));
+      trace.push(await api.editor.colorize('abcdef', 'langl', { tabSize: 4 }));
+      const model = api.editor.createModel('abcdef', 'langl');
+      await sleep(600);
+      trace.push(api.editor.colorizeModelLine(model, 1, 4));
+      model.dispose();
+      registration.dispose();
+      trace.push(await api.editor.colorize('abcdef', 'langl', { tabSize: 4 }));
+      return trace;
+    },
+
+    'factory: lazy creation and resolution': async (side, api) => {
+      const trace = [];
+      api.languages.register({ id: 'langm' });
+      let creates = 0;
+      const factory = api.languages.registerTokensProviderFactory('langm', {
+        create: () => {
+          creates++;
+          return {
+            tokenizer: { root: [[/[a-z]+/, 'keyword'], [/\s+/, 'white']] },
+          };
+        },
+      });
+      trace.push(creates);
+      trace.push(tokens(api.editor.tokenize('abc def', 'langm')));
+      trace.push(creates);
+      await sleep(100);
+      trace.push(tokens(api.editor.tokenize('abc def', 'langm')));
+      trace.push(creates);
+      factory.dispose();
+      trace.push(tokens(api.editor.tokenize('abc def', 'langm')));
+
+      api.languages.register({ id: 'langn' });
+      let modelCreates = 0;
+      const modelFactory = api.languages.registerTokensProviderFactory('langn', {
+        create: () => {
+          modelCreates++;
+          return null;
+        },
+      });
+      trace.push(modelCreates);
+      const model = api.editor.createModel('x', 'langn');
+      trace.push(modelCreates);
+      await sleep(100);
+      trace.push(tokens(api.editor.tokenize('x', 'langn')), modelCreates);
+      model.dispose();
+      modelFactory.dispose();
+
+      // A thenable provider goes through the factory path.
+      api.languages.register({ id: 'lango' });
+      const state = { equals: () => true, clone: () => state };
+      const thenable = api.languages.setTokensProvider('lango', Promise.resolve({
+        getInitialState: () => state,
+        tokenize: () => ({
+          tokens: [{ startIndex: 0, scopes: 'keyword' }],
+          endState: state,
+        }),
+      }));
+      trace.push(tokens(api.editor.tokenize('abc', 'lango')));
+      await sleep(100);
+      trace.push(tokens(api.editor.tokenize('abc', 'lango')));
+      thenable.dispose();
+      trace.push(tokens(api.editor.tokenize('abc', 'lango')));
+      return trace;
+    },
+
+    'setColorMap: token CSS override': async (side, api) => {
+      const trace = [];
+      await waitForTokens(api, 'const x = 1;', 'javascript');
+      const model = api.editor.createModel('const x = 1;', 'javascript');
+      const editor = makeEditor(side, api, model);
+      await sleep(600);
+      // Both sides share one document; Monaco's style element is
+      // the one carrying the codicon rules.
+      const mtkRules = () => {
+        const el = [...document.querySelectorAll('style.monaco-colors')]
+          .filter((candidate) => candidate.textContent.includes('.codicon-add')
+            === (side === 'monaco'))
+          .at(-1);
+        return [...(el?.textContent ?? '')
+          .matchAll(/\.mtk\d+ \{ color: [^}]+ \}/g)].map((m) => m[0]);
+      };
+      const colors = [null];
+      for (let i = 1; i <= 24; i++) colors.push(`#${i.toString(16).padStart(6, '0')}`);
+      api.languages.setColorMap(colors);
+      trace.push(mtkRules());
+      trace.push(await api.editor.colorize('const x = 1;', 'javascript', { tabSize: 4 }));
+      api.languages.setColorMap(null);
+      trace.push(mtkRules().slice(0, 4));
+      editor.dispose();
+      model.dispose();
+      return trace;
+    },
+
+    'setTokensProvider: overriding a bundled language': async (side, api) => {
+      await waitForTokens(api, 'var x = 1;', 'javascript');
+      const state = { equals: () => true, clone: () => state };
+      const registration = api.languages.setTokensProvider('javascript', {
+        getInitialState: () => state,
+        tokenize: () => ({
+          tokens: [{ startIndex: 0, scopes: 'keyword.custom' }],
+          endState: state,
+        }),
+      });
+      const trace = [tokens(api.editor.tokenize('var x = 1;', 'javascript'))];
+      registration.dispose();
+      trace.push(tokens(api.editor.tokenize('var x = 1;', 'javascript')));
+      return trace;
+    },
+  };
+
+  window.caseNames = Object.keys(CASES);
+  window.runCase = async (side, name) => {
+    const api = side === 'monaco' ? window.monaco : rustaco;
+    return CASES[name](side, api);
+  };
+</script>

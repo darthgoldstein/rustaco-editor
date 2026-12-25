@@ -102,6 +102,8 @@ pub struct DecorationOptions {
     pub after_content_class_name: Option<String>,
     pub margin_class_name: Option<String>,
     pub lines_decorations_class_name: Option<String>,
+    /// Monaco's `linesDecorationsTooltip`, as given (the shell escapes it for the attribute).
+    pub lines_decorations_tooltip: Option<String>,
     pub first_line_decoration_class_name: Option<String>,
     pub block_class_name: Option<String>,
     /// Monaco's `isWholeLine`, `showIfCollapsed`, `inlineClassNameAffectsLetterSpacing`, and `zIndex`.
@@ -153,6 +155,7 @@ impl Default for DecorationOptions {
             after_content_class_name: None,
             margin_class_name: None,
             lines_decorations_class_name: None,
+            lines_decorations_tooltip: None,
             first_line_decoration_class_name: None,
             block_class_name: None,
             is_whole_line: false,
@@ -189,6 +192,7 @@ impl DecorationOptions {
         self.first_line_decoration_class_name =
             clean_class_name(self.first_line_decoration_class_name);
         self.block_class_name = clean_class_name(self.block_class_name);
+        self.lines_decorations_tooltip = non_empty(self.lines_decorations_tooltip);
         self.hover_message = non_empty(self.hover_message);
         self.glyph_margin_hover_message = non_empty(self.glyph_margin_hover_message);
         self.line_number_hover_message = non_empty(self.line_number_hover_message);

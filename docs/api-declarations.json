@@ -124,7 +124,7 @@
    "path": "MarkdownStringTrustedOptions",
    "kind": "interface",
    "owner": 9,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "IKeyboardEvent",
@@ -405,7 +405,7 @@
    "path": "editor.ILinkOpener",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.registerLinkOpener",
@@ -1075,7 +1075,7 @@
    "path": "editor.IEditorCommentsOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.TextEditorCursorBlinkingStyle",
@@ -1099,19 +1099,19 @@
    "path": "editor.GoToLocationValues",
    "kind": "type",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IGotoLocationOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IEditorHoverOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IEditorMarkdownImagesOptions",
@@ -1153,19 +1153,19 @@
    "path": "editor.IEditorLightbulbOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IEditorStickyScrollOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IEditorInlayHintsOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IEditorMinimapOptions",
@@ -1183,7 +1183,7 @@
    "path": "editor.IEditorParameterHintOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.QuickSuggestionsValue",
@@ -1249,13 +1249,13 @@
    "path": "editor.IUnicodeHighlightOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IInlineSuggestOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.RequiredRecursive",
@@ -1285,7 +1285,7 @@
    "path": "editor.ISmartSelectOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.WrappingIndent",
@@ -1363,13 +1363,13 @@
    "path": "editor.IViewZone",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IViewZoneChangeAccessor",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.ContentWidgetPositionPreference",
@@ -1471,13 +1471,13 @@
    "path": "editor.IMouseTargetViewZoneData",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IMouseTargetViewZone",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IMouseTargetContentTextData",
@@ -1621,379 +1621,379 @@
    "path": "languages.EditDeltaInfo",
    "kind": "class",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.IRelativePattern",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.LanguageSelector",
    "kind": "type",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.LanguageFilter",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.register",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.getLanguages",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.getEncodedLanguageId",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.score",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.onLanguage",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.onLanguageEncountered",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.setLanguageConfiguration",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.IToken",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.ILineTokens",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.IEncodedLineTokens",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.TokensProviderFactory",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.TokensProvider",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.EncodedTokensProvider",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.setColorMap",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.registerTokensProviderFactory",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.setTokensProvider",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.setMonarchTokensProvider",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.registerReferenceProvider",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.registerRenameProvider",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.registerNewSymbolNameProvider",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.registerSignatureHelpProvider",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.registerHoverProvider",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.registerDocumentSymbolProvider",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.registerDocumentHighlightProvider",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.registerLinkedEditingRangeProvider",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.registerDefinitionProvider",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.registerImplementationProvider",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.registerTypeDefinitionProvider",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.registerCodeLensProvider",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.registerCodeActionProvider",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.registerDocumentFormattingEditProvider",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.registerDocumentRangeFormattingEditProvider",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.registerOnTypeFormattingEditProvider",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.registerLinkProvider",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.registerCompletionItemProvider",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.registerColorProvider",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.registerFoldingRangeProvider",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.registerDeclarationProvider",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.registerSelectionRangeProvider",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.registerDocumentSemanticTokensProvider",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.registerDocumentRangeSemanticTokensProvider",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.registerInlineCompletionsProvider",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.registerInlayHintsProvider",
    "kind": "function",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.CodeActionContext",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.CodeActionProvider",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.CodeActionProviderMetadata",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.LineCommentConfig",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.CommentRule",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.LanguageConfiguration",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.IndentationRule",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.FoldingMarkers",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.FoldingRules",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.OnEnterRule",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.IDocComment",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.CharacterPair",
    "kind": "type",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.IAutoClosingPair",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.IAutoClosingPairConditional",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.IndentAction",
    "kind": "enum",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.EnterAction",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.SyntaxNode",
@@ -2011,133 +2011,133 @@
    "path": "languages.IState",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.ProviderResult",
    "kind": "type",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.Hover",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.HoverProvider",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.HoverContext",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.HoverVerbosityRequest",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.HoverVerbosityAction",
    "kind": "enum",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.CompletionItemKind",
    "kind": "enum",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.CompletionItemLabel",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.CompletionItemTag",
    "kind": "enum",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.CompletionItemInsertTextRule",
    "kind": "enum",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.CompletionItemRanges",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.CompletionItem",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.CompletionList",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.PartialAcceptInfo",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.PartialAcceptTriggerKind",
    "kind": "enum",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.CompletionTriggerKind",
    "kind": "enum",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.CompletionContext",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.CompletionItemProvider",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.InlineCompletionTriggerKind",
    "kind": "enum",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.IInlineCompletionChangeHint",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.InlineCompletionContext",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.IInlineCompletionModelInfo",
@@ -2167,31 +2167,31 @@
    "path": "languages.SelectedSuggestionInfo",
    "kind": "class",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.InlineCompletion",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.InlineCompletionWarning",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.InlineCompletionHintStyle",
    "kind": "enum",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.IInlineCompletionHint",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.IconPath",
@@ -2203,121 +2203,121 @@
    "path": "languages.InlineCompletions",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.InlineCompletionCommand",
    "kind": "type",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.InlineCompletionProviderGroupId",
    "kind": "type",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.InlineCompletionsProvider",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.InlineCompletionsDisposeReason",
    "kind": "type",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.InlineCompletionEndOfLifeReasonKind",
    "kind": "enum",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.InlineCompletionEndOfLifeReason",
    "kind": "type",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.LifetimeSummary",
    "kind": "type",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.CodeAction",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.CodeActionTriggerType",
    "kind": "enum",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.CodeActionList",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.ParameterInformation",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.SignatureInformation",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.SignatureHelp",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.SignatureHelpResult",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.SignatureHelpTriggerKind",
    "kind": "enum",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.SignatureHelpContext",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.SignatureHelpProvider",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.DocumentHighlightKind",
    "kind": "enum",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.DocumentHighlight",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.MultiDocumentHighlight",
@@ -2329,295 +2329,295 @@
    "path": "languages.DocumentHighlightProvider",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.MultiDocumentHighlightProvider",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.LinkedEditingRangeProvider",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.LinkedEditingRanges",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.ReferenceContext",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.ReferenceProvider",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.Location",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.LocationLink",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.Definition",
    "kind": "type",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.DefinitionProvider",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.DeclarationProvider",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.ImplementationProvider",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.TypeDefinitionProvider",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.SymbolKind",
    "kind": "enum",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.SymbolTag",
    "kind": "enum",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.DocumentSymbol",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.DocumentSymbolProvider",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.TextEdit",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.FormattingOptions",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.DocumentFormattingEditProvider",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.DocumentRangeFormattingEditProvider",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.OnTypeFormattingEditProvider",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.ILink",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.ILinksList",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.LinkProvider",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.IColor",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.IColorPresentation",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.IColorInformation",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.DocumentColorProvider",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.SelectionRange",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.SelectionRangeProvider",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.FoldingContext",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.FoldingRangeProvider",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.FoldingRange",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.FoldingRangeKind",
    "kind": "class",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.WorkspaceEditMetadata",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.WorkspaceFileEditOptions",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.IWorkspaceFileEdit",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.IWorkspaceTextEdit",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.WorkspaceEdit",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.ICustomEdit",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.Rejection",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.RenameLocation",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.RenameProvider",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.NewSymbolNameTag",
    "kind": "enum",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.NewSymbolNameTriggerKind",
    "kind": "enum",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.NewSymbolName",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.NewSymbolNamesProvider",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.Command",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.CommentThreadRevealOptions",
@@ -2647,145 +2647,145 @@
    "path": "languages.CodeLens",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.CodeLensList",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.CodeLensProvider",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.InlayHintKind",
    "kind": "enum",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.InlayHintLabelPart",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.InlayHint",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.InlayHintList",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.InlayHintsProvider",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.SemanticTokensLegend",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.SemanticTokens",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.SemanticTokensEdit",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.SemanticTokensEdits",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.DocumentSemanticTokensProvider",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.DocumentRangeSemanticTokensProvider",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.ILanguageExtensionPoint",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.IMonarchLanguage",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.IShortMonarchLanguageRule1",
    "kind": "type",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.IShortMonarchLanguageRule2",
    "kind": "type",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.IExpandedMonarchLanguageRule",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.IMonarchLanguageRule",
    "kind": "type",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.IShortMonarchLanguageAction",
    "kind": "type",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.IExpandedMonarchLanguageAction",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.IMonarchLanguageAction",
    "kind": "type",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.IMonarchLanguageBracket",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "worker",
@@ -2815,25 +2815,25 @@
    "path": "languages.css",
    "kind": "const",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.html",
    "kind": "const",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.json",
    "kind": "const",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.typescript",
    "kind": "const",
    "owner": 7,
-   "status": "not ported"
+   "status": "ported"
   }
  ]
 }

@@ -33,8 +33,12 @@ export function heightBeyondLastLine(options, viewportHeight) {
 export function scrollTopToReveal(viewport, options, { ranges, type = RevealType.Simple, source = 'api', minimal = false }) {
   const { lineHeight } = options;
   const viewportEnd = viewport.top + viewport.height;
-  let start = (Math.min(...ranges.map((r) => r.startLineNumber)) - 1) * lineHeight;
-  let end = Math.max(...ranges.map((r) => r.endLineNumber)) * lineHeight;
+  // With view zones, a line's top is not `(line - 1) * lineHeight`;
+  // the shell passes the layout's `lineTop` for view lines.
+  const lineTop = options.lineTop
+    ?? ((line) => (line - 1) * lineHeight);
+  let start = lineTop(Math.min(...ranges.map((r) => r.startLineNumber)));
+  let end = lineTop(Math.max(...ranges.map((r) => r.endLineNumber))) + lineHeight;
 
   let above = 0;
   let below = 0;

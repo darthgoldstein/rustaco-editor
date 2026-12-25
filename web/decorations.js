@@ -134,6 +134,7 @@ export function coreOptions(options) {
     fontSize: options.affectsFont ? String(options.fontSize ?? 'inherit') : undefined,
     glyphMarginClassName: options.glyphMarginClassName,
     linesDecorationsClassName: options.linesDecorationsClassName,
+    linesDecorationsTooltip: options.linesDecorationsTooltip,
     lineNumberClassName: options.lineNumberClassName,
     firstLineDecorationClassName: options.firstLineDecorationClassName,
     marginClassName: options.marginClassName,

@@ -798,14 +798,12 @@ impl Line {
         };
         let look = |i: usize| {
             let t = &list.tokens[i];
-            (t.language.as_str(), &t.token_type)
+            (t.language.as_str(), &t.token_type, t.meta())
         };
-        let (language, token_type) = look(*index);
-        let meta = token_theme::metadata(token_type);
+        let (language, token_type, meta) = look(*index);
         while *index + 1 < list.tokens.len() {
             let next = look(*index + 1);
-            let same = next.0 == language
-                && (next.1 == token_type || token_theme::metadata(next.1) == meta);
+            let same = next.0 == language && (next.1 == token_type || next.2 == meta);
             if !same {
                 break;
             }

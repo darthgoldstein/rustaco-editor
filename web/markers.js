@@ -173,6 +173,16 @@ export class MarkerDecorations {
     this.#update(entry);
   }
 
+  /** The marker a decoration shows (`getMarker` of the service). */
+  getMarker(model, decorationId) {
+    const entry = this.#models.get(model.uri.toString());
+    if (!entry) return null;
+    for (const [marker, id] of entry.ids) {
+      if (id === decorationId) return marker;
+    }
+    return null;
+  }
+
   #removed(model) {
     const { uri } = model;
     const entry = this.#models.get(uri.toString());

@@ -1,6 +1,6 @@
 # Port plan: Monaco to Rust/WebAssembly, one-to-one
 
-Status: milestones 0 to 5 are done; milestone 6 (view and input) is implemented with the recorded gaps in its entry (section 7) and section 10. This document
+Status: milestones 0 to 5 are done; milestone 6 (view and input) is implemented with the recorded gaps in its entry (section 7) and section 10; milestone 7's contrib scope is complete except the explicitly ruled milestone 8/9 items listed in its entry (section 7) and section 10, with the per-feature gaps recorded there. This document
 defines what "one-to-one" means, which parts are ported and which are reused unchanged, and what gates each milestone.
 Anything that would be an approximation is either a gate that must
 close or a named decision for the owner.
@@ -138,6 +138,25 @@ seed and count (see the head of each file).
 | `action-run.cjs` | the editor actions of the milestone 3 contributions | 1881 of 1881 cases |
 | `input-run.cjs` | real keyboard, input-method and clipboard events in the browser layer | 19 of 19 cases |
 | `search-run.cjs` | find in a model | 1402 of 1402 operations |
+| `find-run.cjs` | find and replace widget: DOM snapshot, decorations, selections, event trace after scripted steps | 36 of 36 cases |
+| `folding-run.cjs` | folding: visible lines and line numbers, gutter controls, decorations, visible ranges, selections, event trace after scripted steps | 25 of 25 cases |
+| `suggest-run.cjs` | suggest: widget DOM snapshot, details pane, status bar, selections/model after accept, provider and event trace after scripted steps | 47 of 47 cases |
+| `hover-run.cjs` | hover: widget DOM snapshot, rows and status bar, geometry, highlight decoration, focus, actions, provider/event trace after scripted steps | 35 of 35 cases |
+| `codeaction-run.cjs` | code actions: lightbulb, menu and message DOM snapshot, gutter/highlight decorations, focus, actions, lightbulb option, provider/event trace after scripted steps | 34 of 34 cases |
+| `rename-run.cjs` | rename: input widget, candidate list and message DOM snapshot, word/linked highlight decorations, focus, actions, options, provider/event trace after scripted steps | 43 of 43 cases |
+| `format-run.cjs` | formatting: document/range/on-type/on-paste providers, minimal edits, actions and provider/event trace after scripted steps | 61 of 61 cases |
+| `goto-run.cjs` | go to definition/declaration/type definition/implementation, references peek widget, document symbols quick outline, provider/event trace after scripted steps | 31 of 31 cases |
+| `quickaccess-run.cjs` | quick access: command palette, help, go to line/offset, go to symbol, prefix switching, indentation picks, find go-to-match, actions and supported state, provider/event trace after scripted steps | 29 of 29 cases |
+| `hints-run.cjs` | parameter hints, inlay hints and code lens: widget DOM snapshot, decorations, resolve and provider/event trace after scripted steps | 21 of 21 cases |
+| `links-run.cjs` | links: detection, decorations, hover, click gestures, opening and provider/event trace after scripted steps | 13 of 13 cases |
+| `color-run.cjs` | color picker: decorators, hover and standalone picker DOM snapshot, presentations and provider/event trace after scripted steps | 14 of 14 cases |
+| `semantic-run.cjs` | semantic tokens: provider selection, delta decoding, styling over Monarch tokens, edits and provider/event trace after scripted steps | 14 of 14 cases |
+| `inline-run.cjs` | inline completions: ghost text, accept/partial accept, toolbar, suggest augmentation and provider/event trace after scripted steps | 26 of 26 cases |
+| `misc-run.cjs` | comment, bracket matching, smart select, marker navigation and the other small contribs, compared after scripted steps | 14 of 14 cases |
+| `contrib2-run.cjs` | remaining contribs: floating menu, middle scroll, symbol icons, unusual line terminators, section headers, inline progress, view zones/ZoneWidget, sticky scroll, compared after scripted steps | 15 of 15 cases |
+| `gaps-run.cjs` | workspace edits, EditDeltaInfo, doc comments, language defaults and the other remaining-gap surfaces, compared by trace | 20 of 20 cases |
+| `languages-run.cjs` | language registration/configuration, selector scoring, custom tokens providers and factories, compared by trace | 16 of 16 cases |
+| `view-run.cjs` | view: DOM snapshot, pixel screenshot and event trace against the Monaco oracle | 12 of 12 snapshot/event-trace cases, pixel-exact 0 of 11 |
 | `snapshot-run.cjs` | snapshots and `getNearestChunk` | 614 of 614 steps |
 | `tokens-run.cjs` | `monaco.editor.tokenize` | 2024 of 2024 tokenizations |
 | `model-tokens-run.cjs` | the tokens of a model through edits | 29 of 29 steps |
@@ -507,8 +526,9 @@ divergences.
    with a DOM probe and `editor.remeasureFonts`; lines as `mtk` token spans with inline/line/glyph/lines
    decorations, line numbers (on, off, relative, interval) with active-line highlighting, current-line
    overlay, indent guides, selections and cursors (line, block, underline, line-thin; blink styles);
-   scrolling with a virtualised window, word wrap (on, bounded, wordWrapColumn), sticky-scroll line
-   numbers, and custom scrollbar sliders over a hidden native bar; keyboard commands and registered
+   scrolling with a virtualised window, word wrap (on, bounded, wordWrapColumn), sticky-scroll lines
+   with their text, generic view zones with reserved height, and custom scrollbar sliders over a
+   hidden native bar; keyboard commands and registered
    keybindings/commands/actions, mouse click/drag/double/triple-click, Alt-click multi-cursor, shift
    extend, margin line selection, context menu, wheel zoom; IME composition through the textarea,
    clipboard copy/cut/paste including `copyWithSyntaxHighlighting` HTML and `vscode-editor-data`
@@ -529,9 +549,10 @@ divergences.
    Known gaps, recorded: screenshots are not yet pixel-exact (0 of 11 in the view gate; the remaining
    difference is scrollbar/overview-ruler painting, current-line and selection colours that only the
    registered colour defaults would give, and text antialiasing); the minimap is a placeholder element
-   with no rendered content; sticky scroll shows line numbers only, not the sticky lines' text; view
-   zones are stored but not rendered, and content/overlay/glyph-margin widgets are positioned
-   approximately; the context menu is built by the JavaScript shell, not the Rust view, and several of
+   with no rendered content, so minimap section headers are computed as decorations but not drawn;
+   a view zone's `afterColumn` does not place it after a wrapped segment of its line, and
+   content/overlay/glyph-margin widgets are positioned approximately; the context menu is built by
+   the JavaScript shell, not the Rust view, and several of
    its actions belong to milestone 7; whitespace rendering marks whole whitespace segments with `mtkw`
    rather than Monaco's per-character rendering, and control characters are not rendered specially;
    wrapping breakpoints and the wrapping column are approximated from the measured character width
@@ -566,8 +587,587 @@ divergences.
    (worker tokenization not done), which is behind the typing-busy and sync scroll/handler costs
    above; and the pixel gate above (0 of 11 pixel-exact) is unchanged by these fixes.
 7. **Contrib features**, one at a time, in the order of their usage: find and replace, folding, suggest,
-   hover, code actions, rename, formatting, and the rest of `esm/vs/editor/contrib`. Gates: per-feature
+   hover, code actions, rename, formatting, go to definition/references/document symbols, and the
+   rest of `esm/vs/editor/contrib`. Gates: per-feature
    cases and event traces identical.
+   Find and replace is landed: the state machine, search, decorations and replace semantics in
+   `crates/rustaco-core/src/find.rs` (a port of `findModel.js`, `findState.js`, `findDecorations.js` and
+   `replacePattern.js`, including the 19999-match limit, the overview-ruler approximation decorations,
+   regex capture substitution with case operations, preserve case, in-selection scoping, the large
+   replace-all path and the multi-cursor session overrides), the widget DOM in
+   `crates/rustaco-wasm/src/find_widget.rs` (Monaco's structure, classes and ARIA, with its CSS copied
+   verbatim), and the controller glue in `web/rustaco.js` (actions and keybindings with Monaco's ids,
+   seeding, history, persisted toggles, the find-options flash, go-to-match). `find-run.cjs` compares
+   36 scripted cases against Monaco step by step: widget DOM, inputs and focus, toggles and buttons,
+   matches count, model value, selections, find decorations and the event trace. Recorded gaps:
+   codicon glyphs are not drawn (the font is milestone 8; the classes match); the overview ruler is
+   not painted (milestone 6 gap), although the decorations carry Monaco's overview and minimap
+   options; `globalFindClipboard` (macOS) is not read; the
+   go-to-match runs over the quick-input service's input box (see quick access below); research is
+   synchronous where Monaco delays it for models too large for syncing, and
+   replace-all has no too-large-for-heap warning; the accessibility help dialog and screen-reader labels
+   beyond the matches-count alert are not ported; narrow-editor responsive classes and the sash are
+   implemented but not oracle-verified, and pixel parity of the widget is not gated.
+   Folding is landed: the regions, hidden areas, decorations and action semantics in
+   `crates/rustaco-core/src/folding.rs` (a port of `foldingRanges.js`, `foldingModel.js`,
+   `indentRangeProvider.js`, `syntaxRangeProvider.js`, `foldingDecorations.js` and
+   `hiddenRangeModel.js`, including the sanitize-and-merge rules that keep collapsed and manual
+   ranges across recomputations, the marker and offSide indent provider, the region limit, and
+   Monaco's go-to-next-fold quirk at the last region), the controller glue in `web/rustaco.js`
+   (the debounced recomputation that folding actions wait for, `registerFoldingRangeProvider`
+   with selector matching and `FoldingRangeKind`, the actions and CtrlCmd+K chords with Monaco's
+   ids and labels, gutter and line-end mouse clicks, reveal-cursor unfolding, and the view-state
+   memento), and the hidden-line view mapping (rendering, scrolling, line numbers, reveal,
+   `getVisibleRanges`, mouse hit-testing and cursor movement skip hidden lines; the collapsed
+   ellipsis and gutter controls render with Monaco's classes and `folding.css` verbatim).
+   `folding-run.cjs` compares 25 scripted cases against Monaco step by step: visible lines and
+   line numbers, gutter controls, folding decorations, visible ranges and scroll, selections,
+   actions and the event trace, covering nested indent folding, markers, block comments, imports
+   by default, manual ranges, fold/unfold all/except/recursive/levels, go-to folds, edits inside
+   and around folds, cursor movement across hidden lines, the options off/always/never cases,
+   provider ranges and the keybindings. Recorded gaps: codicon glyphs are not drawn (the font is
+   milestone 8; the classes match); the minimap and overview ruler are not painted (milestone 6
+   gaps), although the decorations carry Monaco's minimap options; a superseded provider
+   collection is discarded rather than cancelled through the token; the chord handling covers the
+   folding chords only, with no chord timeout (the keybinding service is a milestone 6 gap);
+   wrap breakpoints keep their milestone 6 gap where they meet hidden lines; and pixel parity of
+   the gutter controls is not gated.
+   Suggest is landed: the fuzzy scoring, filtering, sorting and snippet expansion in
+   `crates/rustaco-core/src/suggest.rs` (a port of `filters.js` fuzzy scoring with the graceful
+   typo permutations, `completionModel.js` filtering with `filterText`/`sortText`, the snippet
+   comparator and preselect-in-top-score-group selection, the `wordDistance` locality bonus, the
+   word-based `$textualSuggest` word collection, and `snippetParser.js` tabstops, placeholders,
+   choices, variables and transforms), the widget DOM in
+   `crates/rustaco-wasm/src/suggest_widget.rs` (Monaco's list, icon label, status bar, details
+   overlay, sashes and scrollbars with `suggest.css` and `snippetSession.css` verbatim), and the
+   controller glue in `web/rustaco.js` (`registerCompletionItemProvider` with selector matching,
+   trigger characters, resolve, incomplete retriggering, quick suggestions by token type,
+   word-based suggestions in all modes, commit characters, accept on Enter/Tab/alternative,
+   insert/replace ranges, `additionalTextEdits`, tab completion with alternatives, selection
+   memory, the details toggle/focus and explain mode, and a snippet session with mirrored
+   placeholders, choices and variables). `suggest-run.cjs` compares 47 scripted cases against
+   Monaco step by step: widget classes, geometry, rows with highlights, icons, signatures,
+   details labels, focus and ARIA labels, the status bar, the details pane, the model value,
+   selections, actions and the provider/event trace, covering manual and trigger-character
+   triggering, quick suggestions on/off and in strings/comments, word-based on/off/matching
+   documents, preselect, sort/filter text, fuzzy order, page navigation, resolve, incomplete
+   retrigger, snippet tabstops/choices/mirrors, additional edits, insert/replace, commit
+   characters, accept-on-Enter modes, deprecated and kind filters, snippet suggestion ordering,
+   selection mode, tab completion, mouse accept, the empty and frozen states and filtering as
+   you type. Recorded gaps: codicon glyphs are not drawn (the font is milestone 8; the classes
+   match); markdown documentation is shown as plain text (the markdown renderer is milestone 8);
+   the locality bonus scans words with the default word definition rather than the language's
+   `wordPattern`; the overtyping capturer is not ported (`onlySnippets` tab completion needs no
+   special case standalone: Monaco's tab-completion precondition requires the config to equal
+   `on`, so it is inert there and here); inline-completion interaction is landed with inline
+   completions below; file/folder icon-theme classes, the generated list colour style and pixel parity
+   are not gated; widget size and selection memory persist only in memory; unknown snippet
+   variables expand to their default or empty text instead of becoming placeholders, nested
+   snippet merging is limited to the trivial-insert case, and comment/workspace/clipboard
+   variables are approximate; models too large for syncing are not excluded from word-based
+   suggestions; accessibility announcements beyond the ARIA labels and active descendant are not
+   ported.
+   Hover is landed: the option validation, anchor and line-decoration filtering, marker ordering,
+   hover positions, the operation timing (async providers at half the delay, the sync computation at
+   the full delay, the loading message at three times the delay) and a markdown subset (paragraphs,
+   headings, lists, blockquotes, fenced code, inline code/emphasis/links/images-as-alt-text, the
+   `isTrusted` command-link rules and the `supportHtml`/`supportThemeIcons` flags) in
+   `crates/rustaco-core/src/hover.rs`, the content and glyph widget DOM in
+   `crates/rustaco-wasm/src/hover_widget.rs` (Monaco's resizable node, sashes, rows, marker rows,
+   status bar, copy and verbosity buttons, with `hoverWidget.css`, `hover.css`,
+   `renderedMarkdown.css`, `severityIcon.css` and `standalone-tokens.css` verbatim), and the
+   controller glue in `web/rustaco.js` (`registerHoverProvider` with selector scoring and
+   later-registration-first ties, `HoverVerbosityAction`, the marker and decoration participants,
+   long-line warnings, sticky and hiding-delay mouse behaviour, `onKeyboardModifier`, the glyph
+   margin and line-number hovers, and the thirteen hover actions with Monaco's ids, labels and
+   keybindings, including CtrlCmd+K CtrlCmd+I, focus, scroll and verbosity). `hover-run.cjs`
+   compares 35 scripted cases against Monaco step by step: widget DOM, rows, text and geometry,
+   the highlight decoration, focus, actions, the validated hover option and the provider/event
+   trace, covering keyboard show/focus/scroll/escape, the chord, code blocks, the word-range
+   default, multiple/empty/throwing/async providers, selectors, decoration and marker hovers with
+   the status bar (including read-only validation filtering), mouse dwell, delay and loading
+   timing, disabled and keyboard-modifier modes, sticky and non-sticky movement, above/below
+   placement, glyph and line-number hovers, trusted command links, `supportHtml`, verbosity,
+   definition preview, option validation, typing/mouse-down dismissal and the copy button.
+   Recorded gaps: codicon glyphs are not drawn (the font is milestone 8; the classes match); the
+   markdown renderer is the subset above, not Monaco's pinned renderer (milestone 8): no tables,
+   nested lists, reference links, images/media, alert syntax, `baseUri`/`uris` resolution or
+   syntax-highlighted code spans, and `supportHtml` renders an allowlist of tags without the full
+   sanitizer; the inline-completion hover participant (the hints toolbar in the hover for
+   `showToolbar: 'onHover'`) is not ported; the accessible view
+   and screen-reader announcements beyond ARIA roles/labels and the copy status are not ported;
+   the widget is clipped to the editor (no `fixedOverflowWidgets`), its scrollbar is the native
+   content scroll rather than Monaco's custom scrollbar DOM, sash resizing is basic, and pixel
+   parity is not gated beyond the geometry snapshots.
+   Code actions are landed: the hierarchical-kind filtering (include/exclude, source and
+   preferred-only, the notebook exclusion of auto triggers), the preferred/diagnostics/AI
+   comparator and nearby-quick-fix order, documentation choice, command-argument parsing, the
+   lightbulb oracle's whitespace rule, placement arithmetic and icon/title computation, menu
+   grouping, keybinding-label choice and auto-apply decisions in
+   `crates/rustaco-core/src/code_action.rs`; the lightbulb, action-widget menu and overlay
+   message DOM in `crates/rustaco-wasm/src/code_action_widget.rs` (Monaco's context view, list
+   rows, headers, action bar and ARIA, with `lightBulbWidget.css`, `actionWidget.css` and
+   `messageController.css` verbatim); and the controller glue in `web/rustaco.js`
+   (`registerCodeActionProvider` with selector scoring, provided-kinds filtering and
+   documentation, marker filtering, the 250ms oracle debounce, nearby quick fixes, the
+   manual-to-auto delay, the missed first auto set, resolve-then-edit-then-command applying
+   with workspace text edits across models, the seven commands with Monaco's ids, labels and
+   keybindings, Refactor/Source Action context-menu entries, and the marker hover's Quick Fix
+   and AI status actions). `codeaction-run.cjs` compares 34 scripted cases against Monaco step
+   by step: lightbulb/menu/message DOM and geometry, gutter and highlight decorations, focus,
+   actions, the validated lightbulb option and the provider/event trace, covering the
+   lightbulb's appearance, gutter form and click, menu grouping/filtering/keyboard/mouse,
+   applying edits and commands, lazy resolve, disabled actions and Show Disabled, source
+   actions, organize-imports/fix-all/auto-fix auto-apply, command arguments, provided-kinds
+   filtering, nearby quick fixes, the no-actions and disabled messages, the lightbulb
+   off/on/onCode options, sorting, documentation commands, read-only, the hover Quick Fix,
+   workspace edits across models, throwing/async providers, selection ranges, notebook
+   exclusion and the AI lightbulb. Recorded gaps: codicon glyphs are not drawn (the font is
+   milestone 8; the classes match); bulk-edit preview, file and custom workspace edits,
+   snippet text edits, version-id conflicts and edit metadata are not ported, and an edit
+   containing them is not applied; the `editor.codeActionWidget.showHeaders` and
+   `includeNearbyQuickFixes` configuration settings have no standalone surface, so headers
+   and nearby quick fixes are always on; the menu keybinding label covers the built-in
+   organize-imports binding, not user keybinding rules with command arguments; provider
+   the slow-provider progress indicator, accessibility announcements, telemetry and sounds,
+   and command-error notifications are not ported; the context menu remains the simplified
+   shell menu with Refactor/Source Action entries, not Monaco's menu widget; the TypeScript
+   fix-all diagnostics special case and the inline-chat AI argument mutation are not ported;
+   and pixel parity is not gated beyond the geometry snapshots.
+   Rename is landed, with the word highlighter and linked editing it depends on: the
+   resolve/provide skeleton iteration (provider order, rejection collection, the word
+   fallback), accept-cancels validation, input geometry, candidate filtering/focus/list
+   sizing, linked reference choice and mirror-edit trimming, highlight decoration options,
+   merge-from-all-providers, occurrence-query validation, highlight navigation and the
+   standalone bulk-edit plan (validation, grouping, totals) in
+   `crates/rustaco-core/src/rename.rs`; the rename input widget DOM in
+   `crates/rustaco-wasm/src/rename_widget.rs` (Monaco's `.rename-box` overflowing content
+   widget, input-with-button, candidate list and preview label, with `renameWidget.css`,
+   `linkedEditing.css` and `highlightDecorations.css` verbatim); and the controller glue in
+   `web/rustaco.js` (`registerRenameProvider` with `resolveRenameLocation` — Monaco 0.58 has
+   no `prepareRename` — and `provideRenameEdits`, rejection messages, new-symbol-name
+   candidates with the automatic/manual triggers, `registerDocumentHighlightProvider` with
+   the textual word fallback, `registerLinkedEditingRangeProvider`, workspace text edits
+   applied across models with per-model undo stops, and the rename/linked-editing/
+   word-highlight commands with Monaco's ids, labels, keybindings, preconditions and the
+   Rename Symbol context-menu entry). `rename-run.cjs` compares 43 scripted cases against
+   Monaco step by step: widget DOM and geometry, decorations (including Monaco's duplicated
+   word-highlight decorations), focus, actions, options and the provider/event trace,
+   covering accept across models with undo/redo, cancel, same-name/whitespace cancel, no
+   provider, selector mismatch and `*`, read-only, resolve rejection/custom range/no-word,
+   partial selection, resolve/provide iteration, provide rejection/throwing, async
+   providers, Ctrl+Enter, stale-version and file edits not applied, name candidates
+   (automatic, manual button, filtering, arrow navigation), word highlighting (textual,
+   provider kinds, null/empty providers, off/on, delay, from-all-providers merge, multi-file
+   second editor, F7/Shift+F7), linked editing (typing mirror, action without the option,
+   `renameOnType`, word-pattern clearing, ranges not at the cursor), the context menu with
+   and without a provider, trigger arguments, click-outside cancel and highlighting during
+   rename. Recorded gaps: codicon glyphs are not drawn (the font is milestone 8; the classes
+   match); there is no `rename.showPreview` editor option in 0.58 — preview is the
+   `editor.rename.enablePreview` configuration plus a bulk-edit preview handler, which the
+   standalone editor does not have, so Ctrl+Enter accepts like Enter and the preview label
+   never shows; provide/apply failure notifications are not shown (no notification widget);
+   the aria summary wording is assumed, not verified against a standalone surface; provider
+   the linked-editing debounce is a fixed 75ms against Monaco's adaptive 50-200ms; the
+   candidate list is not virtualised beyond the visible rows and `list_id` numbering is
+   approximate; multi-editor word-highlight state is simplified and the
+   too-large-for-tokenization exclusion is not ported; the slow-provider progress indicator,
+   telemetry and stats are not ported; command arguments `[uri, position]` only rename in
+   the attached model, as the standalone code-editor service does, and a trigger payload
+   array renames at the current position, as in Monaco; the context menu remains the
+   simplified shell menu with a conditional Rename Symbol entry; and pixel parity is not
+   gated beyond the geometry snapshots.
+   Formatting is landed: the provider ordering and selector scoring (language, scheme and pattern
+   scores, exclusive selectors, built-in de-prioritization, later registration first), the synthetic
+   document formatters built from range providers with extension-id de-duplication, the selection
+   ranges (an empty selection expands to its line), range merging, the intersecting-edits
+   merge-and-re-ask loop, the end-of-line edit plan, the format-on-type trigger and cancellation
+   rules, and the editor worker's `computeMoreMinimalEdits` over a port of `stringDiff` (Monaco's
+   Myers LCS diff, code-point sequences for surrogate pairs, the 100000-character diff limit,
+   adjacent-edit merging, no-op dropping and line-break normalization) in
+   `crates/rustaco-core/src/format.rs`; and the controller glue in `web/rustaco.js`
+   (`registerDocumentFormattingEditProvider`, `registerDocumentRangeFormattingEditProvider` and
+   `registerOnTypeFormattingEditProvider`, the Format Document/Selection actions with Monaco's ids,
+   labels, keybindings — Shift+Alt+F, CtrlCmd+Shift+I on Linux instead, CtrlCmd+K CtrlCmd+F — and
+   conditional context-menu entries, the old `editor.action.format` command, the standalone
+   first-ordered-formatter choice with no fallback when it returns nothing, editor-state
+   cancellation, `FormattingEdit` application with undo stops and marker movement, format on type
+   from the first provider's trigger characters only, and format on paste with Monaco's
+   disarmed-until-a-configuration/model/language/provider change after the contribution's idle or
+   first-interaction instantiation). `format-run.cjs` compares 61 scripted cases against Monaco
+   step by step: value, selections, undo state, model and formatting options, the actions with
+   their supported state, context-menu entries and the provider/event trace, covering document and
+   selection formatting, minimal edits and cursor preservation, multiple/star/exclusive/scheme/
+   pattern selectors, synthetic formatters, empty/null/throwing/async providers with cancellation,
+   intersecting edits, the ranges provider, read-only, `tabSize`/`indentSize`/`insertSpaces` and
+   detected indentation reaching the provider, end-of-line edits, format on type (trigger
+   characters, Enter, multiple cursors, cancellation by edits above, read-only) and format on
+   paste (armed, disarmed, document-provider-only, keyboard versus api paste). Recorded gaps: the
+   minimal-edits computation is synchronous on the main thread where Monaco's runs in the editor
+   worker with a 1000ms timeout that falls back to the raw edits, and a model too large for syncing
+   is approximated by its length; an end-of-line edit without a range and text, which makes
+   Monaco's worker throw and fall back after the timeout, is dropped; invalid provider edit ranges
+   are clamped without the surrogate-endpoint adjustment; selector pattern matching is a glob
+   subset (`**`, `*`, `?`, braces, brackets) and relative patterns are approximate; the internal
+   `_executeFormatDocumentProvider`/`_executeFormatRangeProvider`/`_executeFormatOnTypeProvider`
+   commands are not ported; the accessibility format signal, telemetry and log lines are not
+   ported (the standalone progress service shows nothing, which matches); the stable-scroll
+   restoration approximates Monaco's top-for-position arithmetic by the cursor's line delta; and
+   the context menu remains the simplified shell menu with conditional Format Document/Selection
+   entries.
+   Go to definition, references and document symbols are landed: the references model (sorting,
+   grouping, adjacent de-duplication, provider-first, nearest/reference-at/next/previous, the aria
+   messages and one-line previews), the navigation decision (message, alternative command, peek,
+   goto, gotoAndPeek) and no-result messages, the internal-scheme filter and compact-references
+   re-ask, the definition-link range and source preview, the outline model (provider groups,
+   single-group compaction, flattened symbols with container names) and the quick-outline picks
+   (fuzzy filtering, container queries, by-kind grouping and separators, deprecated symbols) in
+   `crates/rustaco-core/src/goto.rs`; the peek zone widget, quick-input widget and inline message
+   DOM in `crates/rustaco-wasm/src/goto_widget.rs` (Monaco's structure, classes and ARIA, with the
+   peek, zone-widget, tree, split-view, quick-input and definition-link CSS copied verbatim); and
+   the controller glue in `web/rustaco.js` (`registerDefinitionProvider`,
+   `registerDeclarationProvider`, `registerTypeDefinitionProvider`,
+   `registerImplementationProvider`, `registerReferenceProvider` and
+   `registerDocumentSymbolProvider` with selector scoring, `SymbolKind`/`SymbolTag`, the navigation
+   commands with Monaco's ids — none of them an editor action, as in Monaco, only
+   `editor.action.quickOutline` is — and keybindings F12, CtrlCmd+F12 (implementations when their
+   provider exists, definition otherwise, as on the web), Shift+F12, Alt+F12 with CtrlCmd+Shift+F10
+   on Linux, CtrlCmd+Shift+F12, CtrlCmd+Shift+O, the CtrlCmd+K chords, conditional context-menu
+   entries with the Peek submenu, editor-state cancellation, the standalone `openCodeEditor`
+   semantics for jumps — registered editor openers first, otherwise only the attached model opens
+   and another model is a no-op — the `gotoLocation` preferences with peek-less symbol navigation,
+   the peek widget with its reference tree (focus/selection separation, expand/collapse, Enter to
+   show, double-click to go, CtrlCmd+Enter to the side), preview editor with `reference-decoration`
+   decorations, F4/Shift+F4 and F12/Shift+F12 reference navigation, `peekWidgetDefaultFocus` and
+   `stablePeek`, the Ctrl/Cmd definition link with its hover preview and click gesture including
+   `definitionLinkOpensInPeek` and CtrlCmd+Alt to the side, the definition-preview hover, the quick
+   outline with enclosing-symbol activation and `rangeHighlight`, and sticky scroll's document-symbol
+   requests on attach, provider change and debounced content change, so provider traces match).
+   `goto-run.cjs` compares 31 scripted cases against Monaco step by step: model and selections,
+   actions and supported state, options, context-menu entries, peek and quick-outline DOM with rows,
+   aria labels, focus and preview lines/decorations, inline messages, definition-link spans and
+   decorations, and the provider/event trace, covering single and multiple results in every
+   preference, other-model jumps with and without an editor opener, compact references, the
+   alternative command, no provider and no result, cancellation, selector matching and disposal,
+   peek navigation and focus modes, the definition link, and quick-outline filtering, category mode
+   and acceptance. Recorded gaps: the preview is a full Rustaco editor rather than Monaco's embedded
+   widget, so its contributions and some options differ, and editing the preview does not track
+   reference ranges; the reference tree and quick-input list are not virtualised and have no
+   type-to-filter, drag-and-drop or accessibility announcements beyond the aria labels; the
+   breadcrumbs are not
+   ported; the generic `editor.action.goToLocations`/`peekLocations` commands take an
+   array payload where Monaco's `trigger` throws (the command service is not ported); the
+   screen-reader result alert, progress and notification services are not ported; codicon glyphs are
+   not drawn (the font is milestone 8; the classes match); the context menu remains the simplified
+   shell menu, with the Peek submenu approximated; and pixel parity is not gated.
+   Quick access is landed: the provider registry and prefix resolution, the help picks, go-to
+   line/offset parsing (line/column forms, negative and clipped values, visible-column conversion,
+   the zero-based offset toggle), the quick-pick filtering and sorting (`matchesFuzzy`,
+   `matchesWords`, icon-aware labels, separator attachment), the command palette picks (word
+   filter, tf-idf similar commands, MRU recently-used with its remove button, duplicate-label
+   descriptions), the indentation tab-size picks, find go-to-match indexing, list focus navigation
+   (looping, paging, separator sections) and keybinding labels in
+   `crates/rustaco-core/src/quick_access.rs`; the full quick-input widget DOM (title bar, header,
+   filter input with counts and validation message, progress, list rows with separators, keybinding
+   chips, item buttons and the input-box toggle) in `crates/rustaco-wasm/src/goto_widget.rs`; and
+   the controller glue in `web/rustaco.js` (the standalone providers — help as the default provider,
+   commands on `>`/F1, go to line/offset on `:`/`::`/CtrlCmd+G, go to symbol on `@`/`@:`/
+   CtrlCmd+Shift+O; no workspace-symbol provider is registered standalone — with prefix switching
+   by typing and by help accept, filter carry-over, background accept on RightArrow, cancel
+   restoring the view state, range-highlight decorations with the overview ruler, the
+   `editor.controller.quickInput` contribution, the indentation quick-pick actions
+   `indentUsingTabs`/`indentUsingSpaces`/`changeTabDisplaySize`, find go-to-match over the
+   input box, and the core line/word/multi-cursor actions the palette lists, registered with
+   Monaco's labels, keybindings and writable/visibility preconditions so `getSupportedActions`
+   matches). `quickaccess-run.cjs` compares 29 scripted cases against Monaco step by step: model
+   and selections, scroll, focus, model options, the quick-access actions, the full supported-action
+   list, quick-input DOM (value, selection, placeholder, aria labels, counts, message, input
+   buttons, visible rows with separators, icons, highlights, keybindings and item buttons),
+   range-highlight decorations and the provider/event trace, covering palette filtering, MRU and
+   removal, tf-idf similar commands, read-only supported state, help and `?` switching, go-to
+   line/offset forms and the zero-based toggle, background accept, cancel/restore, prefix
+   switching, outline enclosing/category/no-provider/no-match, hover and click, the indentation
+   picks, find go-to-match and blur. Recorded gaps: no can-select-many/check-all/OK/custom-button
+   or multi-step/back-button surface (no standalone provider uses them; the DOM structure is
+   present), no quick-navigate, attach or open-to-side item buttons, no separator-as-element
+   rendering, row hover tooltips are not shown, the widget cannot be dragged and its position is
+   not persisted, command errors have no dialog (the notification/dialog services are not ported),
+   paste-as/copy-with-syntax-highlighting/inspect-tokens/force-retokenize/debug-GPU actions are
+   registered but inert, command history and the zero-based toggle are per-editor in memory,
+   Korean alternate-character matching, full NFKD normalisation and the `Intl` collator are
+   approximated in the core, codicon glyphs are not drawn (milestone 8), the list is not
+   virtualised, and pixel parity is not gated.
+   Parameter hints, inlay hints and code lens are landed: the option validation, trigger-context
+   merging, active-signature navigation, parameter-label offsets and widget render plan (overloads,
+   before/active/after spans, documentation parts and the aria announcement), the inlay anchor,
+   visible-range expansion, layout, colours, fixed-length-while-typing lengths (including Monaco's
+   dropped leftover-length bug), decoration plan (label parts, whitespace padding, truncation to
+   `maximumLength`, padding and active-link styling) and hover parts, and the code-lens sort,
+   grouping, layout, children (links, spans, separators, `$(icon)` labels and the no-commands
+   span) in `crates/rustaco-core/src/hints.rs`; the parameter-hints and code-lens widget DOM in
+   `crates/rustaco-wasm/src/hints_widget.rs` (Monaco's structure, classes and ARIA, with the
+   parameter-hints and code-lens CSS copied verbatim) and injected-text rendering plus internal
+   code-lens zone heights in the Rust view; and the controller glue in `web/rustaco.js`
+   (`registerSignatureHelpProvider`, `registerInlayHintsProvider` and `registerCodeLensProvider`
+   with selector scoring, `SignatureHelpTriggerKind` and `InlayHintKind`,
+   `editor.action.triggerParameterHints` on CtrlCmd+Shift+Space with Escape/Up/Down navigation and
+   trigger/retrigger characters, the `parameterHints.enabled`/`cycle` options, inlay hints as real
+   injected-text decorations with dynamic CSS rules, pressed modes, resolve, tooltip hover,
+   modifier-click commands and locations, double-click text edits and the context menu, code-lens
+   groups above their lines with viewport resolve, click commands and
+   `codelens.showLensesInCurrentLine`, and the `inlayHints` and `codeLens`/`codeLensFontFamily`/
+   `codeLensFontSize` options). There is no `editor.action.showOrFocusHover` in Monaco 0.58.0; the
+   hover action remains `editor.action.showHover`. `hints-run.cjs` compares 21 scripted cases
+   against Monaco step by step (7 parameter, 7 inlay, 6 code lens, 1 combined): model and
+   selections, actions and supported state, options, widget DOM and geometry, inlay spans and
+   decorations, code-lens children, hover and menu contents, and the provider/event trace, covering
+   navigation, cycle off, retriggering, empty/throwing/async providers and disposal, kinds, padding,
+   maximum length, pressed modes, command/location clicks, resolve and text edits, separators,
+   icons, viewport resolve, the current-line picker, and options off. Recorded gaps: codicon
+   glyphs are not drawn (the font is milestone 8; the classes match); markdown documentation uses
+   the core subset renderer; dynamic CSS rules are not garbage-collected; code-lens
+   storage persistence and the notification service are not ported; the generic view-zone API
+   remains a milestone 6 gap, so code-lens zones are internal reserved height and scroll/reveal
+   arithmetic around them is approximate; the context menu and current-line picker are the
+   simplified shell menu, not Monaco's menu/quick-input widgets; inlay location navigation and
+   location hover contents are complete only for the attached model (another model falls back to a
+   direct jump); hover participant ordering is simplified; hidden-area handling in
+   `getVisibleRangesPlusViewportAboveBelow` is simplified; the internal
+   `_executeSignatureHelpProvider`/`_executeInlayHintProvider`/`_executeCodeLensProvider` commands
+   take an array payload where Monaco's `trigger` throws (the command service is not ported);
+   macOS WinCtrl+P/N parameter-hint navigation and a full context-key service are not ported; and
+   pixel parity is not gated.
+   Links are landed: the `LinksList._union` merge, `getHoverMessage` (tooltip, command and
+   follow-link labels, modifier keybinding text and markdown escaping), the click-link gesture
+   modifiers, the opener scheme decision, relative `file://./…` handling and the default link
+   provider's `LinkComputer` state machine (`http://`/`https://`/`file://` with Monaco's
+   termination classes) in `crates/rustaco-core/src/links.rs`, with `links.css` copied verbatim;
+   and the controller glue in `web/rustaco.js` (`registerLinkProvider` with selector scoring and
+   the worker-service default provider registered first, debounced recomputation,
+   `detected-link`/`detected-link-active` decorations with hover messages, the trigger-modifier
+   and middle-click gesture with `multiCursorModifier`/`mouseMiddleClickAction`, `resolveLink`,
+   opening through contributed link openers then externally, as a command, or in an editor with
+   `#L<line>,<column>` selection extraction, `editor.action.openLink`, the `editor.linkDetector`
+   contribution and the `links` option). `links-run.cjs` compares 13 scripted cases against
+   Monaco step by step: model and selections, options, the action and contribution, detected-link
+   decorations and spans, hover contents, and the provider/opener/command/`window.open` trace,
+   covering hover and ctrl-click, union overlap/touch with selector scoring, resolve and missing
+   targets, the option toggling, content-edit recomputation, provider disposal,
+   throwing/empty/null/async providers, link/editor openers and relative files, the `ctrlCmd`
+   trigger change, middle-click opening, built-in detection and internal schemes. Recorded gaps:
+   the notification service is not ported, so a failed open records its message instead of warning;
+   the internal `_executeLinkProvider` command takes an array payload where Monaco's `trigger`
+   throws (the command service is not ported); and pixel parity is not gated.
+   The color picker is landed: Monaco's `Color`/`RGBA`/`HSLA`/`HSVA` arithmetic and CSS
+   formatting, the default document color provider's detection (hex and `rgb`/`rgba`/`hsl`/`hsla`
+   in comma and CSS Level 4 space/slash forms, with Monaco's context and delimiter rules), its
+   rgb/hsl/hex presentations and the presentation guess in
+   `crates/rustaco-core/src/color_picker.rs`; the picker widget DOM (header presentation toggle
+   and original-color reset, saturation canvas and selection, opacity and hue strips, standalone
+   close/insert controls, pointer drags with unrounded paint positions) in
+   `crates/rustaco-wasm/src/color_widget.rs`, with `colorPicker.css` copied verbatim; and the
+   controller glue in `web/rustaco.js` (`registerColorProvider` with selector scoring and the
+   default provider's auto/always/never enablement, tracking and `colorDetector` decorator
+   decorations with dynamic CSS rules and the `colorDecorators`/`colorDecoratorsLimit`/
+   `colorDecoratorsActivatedOn`/`defaultColorDecorators` options, the hover participant with
+   click/hover/keyboard activation and flush-applies-edit, and the standalone color picker with
+   show-or-focus, insert/replace, hide and their actions). Monaco 0.58's picker has no text
+   inputs. `color-run.cjs` compares 14 scripted cases against Monaco step by step: model and
+   selections, options, actions and contributions, decorator decorations and spans, hover and
+   standalone picker DOM and geometry, focus, and the provider trace, covering default detection
+   varieties, custom-provider suppression and enablement toggling, empty/throwing providers, the
+   limit and decorators off/on, hover cycling and original reset, click/hover-only/click-only
+   activation, saturation/hue/opacity drags, custom presentations with additional edits,
+   standalone insert/replace/Enter/Escape, content-edit recomputation, provider disposal,
+   keyboard hover and selector matching. Recorded gaps: the adaptive provider debounce is
+   approximated by Monaco's default delay (1500ms); the deprecated per-language
+   `[languageId].colorDecorators.enable` setting is not ported; dynamic CSS rules are not
+   garbage-collected; the internal `_executeDocumentColorProvider`/
+   `_executeColorPresentationProvider` commands take an array payload where Monaco's `trigger`
+   throws (the command service is not ported); codicon glyphs are not drawn (the font is
+   milestone 8; the classes match); standalone picker width feedback differs by a few pixels
+   from Monaco's header-sizing relayout; and pixel parity is not gated beyond the geometry
+   snapshots.
+   Semantic tokens are landed: the delta decoding with invalid-length, overlapping and
+   unknown-type skipping, the standalone theme's token-style metadata (type and modifiers joined
+   and matched against the token theme, every style field used), the sparse merge over classic
+   encoded tokens, partial-range replacement and the document edits validation in
+   `crates/rustaco-core/src/semantic_tokens.rs`, with the spans stored in the model's token store
+   (`model_tokens.rs`) so the view, encoded line tokens and `colorizeModelLine` all see them and
+   content edits move them; and the controller glue in `web/rustaco.js`
+   (`registerDocumentSemanticTokensProvider` and `registerDocumentRangeSemanticTokensProvider`
+   with highest-score-group selection, one document watcher per model with last-result-id and
+   release handling, provider `onDidChange`, the viewport range contribution
+   `editor.contrib.viewportSemanticTokens`, `semanticHighlighting.enabled` with
+   `configuredByTheme` resolving to the standalone theme's always-false
+   `semanticHighlighting`, theme/setting/language/registry changes, and the
+   `_provide…SemanticTokens…` commands with DTO encoding). `semantic-run.cjs` compares 14
+   scripted cases against Monaco step by step: value and selections, the contribution, semantic
+   spans and classes, `colorizeModelLine`, and the provider/legend/release/command trace,
+   covering `configuredByTheme` toggling, custom theme rules for types and modifiers, invalid
+   tokens, provider groups and selector scoring, throwing/null/async providers, `onDidChange`,
+   content edits, valid/empty/invalid semantic token edits, range viewport and scroll, document
+   completeness suppressing range requests, theme and language changes, provider disposal,
+   selector mismatch and the provide commands with range fallback. Recorded gaps: pending content changes during a document request reschedule instead of adjusting the
+   incoming tokens area by area; edit adjustment of stored spans is the outline of
+   `SparseMultilineTokens.acceptEdit`, not its storage-level detail; the range-token command
+   cannot take its range through `trigger` (the command service is not ported); and pixel
+   parity is not gated beyond the span snapshots.
+   Inline completions (ghost text) are landed: the option validation, common-prefix removal,
+   edit augmentation, the bracket-aware LCS diff, ghost-text computation in the `prefix`,
+   `subword` and `subwordSmart` modes, visibility, partial-accept indices, indentation info and
+   the additional-lines view data in `crates/rustaco-core/src/inline_completions.rs`; the
+   additional-lines zone and hints toolbar DOM in
+   `crates/rustaco-wasm/src/inline_widget.rs`; and the controller glue in `web/rustaco.js`
+   (`registerInlineCompletionsProvider` with group suppression, `excludesGroupIds` and
+   `yieldsToGroupIds`, the 50ms debounce, request-satisfies reuse, taken-items filtering with
+   `empty`/`notTaken` disposal, automatic triggering on type/paste/delete/Tab/accept, explicit
+   trigger/next/previous/hide, Tab accept, partial accept word/line, snippet and additional-edit
+   acceptance, commands and shown commands, `handleItemDidShow`/partial-accept/rejection/
+   end-of-lifetime reporting, the `inlineSuggest` options including `showToolbar: 'always'` and
+   warnings, and the suggest-widget interaction: augmentation preview, selected-suggestion info,
+   `offWhenInlineCompletions` quick suggestions and `suppressSuggestions`).
+   `inline-run.cjs` compares 26 scripted cases against Monaco step by step: value and
+   selections, ghost decorations, additional lines, toolbar text, suggest visibility, the
+   validated options, actions, the contribution, and the provider trace (provide/shown/partial/
+   end-of-life/dispose/command), covering automatic and explicit triggering, cycling, multiline
+   ghost text, partial accept, subword/prefix modes, disabled/toolbar/font-family/warning,
+   command/additional edits/snippet, default range and invisible items, provider change,
+   selector/groups/yields-to, cursor-move stop, suggest augmentation, quick-suggestion waiting,
+   suppression, provider disposal and read-only, and inline edits (word/line/side-by-side/
+   collapsed rendering with the gutter indicator and menu, Tab jump-to when the edit is
+   elsewhere, hint-only and jump-to items, cross-file items not shown standalone,
+   `completeBracketPairs`, edits disabled, secondary-cursor ghost text and syntax-tokenised
+   ghost text; the edit plan — inner changes, word growth, view kind and Tab action — is
+   computed in `crates/rustaco-core/src/inline_completions.rs`, the DOM in the Rust view, with
+   Monaco's `inlineEdits/view.css` verbatim). The toolbar also shows for
+   `showToolbar: 'onHover'` through the hover participant. Recorded gaps: `fontFamily` applies
+   to the additional-lines widget but not the inline decoration; the accessible view,
+   snooze actions (no snooze command is registered standalone; the gutter menu's Snooze and
+   Settings entries are inert, as Monaco's are without a command service), provider
+   `modelInfo`/`providerOptions`/`setModelId`/`setProviderOption`, and
+   language-specific word definitions for partial accept are not ported; the end-of-lifetime
+   summary's performance-marker deltas and typing-interval fields are approximated, and its
+   edit-kind is computed from untrimmed text; codicon glyphs are not drawn
+   (the font is milestone 8; the classes match).
+   The remaining small contribs are landed as one batch: `comment` (toggle/add/remove line
+   comment and toggle block comment, with the block fallback when a language has no line
+   comment), `bracketMatching` (go to/select to/remove brackets and the match decorations),
+   `smartSelect` (expand/shrink with `registerSelectionRangeProvider`, the builtin word and
+   bracket providers, subwords and leading/trailing-whitespace trivia), `gotoError` (marker
+   navigation in file and across files, severity-ordered, with a marker widget),
+   `inPlaceReplace` (number navigation), `fontZoom` (the global `EditorZoom` level scaling
+   font size and line height), `toggleTabFocusMode`, `placeholderText`, `message` and
+   `readOnlyMessage` (the overlay message on attempted read-only edits), `longLinesHelper`,
+   `unicodeHighlighter` (invisible/ambiguous/non-basic-ASCII decorations), the
+   `editorState` snapshot used by in-place replace, and the snippet commands
+   (`jumpToNextSnippetPlaceholder`, `jumpToPrevSnippetPlaceholder`, `leaveSnippet`,
+   `acceptSnippet`; Monaco 0.58 has no `insertSnippet` editor command). The computations are
+   in `crates/rustaco-core/src/misc.rs`. `misc-run.cjs` compares 14 scripted cases against
+   Monaco step by step: value and selections, the actions and contributions, bracket-match
+   and unicode-highlight decoration counts, placeholder, message and marker widget text, and
+   the zoom/tab-focus/comments/smart-select/match-brackets options, the marker widget's
+   detail/aria-label/role/related links, and the unicode banner reserving layout height.
+   The marker widget is Monaco's peek-zone widget (severity header, "N of M problems",
+   message with source/code and related-information links, stale on content change, Escape
+   closes) with its DOM in the Rust view; the unicode banner reserves 26px above the first
+   line (`setBanner`) with `bannerController.css` verbatim, and its disable action is inert
+   standalone as Monaco's is. Recorded gaps: codicon glyphs
+   are not drawn (the font is milestone 8; the classes match).
+   The remaining contrib directories are landed or ruled: `floatingMenu`
+   (`editor.contrib.floatingToolbar`), `middleScroll` (`editor.contrib.middleScroll`,
+   `scrollOnMiddleClick` with Monaco's dot, direction attribute, threshold and frame scaling),
+   `symbolIcons` (the 33 registered `symbolIcon.*Foreground` colour defaults in every theme
+   scheme), `unusualLineTerminators` (the detector, the buffer flag, auto-removal, and the
+   standalone native-confirm prompt with Monaco's exact text and per-URI ignore state), and
+   `sectionHeaders` (the region/MARK computation in the core with Monaco's chunking, comment
+   filtering and decoration shape; the detector does not gate on `minimap.enabled`) are ported,
+   with their computations in `crates/rustaco-core/src/contrib2.rs`, their DOM in the Rust view,
+   and verbatim CSS through the generator. In standalone Monaco no action is registered into
+   `MenuId.EditorContent`, so the floating menu renders no DOM, matching Monaco exactly; the
+   generic non-empty toolbar DOM is simplified. `inlineProgress` has no standalone contribution:
+   its manager and widget are ported, but its only standalone callers are the document
+   paste/drop edit controllers, which are not ported, so nothing triggers it yet. Generic view
+   zones render for real (`changeViewZones`: reserved height, content and margin DOM, ordinal
+   order, hidden-area behaviour, callbacks, mouse targets, scroll/reveal arithmetic), the generic
+   ZoneWidget (arrow, frame, resizable sash, layout clamps) is ported, and the peek widget runs
+   on it, reserving height below its anchor. Sticky scroll renders the sticky lines' text with
+   Monaco's DOM and classes, scope selection from the outline, syntax-folding and indentation
+   models with Monaco's fallthrough and provider choice, partial last line, click-to-reveal,
+   folding-icon toggle, shift-hover end line, and the focused-line keyboard commands; the
+   Action2 sticky commands are not editor actions in standalone Monaco and triggering them is
+   inert, matching Monaco. `contrib2-run.cjs` compares 15 scripted cases against Monaco step by
+   step. Recorded gaps: minimap section-header rendering waits for the minimap; the sticky
+   context menu and modifier-click definition link on sticky text are not ported; a view zone's
+   `afterColumn` does not place it after a wrapped segment; the ZoneWidget position marker and
+   `setCssClass` are not ported, and its reveal is instant where Monaco's is smooth.
+   `diffEditorBreadcrumbs` and `structuralDiff` are ruled to milestone 8 with evidence: in a
+   normal standalone editor neither registers a contribution, action or DOM —
+   `diffEditorBreadcrumbs` only installs the breadcrumbs source factory the diff editor's
+   hide-unchanged-regions feature consumes, and `structuralDiff` only registers the internal
+   `_executeStructuralDiffProvider` command over diff/provider infrastructure — so both land
+   with the diff editor, and no fake contribution is registered for them here.
+   The language registration and configuration API is landed: `languages.register`,
+   `getLanguages`, `getEncodedLanguageId`, `score`, `onLanguage`, `onLanguageEncountered`,
+   `setLanguageConfiguration`, `setColorMap`, `registerTokensProviderFactory`,
+   `setTokensProvider` (classic and encoded) and `setMonarchTokensProvider`, with
+   `IndentAction`. The registry is the core's (`monarch.rs`: registration order and duplicate
+   merging, encoded ids, filename/filename-pattern/extension/first-line associations with
+   Monaco's priorities, configuration composition by priority and registration order with the
+   bundled configuration inserted on first encounter, basic/rich encounter tracking, tokenizer
+   and factory state), selector scoring and provider ordering are the core's
+   (`language_selector.rs`: language/scheme/glob-pattern scores including relative patterns,
+   exclusive selectors, built-in de-prioritization, later-registration ties), and every
+   provider registry (folding, suggest with group stopping and the word-based provider in the
+   score-5 group, hover, code actions, rename/highlight/linked-editing/selection ranges, go
+   to, hints, links, color, semantic tokens, inline completions, formatting) orders through
+   the one `LanguageFeatureRegistry` in `web/languages.js`. A model's language is a selection
+   (by id or by filepath/first-line guess) that re-evaluates when a language is registered, as
+   Monaco's does. `languages-run.cjs` compares 16 scripted cases against Monaco by trace:
+   the bundled list and encoded ids, registration fields and detection, model re-evaluation
+   events, encounter callbacks (including embedded), `score` values, provider selection by
+   score (completion groups, exclusive, hover order), configuration effects (comment toggle,
+   word pattern, bracket matching, auto-closing, on-enter indentation, folding markers) and
+   bundled-configuration priority/disposal, unknown-language errors, custom Monarch and
+   classic/encoded tokens providers, factory laziness and thenable providers, `setColorMap`,
+   and overriding a bundled tokenizer. The 44 declarations flipped to `ported` are the eleven
+   functions, `IndentAction`, and the interfaces/types whose shape is accepted and honoured
+   (selector, token/provider, configuration and Monarch types); `IDocComment` stays not
+   ported, as only the internal `__electricCharacterSupport` carries it and doc-comment
+   electric behaviour is not consumed. Recorded gaps: the bundled tokenizers and
+   configurations are synchronous where Monaco loads the basic languages lazily, so a first
+   `editor.tokenize` of a bundled language answers real tokens where Monaco answers one empty
+   token until the load lands (the configuration priority that laziness creates is reproduced);
+   a function-valued Monarch action (not in the public types) is refused rather than called;
+   an embedded language's encounter callback fires when the core's event queue is drained
+   after tokenization, not inside it, and a provider installed from it then resets the models;
+   notebook selectors never match (no notebook candidate in the standalone editor, as in
+   Monaco's standalone); relative-pattern matching assumes Linux path case rules;
+   `getLanguages` answers copies of the extension points, not the registered objects
+   themselves, so mutating one does not reach the registry.
+   Contrib-directory audit (final slice): all 60 directories of
+   `node_modules/monaco-editor/esm/vs/editor/contrib` are accounted for.
+   | Disposition | Count | Directories |
+   |---|---|---|
+   | Milestone 3 (cursors/edits/actions) | 10 | `anchorSelect`, `caretOperations`, `cursorUndo`, `indentation`, `insertFinalNewLine`, `lineSelection`, `linesOperations`, `multicursor`, `wordOperations`, `wordPartOperations` |
+   | Milestone 5 (tokenisation) | 1 | `tokenization` |
+   | Milestone 6 (view/input) | 3 | `clipboard`, `contextmenu`, `dnd` |
+   | Dropped by owner ruling (section 3) | 1 | `gpu` (the DOM renderer was chosen; the debug action is registered inert) |
+   | Milestone 7 landed | 42 | `bracketMatching`, `codeAction`, `codelens`, `colorPicker`, `comment`, `documentSymbols`, `editorState`, `find`, `floatingMenu`, `folding`, `fontZoom`, `format`, `gotoError`, `gotoSymbol`, `hover`, `inPlaceReplace`, `inlayHints`, `inlineCompletions`, `inlineProgress`, `linkedEditing`, `links`, `longLinesHelper`, `message`, `middleScroll`, `parameterHints`, `peekView`, `placeholderText`, `quickAccess`, `readOnlyMessage`, `rename`, `sectionHeaders`, `semanticTokens`, `smartSelect`, `snippet`, `stickyScroll`, `suggest`, `symbolIcons`, `toggleTabFocusMode`, `unicodeHighlighter`, `unusualLineTerminators`, `wordHighlighter`, `zoneWidget` |
+   | Ruled to milestone 8 with evidence | 3 | `diffEditorBreadcrumbs` and `structuralDiff` (neither registers a contribution, action or DOM in a normal standalone editor; both land with the diff editor, above), and `dropOrPasteInto` (its copy-paste/drop controllers are not ported: the `pasteAs`/`pasteAsText` actions are registered inert, the conformance pages disable `pasteAs`, and its post-edit widget is also the missing trigger path for `inlineProgress`, whose manager and widget are ported) |
+   `inlineProgress` is counted landed with that recorded gap: nothing standalone
+   triggers it until the `dropOrPasteInto` controllers land in milestone 8.
+   Milestone 7 conclusion: the milestone 7 scope is complete except the
+   explicitly ruled milestone 8/9 items: the three directories above, codicon
+   glyphs and the markdown renderer/sanitiser, the language workers (and the
+   `languages.css`/`html`/`json`/`typescript` getters behind them), the diff and
+   multi-diff editors, minimap rendering (including section-header rendering),
+   bulk-edit preview and file/custom workspace edits, and the command/keybinding,
+   notification and dialog services (milestone 8, with the pinned components);
+   and the 12 types-only/no-standalone-surface declarations of the 199 milestone 7
+   owns (187 ported; section 10) with the rest of the full API (298 of 465
+   declarations ported overall) in milestone 9. The per-feature recorded gaps in
+   this entry stand as named; they are not hidden by this conclusion.
 8. **Pinned components wired in.** Language workers, markdown, sanitising, diff engine, codicons. Gates:
    each runs unchanged and produces the same output in the Rustaco page as in Monaco.
 9. **Full API.** Every declaration in `editor.api.d.ts` covered; divergence register empty.
@@ -657,7 +1257,86 @@ viewport) belong to milestone 6, which owns the view model they need.
 Milestones 0 to 5 are done, apart from the gaps recorded in their entries above. Milestone 6, the view
 and its input, is implemented as recorded in its entry: the Rust DOM view with Monaco's CSS verbatim,
 the section 4 view gate at 12 of 12 snapshot/event-trace cases (pixel-exact 0 of 11, reported not
-enforced), and the existing conformance suites green. Next is milestone 7, the contrib features,
-starting with find and replace and folding; the milestone 6 gaps above (pixel parity, minimap
-rendering, sticky-scroll text, view zones, whitespace/control rendering) remain open against
-milestone 6 until closed.
+enforced), and the existing conformance suites green; its gaps above (pixel
+parity, minimap rendering, whitespace/control rendering) remain open
+against milestone 6 until closed. Sticky-scroll text and generic view zones, formerly recorded
+there, are landed with milestone 7's remaining contribs.
+
+Milestone 7's contrib features are landed, each with the recorded gaps in its entry above: find and
+replace, folding, suggest, hover, code actions, rename with linked editing and word highlighting,
+formatting, go to definition/declaration/type definition/implementation with references and document
+symbols, parameter hints, inlay hints, code lens, links, the color picker, semantic tokens, inline
+completions, the small contribs (comment, bracket matching, smart select, marker navigation,
+in-place replace, font zoom, tab-focus toggle, placeholder text, message and read-only message,
+long-lines helper and unicode highlighting), the remaining contribs (floating menu, middle
+scroll, symbol icons, unusual line terminators, section-header computation, inline progress,
+generic view zones and ZoneWidget with peek migrated onto it, and sticky-scroll text), and the
+language registration and configuration
+API with full selector scoring, the standalone bulk-edit service (workspace text edits applied
+exactly as Monaco's does, file and custom edits throwing `bad edit - only text edits are
+supported`, snippet edits literal, metadata and preview ignored for want of a preview handler),
+`EditDeltaInfo` and the end-of-lifetime summary, doc-comment electric pairs, multi-file word
+highlighting, and the `languages.css`/`html`/`json`/`typescript` namespace objects with their
+defaults (the workers behind them are milestone 8; the getters reject until then). The
+language-feature debounce service is ported with Monaco's standalone behaviour: the environment
+service reports `isBuilt: false`, so every feature gets the fixed `min * 1.5` delay and nothing
+adapts standalone. Of the 465 API declarations, 298 are now `ported` in
+`docs/api-declarations.json` (94 at the start of milestone 7); of the 199 milestone 7 owns, 187 are
+ported and 12 are not, each with an evidence-based ruling: the tree-sitter
+`SyntaxNode`/`QueryCapture` types (standalone's tree-sitter service supports no languages and
+throws for the parser class; types-only until the full API), the comment-thread types
+(`CommentThreadRevealOptions`, `CommentAuthorInformation`, `PendingCommentThread`,
+`PendingComment`; no comments contribution or `createCommentThread` surface standalone), the
+inline-completion model-info and provider-option types (`IInlineCompletionModelInfo`,
+`IInlineCompletionModel`, `IInlineCompletionProviderOption` and its value; the provider fields
+are accepted but nothing standalone consumes them outside the unported inline-edit gutter menu),
+`IconPath` (an alias of the milestone 6 `editor.ThemeIcon`, accepted as a warning icon but not
+rendered standalone), and `MultiDocumentHighlight` (the provider returns a map standalone; the
+shape is neither produced nor accepted).
+
+Milestone 7's scope is complete except the explicitly ruled milestone 8/9
+items. The contrib-directory audit in the milestone 7 entry accounts for all
+60 directories: 10 milestone 3, 1 milestone 5, 3 milestone 6, 1 dropped by
+owner ruling (`gpu`), 42 landed in milestone 7, and 3 ruled to milestone 8
+(`diffEditorBreadcrumbs`, `structuralDiff`, `dropOrPasteInto`, the last also
+being the missing `inlineProgress` trigger path). Also ruled to milestone 8:
+codicon glyphs, the markdown renderer and sanitiser, the language workers,
+the diff and multi-diff editors, minimap rendering including section-header
+rendering, bulk-edit preview and file/custom workspace edits, and the
+command/keybinding, notification and dialog services. Ruled to milestone 9:
+the 12 unported milestone 7 declarations above (all types-only or with no
+standalone surface; 187 of the 199 milestone 7 owns are ported, and 298 of
+465 declarations overall) and the rest of the full API. The per-feature gaps
+recorded in the milestone 7 entry stand as named there. Inline edits, the
+marker peek widget and the unicode banner's reserved layout height are
+landed; the suggest overtyping capturer (`$TM_SELECTED_TEXT` after
+overtyping a selection) is ported with them. Next is milestone 8, the pinned
+components (language workers, markdown, sanitising, the diff engine and
+codicons) with the diff editor.
+
+Performance at the milestone 7 close (`tests/bench/RESULTS.md`, 50,000-line
+JavaScript document, 3 reps, medians): the first run after the remaining
+contrib slices had regressed against the recorded milestone 7 numbers
+(initial 306.8ms, typing busy 43.9ms, scroll frames over 33ms 1, against
+Monaco 197.4ms, 15.5ms and 40) to initial 489.3ms, typing busy 139.7ms and
+119 such frames (Monaco 217.5ms, 16.0ms, 41), with sync `setScrollTop`
+38.8ms a step. Profiling found three main-thread scans Monaco does not do
+synchronously: sticky scroll rescanning the document's indentation regions
+on every scroll step and keystroke, quick suggest forcing tokenization to
+the cursor line instead of Monaco's `tokenizeIfCheap`, and word-based
+suggestions collecting every word of the document through the regex engine
+(Monaco computes them in its editor worker). The fixes are prefiltering and
+caching with no behaviour change beyond Monaco's own timing: indentation
+regions cached and refreshed when the folding recomputation settles,
+`tokenizeIfCheap` plus current tokens for suggest/inlay token types, a
+streaming word scan with a direct scanner for the default word pattern that
+stops at the 10000-word cap, section-header needle prefiltering without
+copying the text, and no view-zone sync (or margin layout read) when there
+are no zones. The rerun, on a more heavily loaded VM (Monaco's own initial
+render 370.7ms and typing busy 23.2ms in the same run, against 197.4ms and
+15.5ms recorded), measured initial 864.0ms, typing busy 124.9ms with the
+sync keydown+input handler back to 18.9ms, sync `setScrollTop` 10.9ms a
+step, and 20 scroll frames over 33ms against Monaco's 53. The remaining
+typing-busy gap is the asynchronous work Monaco offloads to workers
+(word-based suggestions, tokenization) plus the per-feature computations
+recorded above; the WASM module is 5,683,402 bytes.

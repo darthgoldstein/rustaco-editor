@@ -1,0 +1,134 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Folding conformance page</title>
+<div id="monaco" style="width:600px;height:300px"></div>
+<div id="rustaco" style="width:600px;height:300px"></div>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script type="module">
+  // Milestone 7 folding gates: Monaco and Rustaco on one page
+  // (folding-run.cjs). The snapshot compares the visible DOM lines and line
+  // numbers, the gutter folding controls, the collapsed ellipsis, the
+  // folding decorations, the visible ranges and scroll position, the model
+  // value, the selections, the folding actions and the event trace after
+  // scripted steps. Both sides wait out the 200ms folding debounce.
+  import { ready, monaco as rustaco } from '../../web/rustaco.js';
+  const loaded = new Promise((resolve) => {
+    require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+    require(['vs/editor/editor.main'], () => resolve(window.monaco));
+  });
+  const editors = {};
+  const disposables = {};
+  let trace = [];
+  window.ready = Promise.all([ready(), loaded]);
+  window.open = async (side, c) => {
+    const [, monaco] = await window.ready;
+    window.close(side);
+    const api = side === 'monaco' ? monaco : rustaco;
+    if (c.provider) {
+      disposables[side] = api.languages.registerFoldingRangeProvider(
+        c.provider.selector ?? (c.language ?? 'plaintext'), {
+          provideFoldingRanges: () => c.provider.ranges.map(([start, end, kind]) => ({
+            start, end,
+            kind: kind ? api.languages.FoldingRangeKind.fromValue(kind) : undefined,
+          })),
+        });
+    }
+    const extra = side === 'monaco'
+      ? { editContext: false, quickSuggestions: false, wordBasedSuggestions: 'off', suggestOnTriggerCharacters: false, pasteAs: { enabled: false }, minimap: { enabled: false } }
+      : { minimap: { enabled: false } };
+    const editor = api.editor.create(document.getElementById(side), {
+      value: c.value, language: c.language ?? 'plaintext',
+      fontFamily: 'monospace', fontSize: 14, lineHeight: 20,
+      theme: c.theme ?? 'vs-dark', ...extra, ...c.options,
+    });
+    editors[side] = editor;
+    if (c.selections) editor.setSelections(c.selections.map(([al, ac, pl, pc]) => new api.Selection(al, ac, pl, pc)));
+    trace = [];
+    editor.onDidChangeModelContent((e) => trace.push(`content:${e.changes.map((ch) => `${ch.range.startLineNumber},${ch.range.startColumn}-${ch.range.endLineNumber},${ch.range.endColumn}=${JSON.stringify(ch.text)}`).join(';')}`));
+    editor.onDidChangeCursorSelection((e) => trace.push(`selection:${e.source}:${e.reason}`));
+    editor.focus();
+    await new Promise((r) => setTimeout(r, 500));
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    trace = [];
+  };
+  window.close = (side) => {
+    editors[side]?.dispose();
+    editors[side] = null;
+    disposables[side]?.dispose();
+    disposables[side] = null;
+  };
+  window.editor = (side) => editors[side];
+  window.clearTrace = () => { trace = []; };
+  window.iconPoint = (side, index) => {
+    const icons = document.getElementById(side).querySelectorAll('.cldr');
+    const el = icons[index];
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return [r.left + Math.min(12, r.width / 2), r.top + r.height / 2];
+  };
+  window.linePoint = (side, index, pastEnd) => {
+    const lines = document.getElementById(side).querySelectorAll('.view-line');
+    const el = lines[index];
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    const text = el.textContent.replace(/\u00a0/g, ' ');
+    return [r.left + text.length * 8.43 + pastEnd, r.top + r.height / 2];
+  };
+  window.snapshot = (side) => {
+    const root = document.getElementById(side);
+    const editor = editors[side];
+    const model = editor.getModel();
+    const decorations = model ? model.getAllDecorations()
+      .filter((d) => (d.options.description || '').startsWith('folding-'))
+      .map((d) => ({
+        range: [d.range.startLineNumber, d.range.startColumn, d.range.endLineNumber, d.range.endColumn],
+        description: d.options.description ?? null,
+        className: d.options.className ?? null,
+        afterContentClassName: d.options.afterContentClassName ?? null,
+        firstLineDecorationClassName: d.options.firstLineDecorationClassName ?? null,
+        linesDecorationsTooltip: d.options.linesDecorationsTooltip ?? null,
+        isWholeLine: !!d.options.isWholeLine,
+        stickiness: d.options.stickiness ?? null,
+        minimap: d.options.minimap ? {
+          color: d.options.minimap.color?.id ?? d.options.minimap.color ?? null,
+          position: d.options.minimap.position ?? null,
+        } : null,
+      }))
+      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))) : [];
+    const lines = [...root.querySelectorAll('.view-line')].map((el) => ({
+      text: el.textContent.replace(/\u00a0/g, ' '),
+      folded: el.querySelectorAll('.inline-folded').length,
+    }));
+    const numbers = [...root.querySelectorAll('.line-numbers')]
+      .map((el) => el.textContent.trim()).filter(Boolean);
+    const icons = [...root.querySelectorAll('.cldr')]
+      .map((el) => el.className.split(/\s+/).filter(Boolean).sort().join(' '));
+    const foldingIds = new Set([
+      'editor.fold', 'editor.unfold', 'editor.foldRecursively', 'editor.unfoldRecursively',
+      'editor.toggleFold', 'editor.toggleFoldRecursively', 'editor.foldAll', 'editor.unfoldAll',
+      'editor.foldAllExcept', 'editor.unfoldAllExcept', 'editor.foldAllBlockComments',
+      'editor.foldAllMarkerRegions', 'editor.unfoldAllMarkerRegions', 'editor.gotoParentFold',
+      'editor.gotoPreviousFold', 'editor.gotoNextFold', 'editor.createFoldingRangeFromSelection',
+      'editor.removeManualFoldingRanges', 'editor.toggleImportFold',
+      ...Array.from({ length: 7 }, (_, i) => `editor.foldLevel${i + 1}`),
+    ]);
+    const actions = editor.getActions()
+      .filter((a) => foldingIds.has(a.id))
+      .map((a) => [a.id, a.label])
+      .sort((a, b) => a[0].localeCompare(b[0]));
+    return {
+      value: editor.getValue(),
+      sels: editor.getSelections()?.map((s) => [s.selectionStartLineNumber, s.selectionStartColumn, s.positionLineNumber, s.positionColumn]) ?? null,
+      visibleRanges: editor.getVisibleRanges().map((r) => [r.startLineNumber, r.startColumn, r.endLineNumber, r.endColumn]),
+      scrollTop: Math.round(editor.getScrollTop()),
+      contentHeight: Math.round(editor.getContentHeight()),
+      lines,
+      numbers,
+      icons,
+      decorations,
+      actions,
+      contribution: !!editor.getContribution('editor.contrib.folding'),
+      trace: [...trace],
+    };
+  };
+</script>

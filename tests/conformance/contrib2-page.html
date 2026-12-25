@@ -1,0 +1,412 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Contrib2 conformance page</title>
+<div id="monaco" style="position:absolute;top:0;left:0;width:800px;height:500px"></div>
+<div id="rustaco" style="position:absolute;top:0;left:0;width:800px;height:500px;display:none"></div>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script type="module">
+  // Milestone 7 remaining contribs: floatingMenu, inlineProgress,
+  // middleScroll, symbolIcons, unusualLineTerminators,
+  // sectionHeaders, view zones / ZoneWidget (peek), sticky scroll.
+  import { ready, monaco as rustaco } from '../../web/rustaco.js';
+  const loaded = new Promise((resolve) => {
+    require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+    require(['vs/editor/editor.main'], () => resolve(window.monaco));
+  });
+  const editors = {};
+  const models = {};
+  const disposables = {};
+  const apis = {};
+  window.ready = Promise.all([ready(), loaded]);
+  window.zoneState = {};
+
+  const CONTRIBUTIONS = [
+    'editor.contrib.floatingToolbar',
+    'editor.contrib.middleScroll',
+    'editor.contrib.unusualLineTerminatorsDetector',
+    'editor.sectionHeaderDetector',
+    'store.contrib.stickyScrollController',
+    'editor.contrib.stickyScrollController',
+  ];
+  const STICKY_ACTIONS = [
+    'editor.action.toggleStickyScroll',
+    'editor.action.focusStickyScroll',
+    'editor.action.selectNextStickyScrollLine',
+    'editor.action.selectPreviousStickyScrollLine',
+    'editor.action.goToFocusedStickyScrollLine',
+    'editor.action.selectEditor',
+  ];
+
+  function symbolOf(spec) {
+    return {
+      name: spec.name,
+      detail: spec.detail ?? '',
+      kind: spec.kind ?? 5,
+      range: {
+        startLineNumber: spec.range[0], startColumn: spec.range[1],
+        endLineNumber: spec.range[2], endColumn: spec.range[3],
+      },
+      selectionRange: {
+        startLineNumber: spec.selection[0], startColumn: spec.selection[1],
+        endLineNumber: spec.selection[2], endColumn: spec.selection[3],
+      },
+      children: (spec.children ?? []).map(symbolOf),
+    };
+  }
+
+  window.openCase = (side, c) => {
+    const api = side === 'monaco' ? window.monaco : rustaco;
+    apis[side] = api;
+    document.getElementById('monaco').style.display = side === 'monaco' ? '' : 'none';
+    document.getElementById('rustaco').style.display = side === 'rustaco' ? '' : 'none';
+    disposables[side] = [];
+    window.zoneState[side] = { ids: [], computed: [], tops: {}, nodes: {} };
+    const uri = api.Uri.parse(`file:///${c.uriName ?? 'test'}.txt`);
+    const model = api.editor.createModel(
+      c.value ?? '', c.language ?? 'javascript', uri);
+    models[side] = model;
+    if (c.symbols) {
+      disposables[side].push(api.languages.registerDocumentSymbolProvider(
+        c.language ?? 'javascript', {
+          displayName: 'test-symbols',
+          provideDocumentSymbols: () => c.symbols.map(symbolOf),
+        }));
+    }
+    if (c.definition) {
+      disposables[side].push(api.languages.registerDefinitionProvider(
+        c.language ?? 'javascript', {
+          provideDefinition: (m) => [{
+            uri: m.uri,
+            range: {
+              startLineNumber: c.definition[0], startColumn: c.definition[1],
+              endLineNumber: c.definition[2], endColumn: c.definition[3],
+            },
+          }],
+        }));
+    }
+    const editor = api.editor.create(document.getElementById(side), {
+      model,
+      fontFamily: 'monospace', fontSize: 14, lineHeight: 20,
+      theme: c.theme ?? 'vs-dark', minimap: { enabled: false },
+      wordBasedSuggestions: 'off', scrollBeyondLastLine: false,
+      ...(side === 'monaco' ? { editContext: false } : {}),
+      ...(c.options ?? {}),
+    });
+    editors[side] = editor;
+    if (c.selections) {
+      editor.setSelections(c.selections.map(([al, ac, pl, pc]) => ({
+        selectionStartLineNumber: al, selectionStartColumn: ac,
+        positionLineNumber: pl, positionColumn: pc,
+      })));
+    }
+    editor.focus();
+  };
+
+  window.editor = (side) => editors[side];
+  // Both editors share one document and Monaco's theme is global;
+  // set it on both so neither side's variables override the other's.
+  window.setTheme = (side, theme) => {
+    for (const api of Object.values(apis)) api.editor.setTheme(theme);
+  };
+
+  const rectOf = (root, el) => {
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    const base = root.getBoundingClientRect();
+    return [Math.round(r.left - base.left), Math.round(r.top - base.top),
+      Math.round(r.width), Math.round(r.height)];
+  };
+
+  window.snapshot = (side) => {
+    const editor = editors[side];
+    const model = models[side];
+    const root = document.getElementById(side);
+    const api = apis[side];
+    const option = (name) => editor.getOption(api.editor.EditorOption[name]);
+    const zoneIds = new Map();
+    const zoneName = (id) => {
+      if (!zoneIds.has(id)) zoneIds.set(id, `Z${zoneIds.size + 1}`);
+      return zoneIds.get(id);
+    };
+    const zones = [...root.querySelectorAll('.view-zones > [monaco-view-zone]')]
+      .map((el) => ({
+        id: zoneName(el.getAttribute('monaco-view-zone')),
+        idIsString: typeof el.getAttribute('monaco-view-zone') === 'string',
+        visible: el.getAttribute('monaco-visible-view-zone'),
+        display: el.style.display,
+        top: el.style.top,
+        height: el.style.height,
+        rect: rectOf(root, el),
+        text: el.textContent,
+      }));
+    const marginZones = [...root.querySelectorAll('.margin-view-zones > [monaco-view-zone]')]
+      .map((el) => ({
+        id: zoneName(el.getAttribute('monaco-view-zone')),
+        display: el.style.display,
+        top: el.style.top,
+        height: el.style.height,
+        rect: rectOf(root, el),
+        text: el.textContent,
+      }));
+    const stickyRoot = root.querySelector('.sticky-widget');
+    const sticky = stickyRoot && stickyRoot.style.display !== 'none' ? {
+      widgetid: stickyRoot.getAttribute('widgetid'),
+      className: stickyRoot.className,
+      height: stickyRoot.style.height,
+      width: stickyRoot.style.width,
+      rect: rectOf(root, stickyRoot),
+      numbersWidth: stickyRoot.querySelector('.sticky-widget-line-numbers')?.style.width,
+      scrollableVar: stickyRoot.querySelector('.sticky-widget-lines-scrollable')
+        ?.style.getPropertyValue('--vscode-editorStickyScroll-scrollableWidth'),
+      linesLeft: stickyRoot.querySelector('.sticky-widget-lines')?.style.left,
+      numbers: [...stickyRoot.querySelectorAll('.sticky-line-number')].map((el) => ({
+        index: el.getAttribute('data-sticky-line-index'),
+        label: el.querySelector('.sticky-line-number-inner')?.textContent,
+        top: el.style.top,
+        zIndex: el.style.zIndex,
+        folding: el.querySelector('[data-sticky-is-folding-icon]')?.className ?? null,
+        foldingOpacity: el.querySelector('[data-sticky-is-folding-icon]')?.style.opacity ?? null,
+      })),
+      lines: [...stickyRoot.querySelectorAll('.sticky-line-content')].map((el) => ({
+        index: el.getAttribute('data-sticky-line-index'),
+        className: el.className,
+        role: el.getAttribute('role'),
+        tabIndex: el.getAttribute('tabindex'),
+        top: el.style.top,
+        zIndex: el.style.zIndex,
+        text: el.textContent,
+        spans: [...el.querySelectorAll('span')].map((s) => [s.className, s.textContent]),
+      })),
+    } : null;
+    const dot = root.querySelector('.scroll-editor-on-middle-click-dot');
+    const editorRoot = root.querySelector('.monaco-editor');
+    const symbolColors = {};
+    for (const kind of ['class', 'function', 'field', 'array', 'method', 'variable']) {
+      const probe = document.createElement('span');
+      probe.className = `codicon codicon-symbol-${kind}`;
+      editorRoot.append(probe);
+      symbolColors[kind] = getComputedStyle(probe).color;
+      probe.remove();
+    }
+    const sectionDecorations = model.getAllDecorations()
+      .filter((d) => d.options.description === 'section-header')
+      .map((d) => ({
+        range: [d.range.startLineNumber, d.range.startColumn,
+          d.range.endLineNumber, d.range.endColumn],
+        stickiness: d.options.stickiness,
+        collapseOnReplaceEdit: d.options.collapseOnReplaceEdit ?? null,
+        minimap: d.options.minimap ? {
+          color: d.options.minimap.color ?? null,
+          darkColor: d.options.minimap.darkColor ?? null,
+          position: d.options.minimap.position,
+          sectionHeaderStyle: d.options.minimap.sectionHeaderStyle,
+          sectionHeaderText: d.options.minimap.sectionHeaderText,
+        } : null,
+      }))
+      .sort((a, b) => a.range[0] - b.range[0]);
+    const peek = root.querySelector('.zone-widget');
+    return {
+      value: editor.getValue()
+        .replace(/\u2028/g, '<LS>').replace(/\u2029/g, '<PS>'),
+      selections: editor.getSelections().map((s) => [
+        s.selectionStartLineNumber, s.selectionStartColumn,
+        s.positionLineNumber, s.positionColumn]),
+      scrollTop: Math.round(editor.getScrollTop()),
+      scrollLeft: Math.round(editor.getScrollLeft()),
+      scrolled: editor.getScrollTop() > 0,
+      contentHeight: editor.getContentHeight(),
+      visibleRanges: editor.getVisibleRanges().map((r) => [
+        r.startLineNumber, r.startColumn, r.endLineNumber, r.endColumn]),
+      options: {
+        stickyScroll: option('stickyScroll'),
+        minimap: option('minimap'),
+        scrollOnMiddleClick: option('scrollOnMiddleClick'),
+        unusualLineTerminators: option('unusualLineTerminators'),
+      },
+      contributions: CONTRIBUTIONS.map((id) => !!editor.getContribution(id)),
+      stickyActions: STICKY_ACTIONS.map((id) => !!editor.getAction(id)),
+      floatingMenu: root.querySelectorAll('.floating-menu-overlay-widget').length,
+      inlineProgress: root.querySelectorAll('.inline-progress-widget').length,
+      middleDot: dot ? { className: dot.className, left: dot.style.left, top: dot.style.top } : null,
+      rootClass: editorRoot.className.includes('scroll-editor-on-middle-click-editor'),
+      direction: editorRoot.getAttribute('data-scroll-direction'),
+      symbolColors,
+      sectionDecorations,
+      zones,
+      marginZones,
+      zoneCallbacks: {
+        computed: window.zoneState[side].computed,
+        lastTops: Object.fromEntries(
+          Object.entries(window.zoneState[side].tops)
+            .map(([id, tops]) => [zoneName(id), tops[tops.length - 1]])),
+        idsAreStrings: window.zoneState[side].ids.map((id) => typeof id),
+      },
+      lineTops: [1, 2, 3, 5, 10].map((line) => [
+        editor.getTopForLineNumber(line),
+        editor.getTopForLineNumber(line, true),
+        editor.getBottomForLineNumber(line),
+      ]),
+      scrolledVisible: [1, 3, 5]
+        .map((line) => Math.min(line, model.getLineCount()))
+        .map((line) => {
+        const pos = editor.getScrolledVisiblePosition(
+          { lineNumber: line, column: 1 });
+        return pos ? [Math.round(pos.top), Math.round(pos.left), pos.height] : null;
+      }),
+      sticky,
+      peek: peek && peek.style.display !== 'none' ? {
+        rect: rectOf(root, peek),
+        containerClass: peek.querySelector('.zone-widget-container')?.className,
+        arrowDecorations: root.querySelectorAll('[class*="arrow-decoration-"]').length,
+        sash: !!peek.querySelector('.monaco-sash.horizontal'),
+      } : null,
+      focusedSticky: document.activeElement?.getAttribute?.('data-sticky-line-index') ?? null,
+    };
+  };
+
+  window.act = (side, name, arg) => {
+    const editor = editors[side];
+    const model = models[side];
+    const state = window.zoneState[side];
+    const makeZone = (label, extra = {}) => {
+      const domNode = document.createElement('div');
+      domNode.textContent = label;
+      const marginDomNode = document.createElement('div');
+      marginDomNode.textContent = `m-${label}`;
+      return {
+        domNode,
+        marginDomNode,
+        onComputedHeight: (height) => state.computed.push([label, height]),
+        onDomNodeTop: (top) => {
+          const id = domNode.getAttribute('monaco-view-zone');
+          (state.tops[id] ??= []).push(top);
+        },
+        ...extra,
+      };
+    };
+    switch (name) {
+      case 'addZones': {
+        editor.changeViewZones((accessor) => {
+          state.ids.push(accessor.addZone(makeZone('zone-a', {
+            afterLineNumber: 2, heightInLines: 2,
+          })));
+          state.ids.push(accessor.addZone(makeZone('zone-b', {
+            afterLineNumber: 0, heightInPx: 30,
+          })));
+        });
+        break;
+      }
+      case 'removeFirstZone': {
+        editor.changeViewZones((accessor) => accessor.removeZone(state.ids[0]));
+        break;
+      }
+      case 'addOrdinalZones': {
+        const a = makeZone('zone-a', { afterLineNumber: 1, heightInLines: 1 });
+        state.zoneA = a;
+        editor.changeViewZones((accessor) => {
+          state.ids.push(accessor.addZone(a));
+          state.ids.push(accessor.addZone(makeZone('zone-b', {
+            afterLineNumber: 1, heightInLines: 1, ordinal: 5,
+          })));
+        });
+        break;
+      }
+      case 'layoutZoneA': {
+        state.zoneA.afterLineNumber = 3;
+        state.zoneA.heightInLines = 3;
+        editor.changeViewZones((accessor) => accessor.layoutZone(state.ids[0]));
+        break;
+      }
+      case 'addHiddenZones': {
+        editor.changeViewZones((accessor) => {
+          state.ids.push(accessor.addZone(makeZone('zone-hidden', {
+            afterLineNumber: 2, heightInLines: 2,
+          })));
+          state.ids.push(accessor.addZone(makeZone('zone-shown', {
+            afterLineNumber: 2, heightInLines: 1, showInHiddenAreas: true,
+          })));
+        });
+        break;
+      }
+      case 'invalidAccessor': {
+        let accessor;
+        editor.changeViewZones((a) => { accessor = a; });
+        try {
+          accessor.addZone(makeZone('late', { afterLineNumber: 1 }));
+          state.computed.push(['invalidAccessor', 'no-throw']);
+        } catch (error) {
+          state.computed.push(['invalidAccessor', error.message]);
+        }
+        break;
+      }
+      case 'resetView':
+        editor.setScrollTop(0);
+        editor.setSelection({
+          startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 1,
+        });
+        editor.focus();
+        break;
+      case 'focusStickyLine': {
+        const el = document.querySelector(
+          `#${side} .sticky-line-content[data-sticky-line-index="${arg}"]`);
+        el?.focus();
+        break;
+      }
+      case 'setScrollTop':
+        editor.setScrollTop(arg);
+        break;
+      case 'setScrollLeft':
+        editor.setScrollLeft(arg);
+        break;
+      case 'revealLine':
+        editor.revealLine(arg);
+        break;
+      case 'revealLineInCenter':
+        editor.revealLineInCenter(arg);
+        break;
+      case 'insertLineAtTop':
+        model.applyEdits([{
+          range: {
+            startLineNumber: 1, startColumn: 1,
+            endLineNumber: 1, endColumn: 1,
+          },
+          text: 'inserted\n',
+        }]);
+        break;
+      case 'appendUnusual':
+        model.applyEdits([{
+          range: {
+            startLineNumber: 1, startColumn: 2,
+            endLineNumber: 1, endColumn: 2,
+          },
+          text: '\u2029',
+        }]);
+        break;
+      case 'targetAt': {
+        const target = editor.getTargetAtClientPoint(arg[0], arg[1]);
+        state.computed.push(['target', target ? {
+          type: target.type,
+          position: [target.position.lineNumber, target.position.column],
+          detail: target.detail ? {
+            viewZoneId: typeof target.detail.viewZoneId,
+            positionBefore: [target.detail.positionBefore.lineNumber,
+              target.detail.positionBefore.column],
+            positionAfter: [target.detail.positionAfter.lineNumber,
+              target.detail.positionAfter.column],
+            afterLineNumber: target.detail.afterLineNumber,
+          } : null,
+        } : null]);
+        break;
+      }
+      default:
+        throw new Error(`unknown act ${name}`);
+    }
+  };
+
+  window.close = (side) => {
+    for (const d of disposables[side] ?? []) d.dispose();
+    editors[side]?.dispose();
+    models[side]?.dispose();
+    document.getElementById(side).innerHTML = '';
+  };
+</script>

@@ -1,0 +1,241 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Hover conformance page</title>
+<div id="monaco" style="position:absolute;top:0;left:0;width:600px;height:300px"></div>
+<div id="rustaco" style="position:absolute;top:0;left:0;width:600px;height:300px;display:none"></div>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script type="module">
+  // Milestone 7 hover gates: Monaco and Rustaco on one page
+  // (hover-run.cjs). Each case registers the same hover providers,
+  // markers and decorations, opens both editors with the same value,
+  // selections and options, runs the same scripted steps (mouse dwell
+  // and moves, keyboard show/focus/scroll/escape, actions) and compares
+  // the hover widget DOM (classes, rows, text, status bar, geometry),
+  // the highlight decoration, focus, the actions, the hover option and
+  // the provider/event trace after every step.
+  import { ready, monaco as rustaco } from '../../web/rustaco.js';
+  const loaded = new Promise((resolve) => {
+    require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+    require(['vs/editor/editor.main'], () => resolve(window.monaco));
+  });
+  const editors = {};
+  const disposables = {};
+  let trace = [];
+  window.ready = Promise.all([ready(), loaded]);
+  window.open = async (side, c) => {
+    const [, monaco] = await window.ready;
+    window.close(side);
+    // Both editors sit at the page origin (one at a time), so the
+    // above/below placement sees the same page geometry.
+    document.getElementById('monaco').style.display = side === 'monaco' ? 'block' : 'none';
+    document.getElementById('rustaco').style.display = side === 'rustaco' ? 'block' : 'none';
+    const api = side === 'monaco' ? monaco : rustaco;
+    trace = [];
+    disposables[side] = [];
+    (c.providers ?? []).forEach((spec, index) => {
+      let calls = 0;
+      const provider = {
+        provideHover(model, position, token, context) {
+          calls++;
+          const verbosity = context?.verbosityRequest
+            ? `:verbosity${context.verbosityRequest.verbosityDelta}` : '';
+          trace.push(`provide${index}:${position.lineNumber},${position.column}${verbosity}`);
+          const answer = () => {
+            if (spec.throws) throw new Error('provider failed');
+            if (spec.empty) return null;
+            const hover = structuredClone(spec.hover);
+            if (context?.verbosityRequest && spec.verbosityHover) {
+              Object.assign(hover, structuredClone(spec.verbosityHover));
+            }
+            return hover;
+          };
+          if (spec.delayMs) {
+            return new Promise((resolve, reject) => {
+              const timer = setTimeout(() => {
+                try { resolve(answer()); } catch (e) { reject(e); }
+              }, spec.delayMs);
+              token.onCancellationRequested(() => {
+                trace.push(`cancel${index}`);
+                clearTimeout(timer);
+                resolve(null);
+              });
+            });
+          }
+          return answer();
+        },
+      };
+      disposables[side].push(api.languages.registerHoverProvider(
+        spec.selector ?? (c.language ?? 'plaintext'), provider));
+    });
+    const extra = side === 'monaco'
+      ? { editContext: false, pasteAs: { enabled: false }, minimap: { enabled: false } }
+      : { minimap: { enabled: false } };
+    const editor = api.editor.create(document.getElementById(side), {
+      value: c.value, language: c.language ?? 'plaintext',
+      fontFamily: 'monospace', fontSize: 14, lineHeight: 20,
+      theme: c.theme ?? 'vs-dark', ...extra, ...c.options,
+    });
+    editors[side] = editor;
+    if (c.markers) {
+      api.editor.setModelMarkers(editor.getModel(), 'hover-test', structuredClone(c.markers));
+    }
+    if (c.decorations) {
+      editor.deltaDecorations([], structuredClone(c.decorations));
+    }
+    if (c.selections) editor.setSelections(c.selections.map(([al, ac, pl, pc]) => new api.Selection(al, ac, pl, pc)));
+    editor.onDidChangeModelContent((e) => trace.push(`content:${e.changes.map((ch) => `${ch.range.startLineNumber},${ch.range.startColumn}-${ch.range.endLineNumber},${ch.range.endColumn}=${JSON.stringify(ch.text)}`).join(';')}`));
+    editor.onDidChangeCursorSelection((e) => trace.push(`selection:${e.source}:${e.reason}`));
+    editor.focus();
+    await new Promise((r) => setTimeout(r, 300));
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    trace = [];
+  };
+  window.close = (side) => {
+    editors[side]?.dispose();
+    editors[side] = null;
+    for (const d of disposables[side] ?? []) d.dispose();
+    disposables[side] = [];
+  };
+  window.editor = (side) => editors[side];
+  window.clearTrace = () => { trace = []; };
+  // A point in the editor, from a model position plus pixel offsets, so
+  // both sides dwell on the same text even if their margins differ.
+  window.pointAt = (side, lineNumber, column, dx = 2, dy = 10) => {
+    const root = document.getElementById(side);
+    const editor = editors[side];
+    const pos = editor.getScrolledVisiblePosition({ lineNumber, column });
+    const rect = root.getBoundingClientRect();
+    return [rect.left + pos.left + dx, rect.top + pos.top + dy];
+  };
+  window.rootPoint = (side, dx, dy) => {
+    const rect = document.getElementById(side).getBoundingClientRect();
+    return [rect.left + dx, rect.top + dy];
+  };
+  window.copyPoint = (side, index = 0) => {
+    const button = document.getElementById(side)
+      .querySelectorAll('.monaco-hover:not(.hidden) .hover-copy-button')[index];
+    if (!button) return null;
+    const rect = button.getBoundingClientRect();
+    return [rect.left + rect.width / 2, rect.top + rect.height / 2];
+  };
+  window.clipboardTrace = async () => {
+    try {
+      trace.push(`clipboard:${JSON.stringify(await navigator.clipboard.readText())}`);
+    } catch {
+      trace.push('clipboard:unreadable');
+    }
+  };
+  window.hoverPoint = (side, dx = 30, dy = 12) => {
+    const hover = document.getElementById(side).querySelector('.monaco-hover:not(.hidden)');
+    if (!hover) return null;
+    const rect = hover.getBoundingClientRect();
+    return [rect.left + dx, rect.top + dy];
+  };
+  const classes = (el) => el ? el.className.split(/\s+/).filter(Boolean).sort().join(' ') : null;
+  const structure = (el) => {
+    if (!el) return null;
+    const walk = (node, depth) => {
+      if (depth > 6) return [];
+      const out = [];
+      for (const child of node.children) {
+        const cls = child.className && typeof child.className === 'string'
+          ? '.' + child.className.split(/\s+/).filter(Boolean).sort().join('.') : '';
+        out.push(child.tagName.toLowerCase() + cls);
+        out.push(...walk(child, depth + 1).map((s) => ' ' + s));
+      }
+      return out;
+    };
+    return walk(el, 0);
+  };
+  const hoverSnapshot = (root, hover) => {
+    if (!hover || hover.classList.contains('hidden')) return null;
+    const rect = hover.getBoundingClientRect();
+    const rootRect = root.getBoundingClientRect();
+    if (rect.width === 0) return null;
+    const content = hover.querySelector('.monaco-hover-content');
+    const rows = [...hover.querySelectorAll(':scope .hover-row')].map((row) => ({
+      classes: classes(row),
+      tabIndex: row.tabIndex,
+      text: row.innerText.replace(/\u00a0/g, ' '),
+      structure: structure(row),
+      severity: classes(row.querySelector('.marker-severity')),
+      severityLabel: row.querySelector('.marker-severity')?.getAttribute('aria-label') ?? null,
+      links: [...row.querySelectorAll('a')].map((a) => [a.className, a.getAttribute('href'), a.textContent]),
+      copyButton: row.querySelector('.hover-copy-button')
+        ? [classes(row.querySelector('.hover-copy-button')),
+           row.querySelector('.hover-copy-button').getAttribute('aria-label'),
+           row.querySelector('.hover-copy-button').getAttribute('role')]
+        : null,
+    }));
+    return {
+      classes: classes(hover),
+      role: hover.getAttribute('role'),
+      tabIndex: hover.tabIndex,
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+      left: Math.round(rect.left - rootRect.left),
+      top: Math.round(rect.top - rootRect.top),
+      contentClasses: classes(content),
+      contentFontSize: content?.style.fontSize ?? null,
+      scrollTop: content ? Math.round(content.scrollTop) : null,
+      scrollLeft: content ? Math.round(content.scrollLeft) : null,
+      rows,
+      statusActions: [...hover.querySelectorAll('.status-bar .action-container')]
+        .map((el) => [el.textContent, el.getAttribute('tabindex')]),
+    };
+  };
+  const HOVER_ACTIONS = [
+    'editor.action.showHover', 'editor.action.showDefinitionPreviewHover',
+    'editor.action.hideHover', 'editor.action.scrollUpHover',
+    'editor.action.scrollDownHover', 'editor.action.scrollLeftHover',
+    'editor.action.scrollRightHover', 'editor.action.pageUpHover',
+    'editor.action.pageDownHover', 'editor.action.goToTopHover',
+    'editor.action.goToBottomHover', 'editor.action.increaseHoverVerbosityLevel',
+    'editor.action.decreaseHoverVerbosityLevel',
+  ];
+  window.snapshot = (side) => {
+    const root = document.getElementById(side);
+    const editor = editors[side];
+    const resizable = root.querySelector('.monaco-resizable-hover');
+    const contentHover = resizable?.querySelector('.monaco-hover');
+    const glyphHover = [...root.querySelectorAll('.monaco-hover')]
+      .find((el) => !el.closest('.monaco-resizable-hover'));
+    const active = document.activeElement;
+    const actions = editor.getActions()
+      .filter((a) => HOVER_ACTIONS.includes(a.id))
+      .map((a) => [a.id, a.label])
+      .sort((a, b) => a[0].localeCompare(b[0]));
+    return {
+      value: editor.getValue(),
+      sels: editor.getSelections()?.map((s) => [s.selectionStartLineNumber, s.selectionStartColumn, s.positionLineNumber, s.positionColumn]) ?? null,
+      resizable: resizable && contentHover && !contentHover.classList.contains('hidden') ? {
+        classes: classes(resizable),
+        widgetId: resizable.getAttribute('widgetid'),
+        sashes: [...resizable.querySelectorAll(':scope > .monaco-sash')].map((el) => classes(el)),
+      } : null,
+      hover: hoverSnapshot(root, contentHover),
+      glyphHover: hoverSnapshot(root, glyphHover),
+      highlight: (() => {
+        const out = [];
+        const model = editor.getModel();
+        for (let line = 1; model && line <= model.getLineCount(); line++) {
+          for (const d of editor.getLineDecorations(line) ?? []) {
+            if (d.options.className === 'hoverHighlight') {
+              out.push([d.range.startLineNumber, d.range.startColumn, d.range.endLineNumber, d.range.endColumn]);
+            }
+          }
+        }
+        return out;
+      })(),
+      focused: active && root.contains(active)
+        ? classes(active) || active.tagName.toLowerCase() : null,
+      hoverOption: editor.getOption(69),
+      actions,
+      contributions: [
+        !!editor.getContribution('editor.contrib.contentHover'),
+        !!editor.getContribution('editor.contrib.marginHover'),
+      ],
+      trace: [...trace],
+    };
+  };
+</script>

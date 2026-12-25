@@ -1,0 +1,323 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Goto conformance page</title>
+<div id="monaco" style="position:absolute;top:0;left:0;width:800px;height:500px"></div>
+<div id="rustaco" style="position:absolute;top:0;left:0;width:800px;height:500px;display:none"></div>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script type="module">
+  // Milestone 7 go-to gates: Monaco and Rustaco on one page
+  // (goto-run.cjs). Each case registers the same definition,
+  // declaration, type-definition, implementation, reference and
+  // document-symbol providers over the same two models, opens both
+  // editors with the same selections, runs the same scripted steps
+  // (the navigation commands and keybindings, the peek widget, the
+  // quick outline, the definition link, the context menu) and
+  // compares the model, selections, actions, options, peek and
+  // outline DOM, decorations, menu entries and the provider/event
+  // trace after every step.
+  import { ready, monaco as rustaco } from '../../web/rustaco.js';
+  const loaded = new Promise((resolve) => {
+    require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+    require(['vs/editor/editor.main'], () => resolve(window.monaco));
+  });
+  const editors = {};
+  const models = {};
+  const disposables = {};
+  const apis = {};
+  let trace = [];
+  window.ready = Promise.all([ready(), loaded]);
+
+  const rangeOf = ([sl, sc, el, ec]) => ({
+    startLineNumber: sl, startColumn: sc, endLineNumber: el, endColumn: ec,
+  });
+  const rangeText = (range) =>
+    `${range.startLineNumber},${range.startColumn}-${range.endLineNumber},${range.endColumn}`;
+
+  const answer = (spec, make) => {
+    const run = () => {
+      if (spec.throws) throw new Error(spec.throws);
+      if (spec.result === 'null') return null;
+      if (spec.result === 'undefined') return undefined;
+      if (spec.result === 'empty') return [];
+      return make();
+    };
+    if (spec.delayMs) {
+      return new Promise((resolve, reject) => {
+        setTimeout(() => {
+          try { resolve(run()); } catch (e) { reject(e); }
+        }, spec.delayMs);
+      });
+    }
+    return run();
+  };
+
+  const locationOf = (side, spec) => {
+    const api = apis[side];
+    const uri = spec.uri === 'other'
+      ? models[side].other.uri
+      : spec.uri === 'main' || !spec.uri
+        ? models[side].main.uri
+        : api.Uri.parse(spec.uri);
+    const location = { uri, range: rangeOf(spec.range) };
+    if (spec.targetSelectionRange) {
+      location.targetSelectionRange = rangeOf(spec.targetSelectionRange);
+    }
+    if (spec.originSelectionRange) {
+      location.originSelectionRange = rangeOf(spec.originSelectionRange);
+    }
+    return location;
+  };
+
+  const symbolOf = (spec) => ({
+    name: spec.name,
+    detail: spec.detail ?? '',
+    kind: spec.kind,
+    tags: spec.tags ?? [],
+    containerName: spec.containerName,
+    range: rangeOf(spec.range),
+    selectionRange: rangeOf(spec.selectionRange),
+    children: (spec.children ?? []).map(symbolOf),
+  });
+
+  const REGISTRARS = {
+    definition: ['registerDefinitionProvider', 'provideDefinition'],
+    declaration: ['registerDeclarationProvider', 'provideDeclaration'],
+    typeDefinition: ['registerTypeDefinitionProvider', 'provideTypeDefinition'],
+    implementation: ['registerImplementationProvider', 'provideImplementation'],
+    references: ['registerReferenceProvider', 'provideReferences'],
+    symbols: ['registerDocumentSymbolProvider', 'provideDocumentSymbols'],
+  };
+
+  function registerProviders(side, c) {
+    const api = apis[side];
+    const language = c.language ?? 'plaintext';
+    for (const [kind, [register, method]] of Object.entries(REGISTRARS)) {
+      (c.providers?.[kind] ?? []).forEach((spec, index) => {
+        const provider = {};
+        if (spec.displayName) provider.displayName = spec.displayName;
+        provider[method] = (model, position, context, token) => {
+          if (kind === 'symbols') {
+            trace.push(`symbols${index}:${model.uri.path.split('/').pop()}`);
+            return answer(spec, () => (spec.symbols ?? []).map(symbolOf));
+          }
+          if (kind === 'references') {
+            trace.push(`references${index}:${position.lineNumber},${position.column}:${context.includeDeclaration}`);
+            const locations = spec.byIncludeDeclaration
+              ? spec.byIncludeDeclaration[String(context.includeDeclaration)] ?? []
+              : spec.locations ?? [];
+            return answer(spec, () => locations.map((loc) => locationOf(side, loc)));
+          }
+          trace.push(`${kind}${index}:${position.lineNumber},${position.column}`);
+          return answer(spec, () => {
+            const locations = (spec.locations ?? []).map((loc) => locationOf(side, loc));
+            return spec.single ? locations[0] : locations;
+          });
+        };
+        disposables[side].push(api.languages[register](
+          spec.selector ?? language, provider));
+      });
+    }
+    if (c.opener) {
+      disposables[side].push(api.editor.registerEditorOpener({
+        openCodeEditor(source, resource, selection) {
+          trace.push(`opener:${resource.toString()}:${selection.startLineNumber},${selection.startColumn}`);
+          const target = resource.toString() === models[side].other.uri.toString()
+            ? models[side].other : models[side].main;
+          source.setModel(target);
+          source.setSelection(selection);
+          source.revealRangeInCenter(selection);
+          return true;
+        },
+      }));
+    }
+  }
+
+  window.open = async (side, c) => {
+    const [, monaco] = await window.ready;
+    window.close(side);
+    document.getElementById('monaco').style.display = side === 'monaco' ? 'block' : 'none';
+    document.getElementById('rustaco').style.display = side === 'rustaco' ? 'block' : 'none';
+    const api = side === 'monaco' ? monaco : rustaco;
+    apis[side] = api;
+    trace = [];
+    disposables[side] = [];
+    const language = c.language ?? 'plaintext';
+    models[side] = {
+      main: api.editor.createModel(c.value, language, api.Uri.parse('file:///src/main.ts')),
+      other: api.editor.createModel(c.otherValue ?? '', language, api.Uri.parse('file:///src/other.ts')),
+    };
+    if (c.registerBefore) registerProviders(side, c);
+    const extra = side === 'monaco'
+      ? { editContext: false, pasteAs: { enabled: false }, minimap: { enabled: false } }
+      : { minimap: { enabled: false } };
+    const editor = api.editor.create(document.getElementById(side), {
+      model: models[side].main,
+      fontFamily: 'monospace', fontSize: 14, lineHeight: 20,
+      theme: c.theme ?? 'vs-dark', ...extra, ...c.options,
+    });
+    editors[side] = editor;
+    if (!c.registerBefore) registerProviders(side, c);
+    if (c.selections) {
+      editor.setSelections(c.selections.map(([al, ac, pl, pc]) => new api.Selection(al, ac, pl, pc)));
+    }
+    editor.onDidChangeCursorSelection((e) => trace.push(`selection:${e.source}:${e.reason}`));
+    editor.focus();
+    await new Promise((r) => setTimeout(r, 1400));
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    trace = [];
+  };
+  window.close = (side) => {
+    editors[side]?.dispose();
+    editors[side] = null;
+    for (const d of disposables[side] ?? []) d.dispose();
+    disposables[side] = [];
+    models[side]?.main.dispose();
+    models[side]?.other.dispose();
+    models[side] = null;
+  };
+  window.editor = (side) => editors[side];
+  window.api = (side) => apis[side];
+  window.models = (side) => models[side];
+  window.clearTrace = () => { trace = []; };
+  window.disposeProviders = (side) => {
+    for (const d of disposables[side] ?? []) d.dispose();
+    disposables[side] = [];
+  };
+  window.pointAt = (side, lineNumber, column, dx = 2, dy = 10) => {
+    const root = document.getElementById(side);
+    const pos = editors[side].getScrolledVisiblePosition({ lineNumber, column });
+    const rect = root.getBoundingClientRect();
+    return [rect.left + pos.left + dx, rect.top + pos.top + dy];
+  };
+  const center = (el) => {
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    return [rect.left + rect.width / 2, rect.top + rect.height / 2];
+  };
+  const deepQueryAll = (selector) => {
+    const found = [...document.querySelectorAll(selector)];
+    for (const el of document.querySelectorAll('*')) {
+      if (el.shadowRoot) found.push(...el.shadowRoot.querySelectorAll(selector));
+    }
+    return found;
+  };
+  const visible = (el) => el.getClientRects().length > 0
+    && getComputedStyle(el).visibility !== 'hidden';
+  const menuItems = () => deepQueryAll(
+    '.rustaco-context-menu .monaco-menu-item, .monaco-menu .action-label')
+    .filter(visible);
+  window.menuItemPoint = (side, text) => center(
+    menuItems().find((el) => el.textContent.trim().startsWith(text)));
+  window.peekRowPoint = (side, index) => center(
+    document.getElementById(side)
+      .querySelectorAll('.reference-zone-widget .monaco-list-row')[index]);
+  window.outlineRowPoint = (side, index) => center(
+    document.getElementById(side)
+      .querySelectorAll('.quick-input-widget .monaco-list-row')[index]);
+
+  const GOTO_ACTIONS = [
+    'editor.action.revealDefinition', 'editor.action.peekDefinition',
+    'editor.action.revealDeclaration', 'editor.action.peekDeclaration',
+    'editor.action.goToTypeDefinition', 'editor.action.peekTypeDefinition',
+    'editor.action.goToImplementation', 'editor.action.peekImplementation',
+    'editor.action.goToReferences', 'editor.action.referenceSearch.trigger',
+    'goToNextReference', 'goToPreviousReference', 'editor.action.quickOutline',
+  ];
+  const DECORATIONS = new Set([
+    'goto-definition-link', 'symbol-navigate-action-highlight',
+    'reference-decoration', 'quick-access-range-highlight',
+  ]);
+  const decorationsOf = (model) => (model?.getAllDecorations() ?? [])
+    .filter((d) => DECORATIONS.has(d.options.description)
+      || d.options.className === 'rangeHighlight')
+    .map((d) => [d.options.description ?? d.options.className, rangeText(d.range),
+      d.options.hoverMessage?.value ?? null])
+    .sort();
+
+  window.snapshot = (side) => {
+    const root = document.getElementById(side);
+    const editor = editors[side];
+    const model = editor.getModel();
+    const active = document.activeElement;
+    const items = menuItems().map((el) => (
+      el.querySelector(':scope > span')?.textContent ?? el.textContent).trim())
+      .filter(Boolean);
+    const peek = root.querySelector('.zone-widget-container.reference-zone-widget');
+    const peekVisible = peek && visible(peek);
+    const outline = root.querySelector('.quick-input-widget');
+    const outlineVisible = outline && visible(outline)
+      && getComputedStyle(outline).display !== 'none';
+    const message = root.querySelector('.monaco-editor-overlaymessage .message');
+    const focused = items.length > 0
+      ? 'context-menu'
+      : active?.closest?.('.reference-zone-widget .monaco-list')
+        ? 'peek-tree'
+        : active?.closest?.('.quick-input-widget')
+          ? 'quick-input'
+          : active?.closest?.('.reference-zone-widget .preview')
+            ? 'peek-preview'
+            : active && root.contains(active)
+              ? 'editor' : null;
+    return {
+      uri: model?.uri.toString() ?? null,
+      value: editor.getValue(),
+      sels: editor.getSelections()?.map((s) => [s.selectionStartLineNumber,
+        s.selectionStartColumn, s.positionLineNumber, s.positionColumn]) ?? null,
+      scrollTop: Math.round(editor.getScrollTop()),
+      focused,
+      editors: apis[side].editor.getEditors().length,
+      options: [67, 101, 103].map((id) => editor.getOption(id) ?? null),
+      actions: GOTO_ACTIONS.map((id) => {
+        const action = editor.getAction(id);
+        return action
+          ? [id, action.label, action.alias ?? null,
+            action.precondition ?? null, action.isSupported()]
+          : [id, null];
+      }),
+      supported: editor.getSupportedActions()
+        .map((a) => a.id).filter((id) => GOTO_ACTIONS.includes(id)).sort(),
+      contributions: [
+        !!editor.getContribution('editor.contrib.referencesController'),
+        !!editor.getContribution('editor.contrib.gotodefinitionatposition'),
+      ],
+      menu: items,
+      peek: peekVisible ? {
+        classes: peek.className.split(/\s+/).sort().join(' '),
+        filename: peek.querySelector('.peekview-title .filename')?.textContent ?? null,
+        dirname: peek.querySelector('.peekview-title .dirname')?.textContent ?? null,
+        meta: peek.querySelector('.peekview-title .meta')?.textContent ?? null,
+        messages: (() => {
+          const el = peek.querySelector('.messages');
+          return el && visible(el) ? el.textContent.trim() : null;
+        })(),
+        rows: [...peek.querySelectorAll('.ref-tree .monaco-list-row')].map((row) => [
+          row.getAttribute('aria-label'),
+          row.getAttribute('aria-level'),
+          row.getAttribute('aria-expanded'),
+          row.classList.contains('selected'),
+          row.classList.contains('focused'),
+          row.textContent.replace(/\s+/g, ' ').trim(),
+        ]),
+        previewLines: [...peek.querySelectorAll('.preview .view-line')]
+          .map((line) => line.textContent.replace(/\u00a0/g, ' ')),
+        previewDecorations: peek.querySelectorAll('.preview .reference-decoration').length,
+      } : null,
+      outline: outlineVisible ? {
+        value: outline.querySelector('input.input')?.value ?? null,
+        count: outline.querySelector('.quick-input-count')?.textContent.trim() || null,
+        rows: [...outline.querySelectorAll('.monaco-list-row')].map((row) => [
+          row.getAttribute('aria-label'),
+          row.classList.contains('focused'),
+          row.classList.contains('selected'),
+          row.textContent.replace(/\s+/g, ' ').trim(),
+        ]),
+      } : null,
+      message: message && visible(message) ? message.textContent.trim() : null,
+      linkSpans: [...root.querySelectorAll('.goto-definition-link')]
+        .map((el) => el.textContent),
+      decorations: decorationsOf(model),
+      otherDecorations: decorationsOf(models[side]?.other),
+      trace: [...trace],
+    };
+  };
+</script>

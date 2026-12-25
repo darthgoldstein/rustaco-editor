@@ -39,6 +39,79 @@ pub(crate) struct LanguageSupport {
     pub pairs: CharacterPairs,
     /// `getWordDefinition()`.
     pub word: Rc<Regex>,
+    /// `foldingRules.offSide`.
+    pub folding_off_side: bool,
+    /// `foldingRules.markers`.
+    pub folding_markers: Option<FoldingMarkers>,
+}
+
+/// The `foldingRules.markers` of a language configuration: the start and end
+/// patterns, with the start pattern's source and flags kept because
+/// `editor.foldAllMarkerRegions` builds a new `RegExp` from it.
+pub struct FoldingMarkers {
+    pub start: Regex,
+    pub end: Regex,
+    /// `(start)|(?:end)`, compiled when the flags agree, as
+    /// `indentRangeProvider.js` builds it; group 1 tells a start marker
+    /// from an end marker.
+    pub combined: Option<Regex>,
+    pub start_source: String,
+    pub start_flags: String,
+    pub end_source: String,
+}
+
+impl FoldingMarkers {
+    /// Whether both marker patterns can only match a line containing
+    /// "region" (the bundled configurations), so the per-line regex
+    /// test can be skipped on lines without it. A pattern with an
+    /// alternation might match without the word, so it opts out.
+    pub fn region_only(&self) -> bool {
+        [&self.start_source, &self.end_source].iter().all(|source| {
+            let lower = source.to_lowercase();
+            lower.contains("region") && !lower.contains('|')
+        })
+    }
+}
+
+fn folding_markers(conf: &Value) -> Result<Option<FoldingMarkers>, String> {
+    let Some(markers) = conf
+        .get("folding")
+        .and_then(|f| f.get("markers"))
+        .filter(|v| !v.is_null())
+    else {
+        return Ok(None);
+    };
+    let part = |key: &str| -> Result<(Regex, String, String), String> {
+        let value = markers.get(key).ok_or("folding marker without a pattern")?;
+        let source = value
+            .get("$re")
+            .and_then(Value::as_str)
+            .ok_or("folding marker is not a regular expression")?
+            .to_string();
+        let flags = value
+            .get("flags")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let regex = Regex::new(&units(&source), &flags).map_err(|e| e.0)?;
+        Ok((regex, source, flags))
+    };
+    let (start, start_source, start_flags) = part("start")?;
+    let (end, end_source, end_flags) = part("end")?;
+    let combined = if start_flags == end_flags {
+        let source = format!("({start_source})|(?:{end_source})");
+        Some(Regex::new(&units(&source), &start_flags).map_err(|e| e.0)?)
+    } else {
+        None
+    };
+    Ok(Some(FoldingMarkers {
+        start,
+        end,
+        combined,
+        start_source,
+        start_flags,
+        end_source,
+    }))
 }
 
 impl LanguageSupport {
@@ -47,8 +120,10 @@ impl LanguageSupport {
         if let Some(s) = reg.supports.borrow().get(language) {
             return Ok(s.clone());
         }
-        let empty = Value::Object(Default::default());
-        let conf = reg.conf(language).unwrap_or(&empty);
+        let conf = reg
+            .conf(language)
+            .unwrap_or_else(|| Value::Object(Default::default()));
+        let conf = &conf;
         let support = Rc::new(LanguageSupport {
             id: language.to_string(),
             enter: EnterSupport::from_conf(conf)?,
@@ -61,6 +136,12 @@ impl LanguageSupport {
                 Some(word) => Rc::new(word),
                 None => default_word_pattern(),
             },
+            folding_off_side: conf
+                .get("folding")
+                .and_then(|f| f.get("offSide"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            folding_markers: folding_markers(conf)?,
         });
         reg.supports
             .borrow_mut()
@@ -70,6 +151,10 @@ impl LanguageSupport {
 }
 
 /// `DEFAULT_WORD_REGEXP`: numbers, or any text without a separator.
+pub(crate) fn is_default_word_pattern(word: &Rc<Regex>) -> bool {
+    Rc::ptr_eq(word, &default_word_pattern())
+}
+
 fn default_word_pattern() -> Rc<Regex> {
     thread_local! {
         static PATTERN: Rc<Regex> = {
@@ -198,7 +283,7 @@ pub(crate) fn conf_brackets(conf: &Value, key: &str) -> Option<Vec<(String, Stri
 
 impl CharacterPairs {
     fn from_conf(conf: &Value) -> Result<CharacterPairs, String> {
-        let auto_closing = match pair_list(conf, "autoClosingPairs")? {
+        let mut auto_closing = match pair_list(conf, "autoClosingPairs")? {
             Some(list) => list,
             None => conf_brackets(conf, "brackets")
                 .unwrap_or_default()
@@ -206,6 +291,23 @@ impl CharacterPairs {
                 .map(|(open, close)| Pair::new(open, close))
                 .collect(),
         };
+        // `CharacterPairSupport`: the legacy `IDocComment` of
+        // `__electricCharacterSupport` is appended as one more
+        // auto-closing pair (close defaults to empty), and the
+        // surrounding pairs default to the whole list including it.
+        if let Some(doc_comment) = conf
+            .get("__electricCharacterSupport")
+            .and_then(|support| support.get("docComment"))
+            .filter(|doc_comment| doc_comment.is_object())
+        {
+            if let Some(open) = doc_comment.get("open").and_then(Value::as_str) {
+                let close = doc_comment
+                    .get("close")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                auto_closing.push(Pair::new(open, close));
+            }
+        }
         let own = pair_list(conf, "surroundingPairs")?;
         let surrounding = own
             .as_ref()
@@ -439,6 +541,26 @@ mod tests {
         assert_eq!((m.start, m.end), (0, 6));
         assert!(rich.is_open(&units("begin")) && !rich.is_open(&units("end")));
         assert!(rich.is_electric(&units("d")) && rich.is_electric(&units("f")));
+    }
+
+    #[test]
+    fn doc_comment_is_an_auto_closing_pair() {
+        let pairs = CharacterPairs::from_conf(&json!({
+            "brackets": [["{", "}"]],
+            "__electricCharacterSupport": { "docComment": { "open": "/**", "close": " */" } }
+        }))
+        .unwrap();
+        assert_eq!(pairs.auto_closing.len(), 2);
+        assert_eq!(pairs.auto_closing[1].open, units("/**"));
+        assert_eq!(pairs.auto_closing[1].close, units(" */"));
+        // Surrounding defaults to the whole list, doc comment included.
+        assert_eq!(pairs.surrounding.get(&units("/**")), Some(&units(" */")));
+        // A missing close defaults to empty, as Monaco's `|| ''` does.
+        let pairs = CharacterPairs::from_conf(&json!({
+            "__electricCharacterSupport": { "docComment": { "open": "/**" } }
+        }))
+        .unwrap();
+        assert_eq!(pairs.auto_closing[0].close, units(""));
     }
 
     #[test]

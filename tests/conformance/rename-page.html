@@ -1,0 +1,365 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Rename conformance page</title>
+<div id="monaco" style="position:absolute;top:0;left:0;width:600px;height:300px"></div>
+<div id="rustaco" style="position:absolute;top:0;left:0;width:600px;height:300px;display:none"></div>
+<div id="monaco2" style="position:absolute;top:320px;left:0;width:600px;height:200px;display:none"></div>
+<div id="rustaco2" style="position:absolute;top:320px;left:0;width:600px;height:200px;display:none"></div>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script type="module">
+  // Milestone 7 rename gates: Monaco and Rustaco on one page
+  // (rename-run.cjs). Each case registers the same rename, new-name,
+  // document-highlight and linked-editing providers, opens both
+  // editors with the same value and selections, runs the same
+  // scripted steps (F2, typing in the rename input, accept/cancel,
+  // candidate navigation, word-highlight navigation, linked typing,
+  // the context menu) and compares the rename widget DOM (classes,
+  // input, button, candidate list, label, geometry), the overlay
+  // message, the word/linked/selection highlight decorations, focus,
+  // the actions, the options and the provider/event trace after
+  // every step.
+  import { ready, monaco as rustaco } from '../../web/rustaco.js';
+  const loaded = new Promise((resolve) => {
+    require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+    require(['vs/editor/editor.main'], () => resolve(window.monaco));
+  });
+  const editors = {};
+  const editors2 = {};
+  const disposables = {};
+  const otherModels = {};
+  const apis = {};
+  let trace = [];
+  window.ready = Promise.all([ready(), loaded]);
+
+  const replaceResources = (value, editor, side) => {
+    if (Array.isArray(value)) return value.map((entry) => replaceResources(entry, editor, side));
+    if (value && typeof value === 'object') {
+      const out = {};
+      for (const [key, entry] of Object.entries(value)) {
+        if (key === 'resource' && entry === '$model') out[key] = editor.getModel().uri;
+        else if (key === 'resource' && entry === '$other') out[key] = otherModels[side].uri;
+        else if ((key === 'newResource' || key === 'oldResource') && typeof entry === 'string') {
+          out[key] = apis[side].Uri.parse(entry);
+        } else out[key] = replaceResources(entry, editor, side);
+      }
+      return out;
+    }
+    return value;
+  };
+
+  const maybeDelay = (spec, answer) => {
+    if (spec.delayMs) {
+      return new Promise((resolve, reject) => {
+        setTimeout(() => {
+          try { resolve(answer()); } catch (e) { reject(e); }
+        }, spec.delayMs);
+      });
+    }
+    return answer();
+  };
+
+  window.open = async (side, c) => {
+    const [, monaco] = await window.ready;
+    window.close(side);
+    document.getElementById('monaco').style.display = side === 'monaco' ? 'block' : 'none';
+    document.getElementById('rustaco').style.display = side === 'rustaco' ? 'block' : 'none';
+    document.getElementById('monaco2').style.display = side === 'monaco' && c.secondEditor ? 'block' : 'none';
+    document.getElementById('rustaco2').style.display = side === 'rustaco' && c.secondEditor ? 'block' : 'none';
+    const api = side === 'monaco' ? monaco : rustaco;
+    apis[side] = api;
+    trace = [];
+    disposables[side] = [];
+    otherModels[side] = api.editor.createModel(
+      c.otherModel?.value ?? 'other alpha\nsecond alpha',
+      c.language ?? 'plaintext',
+      api.Uri.parse(c.otherModel?.uri ?? 'file:///other.txt'));
+    const extra = side === 'monaco'
+      ? { editContext: false, pasteAs: { enabled: false }, minimap: { enabled: false } }
+      : { minimap: { enabled: false } };
+    const editor = api.editor.create(document.getElementById(side), {
+      value: c.value, language: c.language ?? 'plaintext',
+      fontFamily: 'monospace', fontSize: 14, lineHeight: 20,
+      theme: c.theme ?? 'vs-dark', ...extra, ...c.options,
+    });
+    editors[side] = editor;
+    if (c.secondEditor) {
+      editors2[side] = api.editor.create(document.getElementById(`${side}2`), {
+        model: otherModels[side], fontFamily: 'monospace', fontSize: 14,
+        lineHeight: 20, theme: c.theme ?? 'vs-dark', ...extra, ...c.options,
+      });
+    }
+    (c.renameProviders ?? []).forEach((spec, index) => {
+      const provider = {
+        provideRenameEdits(model, position, newName) {
+          trace.push(`provide${index}:${position.lineNumber},${position.column}:${newName}`);
+          return maybeDelay(spec, () => {
+            if (spec.provideThrows) throw new Error(spec.provideThrows);
+            if (spec.provide === null) return null;
+            if (spec.provideReject) return { edits: [], rejectReason: spec.provideReject };
+            if (spec.provideEdits) {
+              return { edits: replaceResources(structuredClone(spec.provideEdits), editor, side) };
+            }
+            // Default: replace every `alpha` in both models.
+            const edits = [];
+            for (const m of [model, otherModels[side]]) {
+              for (const match of m.findMatches('alpha', true, false, true, null, false)) {
+                edits.push({ resource: m.uri, textEdit: { range: match.range, text: newName } });
+              }
+            }
+            return { edits };
+          });
+        },
+      };
+      if (!spec.noResolve) {
+        provider.resolveRenameLocation = (model, position) => {
+          trace.push(`resolve${index}:${position.lineNumber},${position.column}`);
+          return maybeDelay({ delayMs: spec.resolveDelayMs }, () => {
+            if (spec.resolveThrows !== undefined) throw spec.resolveThrows;
+            if (spec.resolve === null) return null;
+            if (spec.resolveReject) {
+              return {
+                range: spec.resolveRange ?? {
+                  startLineNumber: position.lineNumber, startColumn: 7,
+                  endLineNumber: position.lineNumber, endColumn: 12,
+                },
+                text: spec.resolveText ?? 'alpha',
+                rejectReason: spec.resolveReject,
+              };
+            }
+            if (spec.resolveRange || spec.resolveText) {
+              return { range: spec.resolveRange, text: spec.resolveText };
+            }
+            return undefined;
+          });
+        };
+      }
+      disposables[side].push(api.languages.registerRenameProvider(
+        spec.selector ?? (c.language ?? 'plaintext'), provider));
+    });
+    (c.namesProviders ?? []).forEach((spec, index) => {
+      disposables[side].push(api.languages.registerNewSymbolNameProvider(
+        spec.selector ?? (c.language ?? 'plaintext'), {
+          supportsAutomaticNewSymbolNamesTriggerKind:
+            Promise.resolve(!!spec.supportsAutomatic),
+          provideNewSymbolNames(model, range, triggerKind) {
+            trace.push(`names${index}:${triggerKind}:${range.startLineNumber},${range.startColumn}-${range.endLineNumber},${range.endColumn}`);
+            return structuredClone(spec.names ?? []);
+          },
+        }));
+    });
+    (c.highlightProviders ?? []).forEach((spec, index) => {
+      disposables[side].push(api.languages.registerDocumentHighlightProvider(
+        spec.selector ?? (c.language ?? 'plaintext'), {
+          provideDocumentHighlights(model, position) {
+            trace.push(`highlight${index}:${position.lineNumber},${position.column}`);
+            return maybeDelay(spec, () => {
+              if (spec.throws) throw new Error('highlight failed');
+              return spec.highlights === null
+                ? null : structuredClone(spec.highlights ?? []);
+            });
+          },
+        }));
+    });
+    (c.linkedProviders ?? []).forEach((spec, index) => {
+      disposables[side].push(api.languages.registerLinkedEditingRangeProvider(
+        spec.selector ?? (c.language ?? 'plaintext'), {
+          provideLinkedEditingRanges(model, position) {
+            trace.push(`linked${index}:${position.lineNumber},${position.column}`);
+            if (spec.ranges === null) return null;
+            const result = { ranges: structuredClone(spec.ranges ?? []) };
+            if (spec.wordPattern) result.wordPattern = new RegExp(spec.wordPattern);
+            return result;
+          },
+        }));
+    });
+    if (c.selections) {
+      editor.setSelections(c.selections.map(([al, ac, pl, pc]) => new api.Selection(al, ac, pl, pc)));
+    }
+    editor.onDidChangeModelContent((e) => trace.push(`content:${e.changes.map((ch) => `${ch.range.startLineNumber},${ch.range.startColumn}-${ch.range.endLineNumber},${ch.range.endColumn}=${JSON.stringify(ch.text)}`).join(';')}`));
+    editor.onDidChangeCursorSelection((e) => trace.push(`selection:${e.source}:${e.reason}`));
+    editor.focus();
+    await new Promise((r) => setTimeout(r, 1400));
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    trace = [];
+  };
+  window.close = (side) => {
+    editors[side]?.dispose();
+    editors[side] = null;
+    editors2[side]?.dispose();
+    editors2[side] = null;
+    for (const d of disposables[side] ?? []) d.dispose();
+    disposables[side] = [];
+    otherModels[side]?.dispose();
+    otherModels[side] = null;
+  };
+  window.editor = (side) => editors[side];
+  window.api = (side) => apis[side];
+  window.clearTrace = () => { trace = []; };
+  window.pointAt = (side, lineNumber, column, dx = 2, dy = 10) => {
+    const root = document.getElementById(side);
+    const pos = editors[side].getScrolledVisiblePosition({ lineNumber, column });
+    const rect = root.getBoundingClientRect();
+    return [rect.left + pos.left + dx, rect.top + pos.top + dy];
+  };
+  const center = (el) => {
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    return [rect.left + rect.width / 2, rect.top + rect.height / 2];
+  };
+  window.renameButtonPoint = (side) => center(
+    document.getElementById(side).querySelector('.rename-suggestions-button'));
+  // Monaco's context menu lives in a shadow root; Rustaco's is the
+  // simplified shell menu in the document.
+  const deepQueryAll = (selector) => {
+    const found = [...document.querySelectorAll(selector)];
+    for (const el of document.querySelectorAll('*')) {
+      if (el.shadowRoot) found.push(...el.shadowRoot.querySelectorAll(selector));
+    }
+    return found;
+  };
+  const menuItems = () => deepQueryAll(
+    '.rustaco-context-menu .monaco-menu-item, .monaco-menu .action-label');
+  window.menuItemPoint = (side, text) => center(
+    menuItems().find((el) => el.textContent.trim() === text));
+
+  const classes = (el) => (el && typeof el.className === 'string'
+    ? el.className.split(/\s+/).filter(Boolean).sort().join(' ')
+      .replace(/list_id_\d+/g, 'list_id') : null);
+  const rectOf = (root, el) => {
+    const rect = el.getBoundingClientRect();
+    const rootRect = root.getBoundingClientRect();
+    return [Math.round(rect.left - rootRect.left), Math.round(rect.top - rootRect.top),
+      Math.round(rect.width), Math.round(rect.height)];
+  };
+  const visible = (el) => el && el.getBoundingClientRect().width > 0
+    && getComputedStyle(el).display !== 'none'
+    && getComputedStyle(el).visibility !== 'hidden';
+  const colorId = (color) => (typeof color === 'string' ? color : color?.id ?? null);
+
+  const decorationsOf = (editor) => {
+    const model = editor?.getModel();
+    const out = [];
+    if (!model) return out;
+    for (let line = 1; line <= model.getLineCount(); line++) {
+      for (const d of editor.getLineDecorations(line) ?? []) {
+        if (!/wordHighlight|selectionHighlight|linked-editing/.test(d.options.className ?? '')) continue;
+        out.push([
+          d.options.className, d.options.description ?? null,
+          d.range.startLineNumber, d.range.startColumn,
+          d.range.endLineNumber, d.range.endColumn,
+          d.options.stickiness ?? null,
+          d.options.overviewRuler?.position ?? null,
+          colorId(d.options.overviewRuler?.color),
+          d.options.minimap?.position ?? null,
+          colorId(d.options.minimap?.color),
+        ]);
+      }
+    }
+    return out.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  };
+
+  const RENAME_ACTIONS = [
+    'editor.action.rename', 'editor.action.linkedEditing',
+    'editor.action.wordHighlight.next', 'editor.action.wordHighlight.prev',
+    'editor.action.wordHighlight.trigger',
+  ];
+  window.snapshot = (side) => {
+    const root = document.getElementById(side);
+    const editor = editors[side];
+    const box = root.querySelector('.rename-box');
+    const input = box?.querySelector('.rename-input');
+    const button = box?.querySelector('.rename-suggestions-button');
+    const listContainer = box?.querySelector('.rename-candidate-list-container');
+    const list = box?.querySelector('.monaco-list');
+    const label = box?.querySelector('.rename-label');
+    const message = root.querySelector('.monaco-editor-overlaymessage');
+    const active = document.activeElement;
+    return {
+      value: editor.getValue(),
+      otherValue: otherModels[side]?.getValue() ?? null,
+      sels: editor.getSelections()?.map((s) => [s.selectionStartLineNumber,
+        s.selectionStartColumn, s.positionLineNumber, s.positionColumn]) ?? null,
+      canUndo: editor.getModel()?.canUndo() ?? null,
+      canRedo: editor.getModel()?.canRedo() ?? null,
+      otherCanUndo: otherModels[side]?.canUndo() ?? null,
+      renameBox: visible(box) ? {
+        classes: classes(box),
+        widgetId: box.getAttribute('widgetid'),
+        visibleAttr: box.getAttribute('monaco-visible-content-widget'),
+        parent: classes(box.parentElement),
+        rect: rectOf(root, box),
+        minWidth: box.style.minWidth,
+        input: {
+          classes: classes(input),
+          type: input.type,
+          ariaLabel: input.getAttribute('aria-label'),
+          value: input.value,
+          selectionStart: input.selectionStart,
+          selectionEnd: input.selectionEnd,
+          size: input.size,
+          selectionStartAttr: input.getAttribute('selectionstart'),
+          selectionEndAttr: input.getAttribute('selectionend'),
+          placeholder: input.placeholder,
+        },
+        button: {
+          classes: classes(button),
+          tabIndex: button.tabIndex,
+          ariaLabel: button.getAttribute('aria-label'),
+          display: button.style.display,
+          icon: classes(button.firstElementChild),
+        },
+        listContainer: {
+          classes: classes(listContainer),
+          height: listContainer.style.height,
+          width: listContainer.style.width,
+        },
+        list: {
+          classes: classes(list),
+          role: list.getAttribute('role'),
+          tabIndex: list.tabIndex,
+        },
+        rows: [...box.querySelectorAll('.monaco-list-row')].map((row) => ({
+          classes: classes(row),
+          role: row.getAttribute('role'),
+          dataIndex: row.getAttribute('data-index'),
+          ariaSetsize: row.getAttribute('aria-setsize'),
+          ariaPosinset: row.getAttribute('aria-posinset'),
+          top: row.style.top,
+          height: row.style.height,
+          text: row.textContent,
+        })),
+        label: {
+          classes: classes(label),
+          text: label.textContent,
+          display: getComputedStyle(label).display,
+          fontSize: label.style.fontSize,
+        },
+      } : null,
+      message: visible(message) ? {
+        classes: classes(message),
+        widgetId: message.getAttribute('widgetid'),
+        text: message.querySelector('.message')?.textContent ?? null,
+        rect: rectOf(root, message),
+      } : null,
+      decorations: decorationsOf(editor),
+      otherDecorations: editors2[side] ? decorationsOf(editors2[side]) : null,
+      contextMenuRename: menuItems()
+        .some((el) => el.textContent.trim() === 'Rename Symbol'),
+      focused: menuItems().length > 0
+        ? 'context-menu'
+        : active && root.contains(active)
+          ? classes(active) || active.tagName.toLowerCase() : null,
+      options: [91, 92, 93, 78, 108].map((id) => editor.getOption(id) ?? null),
+      actions: editor.getActions()
+        .filter((a) => RENAME_ACTIONS.includes(a.id))
+        .map((a) => [a.id, a.label])
+        .sort((a, b) => a[0].localeCompare(b[0])),
+      contributions: [
+        !!editor.getContribution('editor.contrib.renameController'),
+        !!editor.getContribution('editor.contrib.linkedEditing'),
+        !!editor.getContribution('editor.contrib.wordHighlighter'),
+      ],
+      trace: [...trace],
+    };
+  };
+</script>

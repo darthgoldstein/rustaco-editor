@@ -1,0 +1,251 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Color picker conformance page</title>
+<div id="monaco" style="position:absolute;top:0;left:0;width:800px;height:500px"></div>
+<div id="rustaco" style="position:absolute;top:0;left:0;width:800px;height:500px;display:none"></div>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script type="module">
+  // Milestone 7 color picker gate: Monaco and Rustaco on one page
+  // (color-run.cjs). Same providers and scripted steps; value,
+  // selections, options, actions, decorations and decorator spans,
+  // hover/standalone picker DOM and geometry, and trace must match.
+  import { ready, monaco as rustaco } from '../../web/rustaco.js';
+  const loaded = new Promise((resolve) => {
+    require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+    require(['vs/editor/editor.main'], () => resolve(window.monaco));
+  });
+  const editors = {};
+  const models = {};
+  const disposables = {};
+  const apis = {};
+  let trace = [];
+  window.ready = Promise.all([ready(), loaded]);
+
+  const rangeOf = ([sl, sc, el, ec]) => ({
+    startLineNumber: sl, startColumn: sc, endLineNumber: el, endColumn: ec,
+  });
+  const rangeText = (range) =>
+    `${range.startLineNumber},${range.startColumn}-${range.endLineNumber},${range.endColumn}`;
+
+  function registerProviders(side, c) {
+    const api = apis[side];
+    const language = c.language ?? 'plaintext';
+    (c.providers?.color ?? []).forEach((spec, index) => {
+      const provider = {
+        provideDocumentColors(model, token) {
+          trace.push(`colors${index}`);
+          if (spec.throws) throw new Error(spec.throws);
+          if (spec.result === 'null') return null;
+          return (spec.colors ?? []).map((entry) => ({
+            range: rangeOf(entry.range),
+            color: {
+              red: entry.color[0], green: entry.color[1],
+              blue: entry.color[2], alpha: entry.color[3],
+            },
+          }));
+        },
+        provideColorPresentations(model, colorInfo, token) {
+          const { red, green, blue, alpha } = colorInfo.color;
+          trace.push(`presentations${index}:`
+            + [red, green, blue, alpha].map((v) => Math.round(v * 1000) / 1000).join(','));
+          if (spec.presentations === 'rgb') {
+            const label = `rgb(${Math.round(red * 255)}, ${Math.round(green * 255)}, `
+              + `${Math.round(blue * 255)})`;
+            return [{ label, textEdit: { range: colorInfo.range, text: label } }];
+          }
+          return (spec.presentations ?? []).map((p) => ({
+            label: p.label,
+            textEdit: p.textEdit
+              ? { range: rangeOf(p.textEdit.range), text: p.textEdit.text } : undefined,
+            additionalTextEdits: p.additionalTextEdits?.map((e) => ({
+              range: rangeOf(e.range), text: e.text,
+            })),
+          }));
+        },
+      };
+      disposables[side].push(api.languages.registerColorProvider(
+        spec.selector ?? language, provider));
+    });
+  }
+
+  window.openCase = async (side, c) => {
+    const [, monaco] = await window.ready;
+    window.close(side);
+    document.getElementById('monaco').style.display = side === 'monaco' ? 'block' : 'none';
+    document.getElementById('rustaco').style.display = side === 'rustaco' ? 'block' : 'none';
+    const api = side === 'monaco' ? monaco : rustaco;
+    apis[side] = api;
+    trace = [];
+    disposables[side] = [];
+    const language = c.language ?? 'plaintext';
+    models[side] = {
+      main: api.editor.createModel(c.value, language, api.Uri.parse(c.uri ?? 'file:///src/main.css')),
+    };
+    if (c.registerBefore) registerProviders(side, c);
+    const extra = side === 'monaco'
+      ? { editContext: false, pasteAs: { enabled: false }, minimap: { enabled: false } }
+      : { minimap: { enabled: false } };
+    const editor = api.editor.create(document.getElementById(side), {
+      model: models[side].main,
+      fontFamily: 'monospace', fontSize: 14, lineHeight: 20,
+      theme: c.theme ?? 'vs-dark', ...extra, ...c.options,
+    });
+    editors[side] = editor;
+    if (!c.registerBefore) registerProviders(side, c);
+    if (c.selections) {
+      editor.setSelections(c.selections.map(([al, ac, pl, pc]) => new api.Selection(al, ac, pl, pc)));
+    }
+    editor.focus();
+    await new Promise((r) => setTimeout(r, 1400));
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    trace = [];
+  };
+  window.close = (side) => {
+    editors[side]?.dispose();
+    editors[side] = null;
+    for (const d of disposables[side] ?? []) d.dispose();
+    disposables[side] = [];
+    models[side]?.main.dispose();
+    models[side] = null;
+  };
+  window.editor = (side) => editors[side];
+  window.clearTrace = () => { trace = []; };
+  window.disposeProviders = (side) => {
+    for (const d of disposables[side] ?? []) d.dispose();
+    disposables[side] = [];
+  };
+  window.pointAt = (side, lineNumber, column, dx = 2, dy = 10) => {
+    const root = document.getElementById(side);
+    const pos = editors[side].getScrolledVisiblePosition({ lineNumber, column });
+    const rect = root.getBoundingClientRect();
+    return [rect.left + pos.left + dx, rect.top + pos.top + dy];
+  };
+  window.elementPoint = (side, selector, fx = 0.5, fy = 0.5, index = 0) => {
+    const root = document.getElementById(side);
+    const el = root.querySelectorAll(selector)[index];
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    return [rect.left + rect.width * fx, rect.top + rect.height * fy];
+  };
+
+  const visible = (el) => !!el && el.getClientRects().length > 0
+    && getComputedStyle(el).visibility !== 'hidden'
+    && getComputedStyle(el).display !== 'none';
+  const normClass = (className) => className
+    .replace(/dyn-rule-\d+-\d+/g, 'dyn-rule').trim();
+
+  function pickerSnapshot(root, scope) {
+    const widget = scope?.querySelector('.colorpicker-widget');
+    if (!visible(widget)) return null;
+    const rootRect = root.getBoundingClientRect();
+    const rectOf = (el) => {
+      if (!el) return null;
+      const rect = el.getBoundingClientRect();
+      return [Math.round(rect.left - rootRect.left), Math.round(rect.top - rootRect.top),
+        Math.round(rect.width), Math.round(rect.height)];
+    };
+    const picked = widget.querySelector('.picked-color');
+    const original = widget.querySelector('.original-color');
+    const selection = widget.querySelector('.saturation-selection');
+    const sliders = [...widget.querySelectorAll('.slider')];
+    const overlay = widget.querySelector('.opacity-strip .overlay, .opacity-strip .standalone-overlay');
+    // Standalone geometry feedback in Monaco (header sizing) makes
+    // exact widths unstable; compare sizes only there.
+    const standalone = !!widget.querySelector('.insert-button');
+    const sizeOf = (el) => {
+      const r = rectOf(el);
+      return r ? [Math.round(r[2] / 16) * 16, r[3]] : null;
+    };
+    return {
+      rect: standalone ? sizeOf(widget) : rectOf(widget),
+      headerClass: widget.querySelector('.colorpicker-header')?.className,
+      bodyClass: widget.querySelector('.colorpicker-body')?.className,
+      label: widget.querySelector('.picked-color-presentation')?.textContent,
+      pickedClass: picked?.className,
+      pickedBg: picked ? getComputedStyle(picked).backgroundColor : null,
+      pickedTitle: picked?.getAttribute('title'),
+      originalBg: original ? getComputedStyle(original).backgroundColor : null,
+      saturation: standalone ? sizeOf(widget.querySelector('.saturation-wrap')) : rectOf(widget.querySelector('.saturation-wrap')),
+      selection: selection ? (standalone
+        ? [Math.round(parseFloat(selection.style.left) / widget.querySelector('.saturation-wrap').clientWidth * 100),
+           Math.round(parseFloat(selection.style.top))]
+        : [selection.style.left, selection.style.top].map(v => `${Math.round(parseFloat(v))}px`)) : null,
+      strips: [...widget.querySelectorAll('.strip, .standalone-strip')]
+        .map((el) => {
+          const r = standalone ? sizeOf(el) : rectOf(el);
+          return [el.className, r];
+        }),
+      sliderTops: sliders.map((el) => `${Math.round(parseFloat(el.style.top))}px`),
+      overlayBg: overlay?.style.background ?? null,
+      insert: widget.querySelector('.insert-button')?.textContent ?? null,
+      close: !!widget.querySelector('.close-button'),
+    };
+  }
+
+  window.snapshot = (side) => {
+    const root = document.getElementById(side);
+    const editor = editors[side];
+    const model = editor.getModel();
+    const hover = root.querySelector('.monaco-hover');
+    const standalone = root.querySelector('.standalone-colorpicker-body');
+    const rootRect = root.getBoundingClientRect();
+    const rectOf = (el) => {
+      if (!visible(el)) return null;
+      const rect = el.getBoundingClientRect();
+      return [Math.round(rect.left - rootRect.left), Math.round(rect.top - rootRect.top),
+        Math.round(rect.width), Math.round(rect.height)];
+    };
+    const actionIds = [
+      'editor.action.showOrFocusStandaloneColorPicker',
+      'editor.action.hideColorPicker',
+      'editor.action.insertColorWithStandaloneColorPicker',
+    ];
+    return {
+      value: editor.getValue(),
+      sels: editor.getSelections()?.map((s) => [s.selectionStartLineNumber,
+        s.selectionStartColumn, s.positionLineNumber, s.positionColumn]) ?? null,
+      focused: standalone?.contains(document.activeElement) ? 'standalone'
+        : root.contains(document.activeElement) ? 'editor' : null,
+      options: [26, 27, 171, 172].map((id) => editor.getOption(id) ?? null),
+      actions: actionIds.map((id) => {
+        const action = editor.getAction(id);
+        return action ? [action.label, action.precondition ?? null] : null;
+      }),
+      supported: editor.getSupportedActions().map((a) => a.id)
+        .filter((id) => actionIds.includes(id)).sort(),
+      contributions: [
+        'editor.contrib.colorDetector',
+        'editor.contrib.colorContribution',
+        'editor.contrib.standaloneColorPickerController',
+      ].map((id) => !!editor.getContribution(id)),
+      decorations: (model?.getAllDecorations() ?? [])
+        .filter((d) => d.options.description === 'colorDetector' || d.options.before)
+        .map((d) => [
+          d.options.description, rangeText(d.range),
+          normClass(d.options.before?.inlineClassName ?? ''),
+          d.options.before?.content ?? null,
+          d.options.before?.widthInEm ?? null,
+          d.options.before?.inlineClassNameAffectsLetterSpacing ?? null,
+        ])
+        .sort(),
+      tracking: (model?.getAllDecorations() ?? [])
+        .filter((d) => d.options.description === 'empty' && !d.options.before
+          && !d.options.inlineClassName && !d.options.className)
+        .map((d) => rangeText(d.range)).sort(),
+      decoratorSpans: [...root.querySelectorAll('.view-line .colorpicker-color-decoration')]
+        .map((el) => [
+          normClass(el.className), getComputedStyle(el).backgroundColor, rectOf(el),
+        ]),
+      hover: visible(hover) ? {
+        rect: rectOf(hover),
+        text: hover.textContent.replace(/\s+/g, ' ').trim(),
+        picker: pickerSnapshot(root, hover),
+      } : null,
+      standalone: visible(standalone) ? {
+        rect: (() => { const r = rectOf(standalone); r[2] = Math.round(r[2] / 16) * 16; return r; })(),
+        picker: pickerSnapshot(root, standalone),
+      } : null,
+      trace: [...trace],
+    };
+  };
+</script>

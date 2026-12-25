@@ -1,15 +1,16 @@
 //! Monaco's `CursorMove` command: `CursorMove.parse` (`cursorMoveCommands.ts`), `CursorMoveImpl._move`
 //! and `CursorMoveCommands.simpleMove` (`coreCommands.ts`, `cursorMoveCommands.ts`).
 //!
-//! The editor has no wrapping or folding, so view lines are model lines and the wrapped-line directions
-//! reduce to model-line moves. The folded-line unit reduces to a model-line move by the number of
-//! visible lines it crosses, and with no hidden areas that count is the requested count clamped to the
-//! document. The viewport directions need the scroll position and are parsed but not executed; see
-//! [`move_cursors`].
+//! The editor has no wrapping, so view lines are the visible model lines:
+//! the wrapped-line unit moves by visible lines (hidden lines are skipped),
+//! the line unit by model lines, and the folded-line unit by
+//! `_targetFoldedUp` / `_targetFoldedDown`. The viewport directions need the
+//! scroll position and are parsed but not executed; see [`move_cursors`].
 
 use crate::cursor::{
     first_non_whitespace_column, in_view, last_non_whitespace_column, max_column, move_down,
-    move_left, move_right, move_up, CursorConfig, CursorState,
+    move_down_view, move_left_view, move_right_view, move_up, move_up_view, CursorConfig,
+    CursorState,
 };
 use crate::model::TextModel;
 
@@ -109,26 +110,55 @@ fn is_blank_line(model: &TextModel, line: usize) -> bool {
 }
 
 /// `MoveOperations.moveToPrevBlankLine`: the value is ignored, and the cursor lands on column 1.
-fn move_to_prev_blank_line(model: &TextModel, s: CursorState, select: bool) -> CursorState {
+fn move_to_prev_blank_line(
+    model: &TextModel,
+    s: CursorState,
+    select: bool,
+    hidden: &[(usize, usize)],
+) -> CursorState {
+    // On the view model the walk steps over visible lines only.
+    let prev = |line: usize| crate::folding::target_folded_up(line, 1, hidden);
     let mut line = s.position.line;
     while line > 1 && is_blank_line(model, line) {
-        line -= 1;
+        let next = prev(line);
+        if next == line {
+            break;
+        }
+        line = next;
     }
     while line > 1 && !is_blank_line(model, line) {
-        line -= 1;
+        let next = prev(line);
+        if next == line {
+            break;
+        }
+        line = next;
     }
     s.move_to(select, line, 1, 0)
 }
 
 /// `MoveOperations.moveToNextBlankLine`: the mirror of [`move_to_prev_blank_line`].
-fn move_to_next_blank_line(model: &TextModel, s: CursorState, select: bool) -> CursorState {
+fn move_to_next_blank_line(
+    model: &TextModel,
+    s: CursorState,
+    select: bool,
+    hidden: &[(usize, usize)],
+) -> CursorState {
     let line_count = model.line_count();
+    let next = |line: usize| crate::folding::target_folded_down(line, 1, hidden, line_count);
     let mut line = s.position.line;
     while line < line_count && is_blank_line(model, line) {
-        line += 1;
+        let stepped = next(line);
+        if stepped == line {
+            break;
+        }
+        line = stepped;
     }
     while line < line_count && !is_blank_line(model, line) {
-        line += 1;
+        let stepped = next(line);
+        if stepped == line {
+            break;
+        }
+        line = stepped;
     }
     s.move_to(select, line, 1, 0)
 }
@@ -142,18 +172,15 @@ fn move_up_by_folded_lines(
     s: CursorState,
     select: bool,
     count: i64,
+    hidden: &[(usize, usize)],
 ) -> CursorState {
     let start = if s.has_selection() && !select {
         s.selection().range().start.line
     } else {
         s.position.line
     };
-    let target = if count <= 0 {
-        start as i64
-    } else {
-        (start as i64 - count).max(1)
-    };
-    let delta = start as i64 - target;
+    let target = crate::folding::target_folded_up(start, count, hidden);
+    let delta = start as i64 - target as i64;
     if delta == 0 {
         return s;
     }
@@ -168,19 +195,16 @@ fn move_down_by_folded_lines(
     s: CursorState,
     select: bool,
     count: i64,
+    hidden: &[(usize, usize)],
 ) -> CursorState {
     let start = if s.has_selection() && !select {
         s.selection().range().end.line
     } else {
         s.position.line
     };
-    let line_count = model.line_count() as i64;
-    let target = if count <= 0 {
-        start as i64
-    } else {
-        (start as i64 + count).min(line_count)
-    };
-    let delta = target - start as i64;
+    let target =
+        crate::folding::target_folded_down(start, count, hidden, model.line_count());
+    let delta = target as i64 - start as i64;
     if delta == 0 {
         return s;
     }
@@ -194,6 +218,7 @@ fn simple_move(
     model: &TextModel,
     s: CursorState,
     args: CursorMoveArgs,
+    hidden: &[(usize, usize)],
 ) -> Option<CursorState> {
     use CursorMoveDirection as D;
     use CursorMoveUnit as U;
@@ -208,39 +233,41 @@ fn simple_move(
                 args.value
             };
             if args.direction == D::Left {
-                in_view(model, s, |v| move_left(config, model, v, select, n))
+                in_view(model, s, |v| move_left_view(config, model, v, select, n, hidden))
             } else {
-                in_view(model, s, |v| move_right(config, model, v, select, n))
+                in_view(model, s, |v| move_right_view(config, model, v, select, n, hidden))
             }
         }
         D::Up => {
             if args.unit == U::FoldedLine {
-                move_up_by_folded_lines(config, model, s, select, args.value)
+                move_up_by_folded_lines(config, model, s, select, args.value, hidden)
             } else if wrapped {
-                in_view(model, s, |v| move_up(config, model, v, select, args.value))
+                in_view(model, s, |v| {
+                    move_up_view(config, model, v, select, args.value, hidden)
+                })
             } else {
                 move_up(config, model, s, select, args.value)
             }
         }
         D::Down => {
             if args.unit == U::FoldedLine {
-                move_down_by_folded_lines(config, model, s, select, args.value)
+                move_down_by_folded_lines(config, model, s, select, args.value, hidden)
             } else if wrapped {
                 in_view(model, s, |v| {
-                    move_down(config, model, v, select, args.value)
+                    move_down_view(config, model, v, select, args.value, hidden)
                 })
             } else {
                 move_down(config, model, s, select, args.value)
             }
         }
         D::PrevBlankLine if wrapped => {
-            in_view(model, s, |v| move_to_prev_blank_line(model, v, select))
+            in_view(model, s, |v| move_to_prev_blank_line(model, v, select, hidden))
         }
-        D::PrevBlankLine => move_to_prev_blank_line(model, s, select),
+        D::PrevBlankLine => move_to_prev_blank_line(model, s, select, &[]),
         D::NextBlankLine if wrapped => {
-            in_view(model, s, |v| move_to_next_blank_line(model, v, select))
+            in_view(model, s, |v| move_to_next_blank_line(model, v, select, hidden))
         }
-        D::NextBlankLine => move_to_next_blank_line(model, s, select),
+        D::NextBlankLine => move_to_next_blank_line(model, s, select, &[]),
         D::WrappedLineStart
         | D::WrappedLineFirstNonWhitespaceCharacter
         | D::WrappedLineColumnCenter
@@ -286,10 +313,11 @@ pub fn move_cursors(
     config: &CursorConfig,
     cursors: &[CursorState],
     args: CursorMoveArgs,
+    hidden: &[(usize, usize)],
 ) -> Option<Vec<CursorState>> {
     cursors
         .iter()
-        .map(|s| simple_move(config, model, *s, args))
+        .map(|s| simple_move(config, model, *s, args, hidden))
         .collect()
 }
 

@@ -1,0 +1,230 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Format conformance page</title>
+<div id="monaco" style="position:absolute;top:0;left:0;width:600px;height:300px"></div>
+<div id="rustaco" style="position:absolute;top:0;left:0;width:600px;height:300px;display:none"></div>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script type="module">
+  // Milestone 7 formatting gates: Monaco and Rustaco on one page
+  // (format-run.cjs). Each case registers the same document, range
+  // and on-type formatting providers, opens both editors with the
+  // same value and selections, runs the same scripted steps (the
+  // format actions and keybindings, typing trigger characters,
+  // pasting, the context menu, undo/redo) and compares the value,
+  // selections, undo state, options, actions, context-menu entries
+  // and the provider/event trace after every step.
+  import { ready, monaco as rustaco } from '../../web/rustaco.js';
+  const loaded = new Promise((resolve) => {
+    require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+    require(['vs/editor/editor.main'], () => resolve(window.monaco));
+  });
+  const editors = {};
+  const disposables = {};
+  const apis = {};
+  let trace = [];
+  window.ready = Promise.all([ready(), loaded]);
+
+  const rangeText = (range) =>
+    `${range.startLineNumber},${range.startColumn}-${range.endLineNumber},${range.endColumn}`;
+  const optionsText = (options) => `${options.tabSize},${options.insertSpaces}`;
+
+  const answer = (spec, make) => {
+    const run = () => {
+      if (spec.throws) throw new Error(spec.throws);
+      if (spec.result === 'null') return null;
+      if (spec.result === 'undefined') return undefined;
+      if (spec.result === 'empty') return [];
+      return make();
+    };
+    if (spec.delayMs) {
+      return new Promise((resolve, reject) => {
+        setTimeout(() => {
+          try { resolve(run()); } catch (e) { reject(e); }
+        }, spec.delayMs);
+      });
+    }
+    return run();
+  };
+
+  const watchToken = (kind, index, token) => {
+    token.onCancellationRequested(() => trace.push(`${kind}${index}:cancelled`));
+  };
+
+  function registerProviders(side, c, editor) {
+    const api = apis[side];
+    const language = c.language ?? 'plaintext';
+    (c.docProviders ?? []).forEach((spec, index) => {
+      const provider = {
+        displayName: spec.displayName,
+        extensionId: spec.extensionId,
+        provideDocumentFormattingEdits(model, options, token) {
+          trace.push(`doc${index}:${optionsText(options)}`);
+          watchToken('doc', index, token);
+          return answer(spec, () => structuredClone(spec.edits ?? [{
+            range: model.getFullModelRange(),
+            text: spec.text ?? 'XXX YYY\nZZZ WWW\nEEE FFF',
+          }]));
+        },
+      };
+      disposables[side].push(api.languages.registerDocumentFormattingEditProvider(
+        spec.selector ?? language, provider));
+    });
+    (c.rangeProviders ?? []).forEach((spec, index) => {
+      const provider = {
+        displayName: spec.displayName,
+        extensionId: spec.extensionId,
+        provideDocumentRangeFormattingEdits(model, range, options, token) {
+          trace.push(`range${index}:${rangeText(range)}:${optionsText(options)}`);
+          watchToken('range', index, token);
+          return answer(spec, () => structuredClone(spec.edits ?? [{
+            range, text: spec.text ?? 'FORMATTED',
+          }]));
+        },
+      };
+      if (spec.rangesEdits !== undefined || spec.rangesResult) {
+        provider.provideDocumentRangesFormattingEdits = (model, ranges, options, token) => {
+          trace.push(`ranges${index}:[${ranges.map(rangeText).join(';')}]:${optionsText(options)}`);
+          watchToken('ranges', index, token);
+          return answer({ ...spec, result: spec.rangesResult }, () =>
+            structuredClone(spec.rangesEdits ?? [{
+              range: ranges[0], text: spec.text ?? 'FORMATTED',
+            }]));
+        };
+      }
+      disposables[side].push(api.languages.registerDocumentRangeFormattingEditProvider(
+        spec.selector ?? language, provider));
+    });
+    (c.onTypeProviders ?? []).forEach((spec, index) => {
+      const provider = {
+        autoFormatTriggerCharacters: spec.triggerCharacters ?? [';'],
+        provideOnTypeFormattingEdits(model, position, ch, options, token) {
+          trace.push(`onType${index}:${position.lineNumber},${position.column}:${JSON.stringify(ch)}:${optionsText(options)}`);
+          watchToken('onType', index, token);
+          return answer(spec, () => structuredClone(spec.edits ?? [{
+            range: {
+              startLineNumber: position.lineNumber, startColumn: 1,
+              endLineNumber: position.lineNumber,
+              endColumn: model.getLineMaxColumn(position.lineNumber),
+            },
+            text: spec.text ?? 'FORMATTED;',
+          }]));
+        },
+      };
+      disposables[side].push(api.languages.registerOnTypeFormattingEditProvider(
+        spec.selector ?? language, provider));
+    });
+  }
+
+  window.open = async (side, c) => {
+    const [, monaco] = await window.ready;
+    window.close(side);
+    document.getElementById('monaco').style.display = side === 'monaco' ? 'block' : 'none';
+    document.getElementById('rustaco').style.display = side === 'rustaco' ? 'block' : 'none';
+    const api = side === 'monaco' ? monaco : rustaco;
+    apis[side] = api;
+    trace = [];
+    disposables[side] = [];
+    if (c.registerBefore) registerProviders(side, c, null);
+    const extra = side === 'monaco'
+      ? { editContext: false, pasteAs: { enabled: false }, minimap: { enabled: false } }
+      : { minimap: { enabled: false } };
+    const editor = api.editor.create(document.getElementById(side), {
+      value: c.value, language: c.language ?? 'plaintext',
+      fontFamily: 'monospace', fontSize: 14, lineHeight: 20,
+      theme: c.theme ?? 'vs-dark', ...extra, ...c.options,
+    });
+    editors[side] = editor;
+    if (!c.registerBefore) registerProviders(side, c, editor);
+    if (c.selections) {
+      editor.setSelections(c.selections.map(([al, ac, pl, pc]) => new api.Selection(al, ac, pl, pc)));
+    }
+    editor.onDidChangeModelContent((e) => trace.push(`content:${e.changes.map((ch) => `${rangeText(ch.range)}=${JSON.stringify(ch.text)}`).join(';')}`));
+    editor.onDidChangeCursorSelection((e) => trace.push(`selection:${e.source}:${e.reason}`));
+    editor.onDidPaste((e) => trace.push(`paste:${rangeText(e.range)}:${e.languageId}`));
+    editor.focus();
+    await new Promise((r) => setTimeout(r, 1400));
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    trace = [];
+  };
+  window.close = (side) => {
+    editors[side]?.dispose();
+    editors[side] = null;
+    for (const d of disposables[side] ?? []) d.dispose();
+    disposables[side] = [];
+  };
+  window.editor = (side) => editors[side];
+  window.api = (side) => apis[side];
+  window.clearTrace = () => { trace = []; };
+  window.disposeProviders = (side) => {
+    for (const d of disposables[side] ?? []) d.dispose();
+    disposables[side] = [];
+  };
+  window.pointAt = (side, lineNumber, column, dx = 2, dy = 10) => {
+    const root = document.getElementById(side);
+    const pos = editors[side].getScrolledVisiblePosition({ lineNumber, column });
+    const rect = root.getBoundingClientRect();
+    return [rect.left + pos.left + dx, rect.top + pos.top + dy];
+  };
+  const center = (el) => {
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    return [rect.left + rect.width / 2, rect.top + rect.height / 2];
+  };
+  // Monaco's context menu lives in a shadow root; Rustaco's is the
+  // simplified shell menu in the document.
+  const deepQueryAll = (selector) => {
+    const found = [...document.querySelectorAll(selector)];
+    for (const el of document.querySelectorAll('*')) {
+      if (el.shadowRoot) found.push(...el.shadowRoot.querySelectorAll(selector));
+    }
+    return found;
+  };
+  const menuItems = () => deepQueryAll(
+    '.rustaco-context-menu .monaco-menu-item, .monaco-menu .action-label');
+  window.menuItemPoint = (side, text) => center(
+    menuItems().find((el) => el.textContent.trim() === text));
+
+  const classes = (el) => (el && typeof el.className === 'string'
+    ? el.className.split(/\s+/).filter(Boolean).sort().join(' ') : null);
+
+  const FORMAT_ACTIONS = ['editor.action.formatDocument', 'editor.action.formatSelection'];
+  window.snapshot = (side) => {
+    const root = document.getElementById(side);
+    const editor = editors[side];
+    const model = editor.getModel();
+    const active = document.activeElement;
+    const items = menuItems().map((el) => el.textContent.trim()).filter(Boolean);
+    return {
+      value: editor.getValue(),
+      sels: editor.getSelections()?.map((s) => [s.selectionStartLineNumber,
+        s.selectionStartColumn, s.positionLineNumber, s.positionColumn]) ?? null,
+      canUndo: model?.canUndo() ?? null,
+      canRedo: model?.canRedo() ?? null,
+      scrollTop: Math.round(editor.getScrollTop()),
+      eol: model ? JSON.stringify(model.getEOL()) : null,
+      modelOptions: model ? (() => {
+        const o = model.getOptions();
+        return [o.tabSize, o.indentSize, o.insertSpaces, o.trimAutoWhitespace];
+      })() : null,
+      formattingOptions: model ? model.getFormattingOptions() : null,
+      options: [64, 65].map((id) => editor.getOption(id) ?? null),
+      actions: editor.getActions()
+        .filter((a) => FORMAT_ACTIONS.includes(a.id))
+        .map((a) => [a.id, a.label, a.alias, a.precondition ?? null, a.isSupported()])
+        .sort((a, b) => a[0].localeCompare(b[0])),
+      supported: editor.getSupportedActions()
+        .map((a) => a.id).filter((id) => FORMAT_ACTIONS.includes(id)).sort(),
+      contributions: [
+        !!editor.getContribution('editor.contrib.autoFormat'),
+        !!editor.getContribution('editor.contrib.formatOnPaste'),
+      ],
+      menuFormat: [items.includes('Format Document'), items.includes('Format Selection')],
+      progress: !!root.querySelector('.monaco-progress-container, .progress-bit'),
+      focused: items.length > 0
+        ? 'context-menu'
+        : active && root.contains(active)
+          ? classes(active) || active.tagName.toLowerCase() : null,
+      trace: [...trace],
+    };
+  };
+</script>

@@ -1,0 +1,277 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Inline completions conformance page</title>
+<div id="monaco" style="position:absolute;top:0;left:0;width:800px;height:500px"></div>
+<div id="rustaco" style="position:absolute;top:0;left:0;width:800px;height:500px;display:none"></div>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script type="module">
+  // Milestone 7 inline completions gate: Monaco and Rustaco on one
+  // page (inline-run.cjs). Same providers and scripted steps; value,
+  // selections, ghost text, additional lines, toolbar, suggest
+  // widget state and provider trace must match.
+  import { ready, monaco as rustaco } from '../../web/rustaco.js';
+  const loaded = new Promise((resolve) => {
+    require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+    require(['vs/editor/editor.main'], () => resolve(window.monaco));
+  });
+  const editors = {};
+  const models = {};
+  const disposables = {};
+  const apis = {};
+  const emitters = {};
+  let trace = [];
+  window.ready = Promise.all([ready(), loaded]);
+
+  function itemOf(spec) {
+    const item = { insertText: spec.snippet ? { snippet: spec.snippet } : spec.insertText };
+    if (spec.range) {
+      item.range = {
+        startLineNumber: spec.range[0], startColumn: spec.range[1],
+        endLineNumber: spec.range[2], endColumn: spec.range[3],
+      };
+    }
+    if (spec.command) item.command = spec.command;
+    if (spec.shownCommand) item.shownCommand = spec.shownCommand;
+    if (spec.additionalTextEdits) {
+      item.additionalTextEdits = spec.additionalTextEdits.map((edit) => ({
+        range: {
+          startLineNumber: edit.range[0], startColumn: edit.range[1],
+          endLineNumber: edit.range[2], endColumn: edit.range[3],
+        },
+        text: edit.text,
+      }));
+    }
+    if (spec.warning) item.warning = { message: spec.warning };
+    if (spec.isInlineEdit) item.isInlineEdit = true;
+    if (spec.jumpToPosition) {
+      item.jumpToPosition = { lineNumber: spec.jumpToPosition[0], column: spec.jumpToPosition[1] };
+      delete item.insertText;
+    }
+    if (spec.hint) {
+      item.hint = { content: spec.hint.content, style: spec.hint.style ?? 1 };
+      if (spec.hint.range) {
+        item.hint.range = {
+          startLineNumber: spec.hint.range[0], startColumn: spec.hint.range[1],
+          endLineNumber: spec.hint.range[2], endColumn: spec.hint.range[3],
+        };
+      }
+      if (spec.hintOnly) delete item.insertText;
+    }
+    if (spec.uri) item.uri = rustaco.Uri.parse(spec.uri);
+    if (spec.completeBracketPairs) item.completeBracketPairs = true;
+    if (spec.showInlineEditMenu) item.showInlineEditMenu = true;
+    if (spec.showRange) {
+      item.showRange = {
+        startLineNumber: spec.showRange[0], startColumn: spec.showRange[1],
+        endLineNumber: spec.showRange[2], endColumn: spec.showRange[3],
+      };
+    }
+    return item;
+  }
+
+  function resultOf(spec, state) {
+    const results = spec.results ?? [{ items: spec.items ?? [] }];
+    const result = results[Math.min(state.calls++, results.length - 1)];
+    if (result === 'null') return null;
+    if (result.throws) throw new Error(result.throws);
+    const out = { items: (result.items ?? []).map(itemOf) };
+    if (result.suppressSuggestions !== undefined) {
+      out.suppressSuggestions = result.suppressSuggestions;
+    }
+    if (result.commands) {
+      out.commands = result.commands.map((command) => ({ command }));
+    }
+    if (result.enableForwardStability) out.enableForwardStability = true;
+    return spec.delay
+      ? new Promise((resolve) => setTimeout(() => resolve(out), spec.delay))
+      : out;
+  }
+
+  function registerProviders(side, c) {
+    const api = apis[side];
+    const language = c.language ?? 'plaintext';
+    emitters[side] = [];
+    (c.providers ?? []).forEach((spec, index) => {
+      const state = { calls: 0 };
+      const emitter = new api.Emitter();
+      emitters[side].push(emitter);
+      const provider = {
+        groupId: spec.groupId,
+        yieldsToGroupIds: spec.yieldsToGroupIds,
+        excludesGroupIds: spec.excludesGroupIds,
+        onDidChangeInlineCompletions: spec.onDidChange ? emitter.event : undefined,
+        provideInlineCompletions(model, position, context, token) {
+          trace.push(`provide${index}:${context.triggerKind}:`
+            + `${position.lineNumber},${position.column}:`
+            + `${context.selectedSuggestionInfo
+              ? `sel(${context.selectedSuggestionInfo.text})` : 'nosel'}:`
+            + `${context.includeInlineCompletions}/${context.includeInlineEdits}`
+            + `${context.changeHint ? `:hint(${JSON.stringify(context.changeHint.data)})` : ''}`);
+          return resultOf(spec, state);
+        },
+        handleItemDidShow(completions, item, updatedInsertText) {
+          trace.push(`shown${index}:${updatedInsertText}`);
+        },
+        handlePartialAccept(completions, item, acceptedCharacters, info) {
+          trace.push(`partial${index}:${acceptedCharacters}:${info.kind}:${info.acceptedLength}`);
+        },
+        handleEndOfLifetime(completions, item, reason, summary) {
+          trace.push(`eol${index}:${reason.kind}:shown=${summary.shown}`);
+        },
+        disposeInlineCompletions(completions, reason) {
+          trace.push(`dispose${index}:${reason.kind}`);
+        },
+      };
+      disposables[side].push(api.languages.registerInlineCompletionsProvider(
+        spec.selector ?? language, provider));
+    });
+    if (c.suggestItems) {
+      disposables[side].push(api.languages.registerCompletionItemProvider(language, {
+        provideCompletionItems(model, position) {
+          trace.push('suggestProvide');
+          const word = model.getWordUntilPosition(position);
+          return {
+            suggestions: c.suggestItems.map((label) => ({
+              label,
+              kind: api.languages.CompletionItemKind.Text,
+              insertText: label,
+              range: {
+                startLineNumber: position.lineNumber,
+                startColumn: word.startColumn,
+                endLineNumber: position.lineNumber,
+                endColumn: word.endColumn,
+              },
+            })),
+          };
+        },
+      }));
+    }
+    for (const id of c.commands ?? []) {
+      disposables[side].push(api.editor.registerCommand(id, (accessor, arg) => {
+        trace.push(`command:${id}:${arg ?? ''}`);
+      }));
+    }
+  }
+
+  window.openCase = async (side, c) => {
+    const [, monaco] = await window.ready;
+    window.close(side);
+    document.getElementById('monaco').style.display = side === 'monaco' ? 'block' : 'none';
+    document.getElementById('rustaco').style.display = side === 'rustaco' ? 'block' : 'none';
+    const api = side === 'monaco' ? monaco : rustaco;
+    apis[side] = api;
+    trace = [];
+    disposables[side] = [];
+    const language = c.language ?? 'plaintext';
+    models[side] = {
+      main: api.editor.createModel(c.value, language, api.Uri.parse(c.uri ?? 'file:///src/main.txt')),
+    };
+    if (c.registerBefore) registerProviders(side, c);
+    const extra = side === 'monaco'
+      ? { editContext: false, pasteAs: { enabled: false }, minimap: { enabled: false } }
+      : { minimap: { enabled: false } };
+    const editor = api.editor.create(document.getElementById(side), {
+      model: models[side].main,
+      fontFamily: 'monospace', fontSize: 14, lineHeight: 20,
+      theme: 'vs-dark', wordBasedSuggestions: 'off', ...extra, ...c.options,
+    });
+    editors[side] = editor;
+    if (!c.registerBefore) registerProviders(side, c);
+    if (c.selections) {
+      editor.setSelections(c.selections.map(([al, ac, pl, pc]) => new api.Selection(al, ac, pl, pc)));
+    }
+    editor.focus();
+    await new Promise((r) => setTimeout(r, 300));
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  };
+  window.close = (side) => {
+    editors[side]?.dispose();
+    editors[side] = null;
+    for (const d of disposables[side] ?? []) d.dispose();
+    disposables[side] = [];
+    models[side]?.main.dispose();
+    models[side] = null;
+  };
+  window.editor = (side) => editors[side];
+  window.clearTrace = () => { trace = []; };
+  window.disposeProviders = (side) => {
+    for (const d of disposables[side] ?? []) d.dispose();
+    disposables[side] = [];
+  };
+  window.fireChange = (side, index, data) => {
+    emitters[side]?.[index]?.fire(data === undefined ? undefined : { data });
+  };
+
+  const normalizeClass = (el) => el.className.split(/\s+/)
+    .filter((name) => name && !/^mtk/.test(name)).sort().join(' ');
+  const normalizeText = (text) => text.replace(/\u00a0/g, ' ');
+
+  window.snapshot = (side) => {
+    const root = document.getElementById(side);
+    const editor = editors[side];
+    const ghost = [...root.querySelectorAll(
+      '.ghost-text-decoration, .ghost-text-decoration-preview')]
+      .map((el) => [normalizeText(el.textContent), normalizeClass(el)]);
+    const additional = [...root.querySelectorAll('.suggest-preview-text .view-line')]
+      .map((el) => {
+        const spans = [];
+        for (const span of el.querySelectorAll('span')) {
+          if (span.childElementCount > 0) continue;
+          const entry = [normalizeText(span.textContent), normalizeClass(span)];
+          if (!entry[0]) continue;
+          const last = spans[spans.length - 1];
+          if (last && last[1] === entry[1]) last[0] += entry[0];
+          else spans.push(entry);
+        }
+        return spans;
+      });
+    const toolbar = root.querySelector('.inlineSuggestionsHints');
+    const toolbarVisible = !!toolbar && toolbar.style.display !== 'none'
+      && toolbar.getBoundingClientRect().height > 0;
+    const suggestWidget = root.querySelector('.suggest-widget');
+    const suggestVisible = !!suggestWidget
+      && suggestWidget.style.display !== 'none'
+      && suggestWidget.classList.contains('visible');
+    const actions = editor.getActions()
+      .filter((a) => a.id.includes('inlineSuggest'))
+      .map((a) => [a.id, a.label])
+      .sort((a, b) => a[0].localeCompare(b[0]));
+    const editDom = {
+      gutter: [...root.querySelectorAll(
+        '.inline-edits-view-gutter-indicator .icon')]
+        .filter((el) => el.getBoundingClientRect().height > 0).length > 0,
+      jump: (() => {
+        const el = root.querySelector('.inline-edit-jump-to-widget');
+        return el && getComputedStyle(el).display !== 'none'
+          ? normalizeText(el.textContent).replace(/\s+/g, '') : null;
+      })(),
+      charInsert: [...new Set([...root.querySelectorAll(
+        '.inlineCompletions-char-insert')]
+        .map((el) => normalizeClass(el).replace(/\bcdr\b/g, '').trim()))].sort(),
+      charDelete: [...new Set([...root.querySelectorAll(
+        '.inlineCompletions-char-delete')]
+        .map((el) => normalizeClass(el).replace(/\bcdr\b/g, '').trim()))].sort(),
+      longDistance: [...root.querySelectorAll(
+        '.inline-edits-long-distance-hint-widget')]
+        .some((el) => el.getBoundingClientRect().height > 0
+          && getComputedStyle(el).opacity !== '0'),
+      customHint: [...root.querySelectorAll('.inline-edits-custom-view')]
+        .map((el) => normalizeText(el.textContent).trim()).filter(Boolean),
+    };
+    return {
+      editDom,
+      value: editor.getValue(),
+      sels: editor.getSelections()?.map((s) => [s.selectionStartLineNumber,
+        s.selectionStartColumn, s.positionLineNumber, s.positionColumn]) ?? null,
+      ghost,
+      additional,
+      toolbar: toolbarVisible
+        ? normalizeText(toolbar.textContent).replace(/\s+/g, ' ').trim() : null,
+      suggestVisible,
+      inlineSuggestOption: editor.getOption(apis[side].editor.EditorOption.inlineSuggest),
+      actions,
+      contribution: !!editor.getContribution('editor.contrib.inlineCompletionsController'),
+      trace: [...trace],
+    };
+  };
+</script>

@@ -1,0 +1,156 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Suggest conformance page</title>
+<div id="monaco" style="width:600px;height:300px"></div>
+<div id="rustaco" style="width:600px;height:300px"></div>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script type="module">
+  // Milestone 7 suggest gates: Monaco and Rustaco on one page
+  // (suggest-run.cjs). Each case registers the same completion provider
+  // (or none, for word-based suggestions), opens both editors with the
+  // same value, selections and options, runs the same scripted steps
+  // (trigger, keys, typing, row clicks) and compares the suggest widget
+  // DOM (classes, rows, highlights, icons, status bar, details pane,
+  // geometry), the model value, the selections, the actions and the
+  // provider/event trace after every step.
+  import { ready, monaco as rustaco } from '../../web/rustaco.js';
+  const loaded = new Promise((resolve) => {
+    require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+    require(['vs/editor/editor.main'], () => resolve(window.monaco));
+  });
+  const editors = {};
+  const disposables = {};
+  let trace = [];
+  window.ready = Promise.all([ready(), loaded]);
+  window.open = async (side, c) => {
+    const [, monaco] = await window.ready;
+    window.close(side);
+    const api = side === 'monaco' ? monaco : rustaco;
+    trace = [];
+    if (c.provider) {
+      let calls = 0;
+      const provider = {
+        triggerCharacters: c.provider.triggerCharacters,
+        provideCompletionItems(model, position, context) {
+          calls++;
+          trace.push(`provide:${context.triggerKind}:${context.triggerCharacter ?? ''}`);
+          const items = structuredClone(c.provider.items);
+          if (c.provider.incompleteFirst && calls === 1) {
+            return { suggestions: items.slice(0, c.provider.incompleteCount ?? 1), incomplete: true };
+          }
+          return { suggestions: items, incomplete: !!c.provider.incomplete };
+        },
+      };
+      if (c.provider.resolve) {
+        provider.resolveCompletionItem = (item) => {
+          trace.push(`resolve:${typeof item.label === 'string' ? item.label : item.label.label}`);
+          return { ...item, ...structuredClone(c.provider.resolve) };
+        };
+      }
+      disposables[side] = api.languages.registerCompletionItemProvider(
+        c.provider.selector ?? (c.language ?? 'plaintext'), provider);
+    }
+    if (c.otherModel) {
+      disposables[`${side}Other`] = api.editor.createModel(
+        c.otherModel.value, c.otherModel.language ?? c.language ?? 'plaintext');
+    }
+    const extra = side === 'monaco'
+      ? { editContext: false, pasteAs: { enabled: false }, minimap: { enabled: false } }
+      : { minimap: { enabled: false } };
+    const editor = api.editor.create(document.getElementById(side), {
+      value: c.value, language: c.language ?? 'plaintext',
+      fontFamily: 'monospace', fontSize: 14, lineHeight: 20,
+      theme: c.theme ?? 'vs-dark', ...extra, ...c.options,
+    });
+    editors[side] = editor;
+    if (c.selections) editor.setSelections(c.selections.map(([al, ac, pl, pc]) => new api.Selection(al, ac, pl, pc)));
+    editor.onDidChangeModelContent((e) => trace.push(`content:${e.changes.map((ch) => `${ch.range.startLineNumber},${ch.range.startColumn}-${ch.range.endLineNumber},${ch.range.endColumn}=${JSON.stringify(ch.text)}`).join(';')}`));
+    editor.onDidChangeCursorSelection((e) => trace.push(`selection:${e.source}:${e.reason}`));
+    editor.focus();
+    await new Promise((r) => setTimeout(r, 300));
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    trace = [];
+  };
+  window.close = (side) => {
+    editors[side]?.dispose();
+    editors[side] = null;
+    disposables[side]?.dispose();
+    disposables[side] = null;
+    disposables[`${side}Other`]?.dispose();
+    disposables[`${side}Other`] = null;
+  };
+  window.editor = (side) => editors[side];
+  window.clearTrace = () => { trace = []; };
+  window.rowPoint = (side, index) => {
+    const rows = document.getElementById(side).querySelectorAll('.suggest-widget .monaco-list-row');
+    const el = rows[index];
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return [r.left + 60, r.top + r.height / 2];
+  };
+  const classes = (el) => el ? el.className.split(/\s+/).filter(Boolean)
+    .filter((name) => !name.startsWith('list_id_')).sort().join(' ') : null;
+  window.snapshot = (side) => {
+    const root = document.getElementById(side);
+    const editor = editors[side];
+    const rootRect = root.getBoundingClientRect();
+    const widget = root.querySelector('.suggest-widget');
+    const widgetRect = widget?.getBoundingClientRect();
+    const list = root.querySelector('.suggest-widget .monaco-list');
+    const rows = [...root.querySelectorAll('.suggest-widget .monaco-list-row')].map((row) => ({
+      label: row.querySelector('.monaco-highlighted-label')?.textContent ?? null,
+      highlights: [...row.querySelectorAll('.monaco-highlighted-label .highlight')]
+        .map((el) => el.textContent),
+      icon: classes(row.querySelector('.suggest-icon')),
+      signature: row.querySelector('.signature-label')?.textContent ?? null,
+      detailsLabel: row.querySelector('.details-label')?.textContent ?? null,
+      focused: row.classList.contains('focused'),
+      ariaLabel: row.getAttribute('aria-label'),
+      deprecated: !!row.querySelector('.monaco-icon-label.deprecated'),
+      canExpand: !!row.querySelector('.right.can-expand-details'),
+      index: row.getAttribute('data-index'),
+      setSize: row.getAttribute('aria-setsize'),
+    }));
+    const details = root.querySelector('.suggest-details-container');
+    const detailsRect = details?.getBoundingClientRect();
+    const detailsVisible = !!details && details.style.display !== 'none'
+      && detailsRect.width > 0;
+    const message = root.querySelector('.suggest-widget .message');
+    const status = [...root.querySelectorAll('.suggest-status-bar .action-label')]
+      .map((el) => el.textContent);
+    const actions = editor.getActions()
+      .filter((a) => ['editor.action.triggerSuggest', 'editor.action.resetSuggestSize'].includes(a.id))
+      .map((a) => [a.id, a.label])
+      .sort((a, b) => a[0].localeCompare(b[0]));
+    return {
+      value: editor.getValue(),
+      sels: editor.getSelections()?.map((s) => [s.selectionStartLineNumber, s.selectionStartColumn, s.positionLineNumber, s.positionColumn]) ?? null,
+      widget: widget && widget.style.display !== 'none' ? {
+        classes: classes(widget),
+        width: Math.round(widgetRect.width),
+        height: Math.round(widgetRect.height),
+        left: Math.round(widgetRect.left - rootRect.left),
+        top: Math.round(widgetRect.top - rootRect.top),
+        message: message && message.style.display !== 'none' ? message.textContent : null,
+        listClasses: classes(list),
+        activeDescendant: list?.getAttribute('aria-activedescendant')
+          ?.replace(/^list_id_\d+_/, '') ?? null,
+        rows,
+        status,
+      } : null,
+      details: detailsVisible ? {
+        classes: classes(details.querySelector('.suggest-details')),
+        type: details.querySelector('.suggest-details .type')?.textContent ?? null,
+        docs: details.querySelector('.suggest-details .docs')?.textContent ?? null,
+        width: Math.round(detailsRect.width),
+        height: Math.round(detailsRect.height),
+        left: Math.round(detailsRect.left - rootRect.left),
+        top: Math.round(detailsRect.top - rootRect.top),
+      } : null,
+      actions,
+      contribution: !!editor.getContribution('editor.contrib.suggestController'),
+      snippetContribution: !!editor.getContribution('snippetController2'),
+      trace: [...trace],
+    };
+  };
+</script>

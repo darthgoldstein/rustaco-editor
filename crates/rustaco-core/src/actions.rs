@@ -6,12 +6,14 @@
 //! - the actions of `linesOperations`, `caretOperations`, `indentation`, `wordOperations`, `wordPartOperations` and
 //!   `lineSelection`, whose edits are computed in `lines.rs`, `move_lines.rs` and `word.rs`
 //!
-//! The find widget is not ported, so its state has the values it starts with: hidden, and with every option off.
+//! Find and replace is in `find.rs`; its state lives here with the other contributions.
 
 use crate::cursor::CursorState;
 use crate::decorations::{DecorationOptions, MinimapOptions, NewDecoration, OverviewRulerOptions};
 use crate::edit_ops::{After, CommandPlan};
 use crate::editor::Editor;
+use crate::find::{is_find_action, FindArgs, FindOptions, FindState};
+use crate::folding::{FoldingOptions, FoldingState};
 use crate::indent;
 use crate::language_config::auto_indent;
 use crate::lines::{self, at, edit, intersect, max_column, Case, Edits, Locale};
@@ -70,6 +72,10 @@ pub struct ContributionOptions {
     pub selection_highlight_max_length: usize,
     pub auto_indent_on_paste: bool,
     pub auto_indent_on_paste_within_string: bool,
+    /// The `find` editor option.
+    pub find: FindOptions,
+    /// The folding options (`folding`, `foldingStrategy`, and the rest).
+    pub folding: FoldingOptions,
 }
 
 impl Default for ContributionOptions {
@@ -82,6 +88,8 @@ impl Default for ContributionOptions {
             selection_highlight_max_length: 200,
             auto_indent_on_paste: false,
             auto_indent_on_paste_within_string: true,
+            find: FindOptions::default(),
+            folding: FoldingOptions::default(),
         }
     }
 }
@@ -94,6 +102,8 @@ struct Session {
     match_case: bool,
     /// `isDisconnectedFromFindController`: the session began at a caret, and sets its own search options.
     disconnected: bool,
+    /// `usesFindOptions`: a change of the find toggles ends the session.
+    uses_find_options: bool,
     /// The word at the caret, which is the first match.
     current_match: Option<Range>,
 }
@@ -123,8 +133,12 @@ pub(crate) struct Contributions {
     session: Option<Session>,
     /// Set while the session places the cursors itself.
     in_session: bool,
-    /// The search string of the find widget's state, which the sessions write to.
-    find_text: Vec<u16>,
+    /// The find widget's state (`FindReplaceState` and `FindDecorations`).
+    pub(crate) find: FindState,
+    /// The folding state (`FoldingModel` and `HiddenRangeModel`).
+    pub(crate) folding: FoldingState,
+    /// Whether the editor text has the focus, as the host reports it.
+    pub(crate) text_focus: bool,
     highlights: Vec<u64>,
     /// Whether the selection highlighter has a state.
     highlighted: bool,
@@ -163,6 +177,8 @@ impl Contributions {
         self.anchor_set = false;
         self.highlighted = false;
         self.highlights.clear();
+        self.find.model_changed();
+        self.folding.model_changed();
     }
 
     /// Records the selections before a change of the cursors.
@@ -217,6 +233,15 @@ impl Editor {
         args: &ActionArgs,
         locale: &dyn Locale,
     ) -> Option<Result<Changes, EditError>> {
+        if is_find_action(id) {
+            let find_args = FindArgs {
+                text_focus: args.text_focus,
+                ..FindArgs::default()
+            };
+            return self
+                .run_find_action(id, &find_args)
+                .map(|r| r.map(|outcome| outcome.changes));
+        }
         if let Some(changes) = self.run_selection_action(id, args) {
             return Some(Ok(changes));
         }
@@ -380,14 +405,14 @@ impl Editor {
             }
             "editor.action.focusNextCursor" => self.focus_cursor(true),
             "editor.action.focusPreviousCursor" => self.focus_cursor(false),
-            "editor.action.addSelectionToNextFindMatch" => self.select_match(true, true),
-            "editor.action.addSelectionToPreviousFindMatch" => self.select_match(false, true),
-            "editor.action.moveSelectionToNextFindMatch" => self.select_match(true, false),
-            "editor.action.moveSelectionToPreviousFindMatch" => self.select_match(false, false),
-            "editor.action.selectHighlights" => self.select_all_matches(),
+            "editor.action.addSelectionToNextFindMatch" => self.select_match(true, true, args.text_focus),
+            "editor.action.addSelectionToPreviousFindMatch" => self.select_match(false, true, args.text_focus),
+            "editor.action.moveSelectionToNextFindMatch" => self.select_match(true, false, args.text_focus),
+            "editor.action.moveSelectionToPreviousFindMatch" => self.select_match(false, false, args.text_focus),
+            "editor.action.selectHighlights" => self.select_all_matches(args.text_focus),
             "editor.action.changeAll" => {
                 if args.text_focus && self.ensure_writable().is_ok() {
-                    self.select_all_matches();
+                    self.select_all_matches(args.text_focus);
                 }
             }
             "editor.action.detectIndentation" => {
@@ -723,17 +748,41 @@ impl Editor {
     }
 
     /// The range of the word at a position, by the editor's word separators.
-    fn word_range(&self, position: Position) -> Option<Range> {
+    pub(crate) fn word_range(&self, position: Position) -> Option<Range> {
         let (start, end) = word_at_position(&self.word_separators(), &self.model, position)?;
         Some(Range::new(at(position.line, start), at(position.line, end)))
     }
 
-    /// `MultiCursorSession.create`.
-    fn create_session(&self) -> Option<Session> {
+    /// `MultiCursorSession.create`. The find widget owns the search when
+    /// the text does not have the focus and the widget is revealed with a
+    /// search string (`isFindWidgetSearch`).
+    fn create_session(&self, text_focus: bool) -> Option<Session> {
+        if self.find_widget_search(text_focus) {
+            let state = &self.contrib.find;
+            return Some(Session {
+                text: state.search.clone(),
+                whole_word: state.eff_whole_word(),
+                match_case: state.eff_match_case(),
+                disconnected: false,
+                uses_find_options: true,
+                current_match: None,
+            });
+        }
         let selections = self.cursors.selections();
         let primary = selections[0];
         let disconnected = selections.len() == 1 && primary.is_empty();
         let mode = self.contrib.options.selected_text_match_mode;
+        let (whole_word, match_case, uses_find_options) = if disconnected {
+            (true, true, true)
+        } else if mode == MatchMode::FindOptions {
+            (
+                self.contrib.find.eff_whole_word(),
+                self.contrib.find.eff_match_case(),
+                true,
+            )
+        } else {
+            (false, mode == MatchMode::CaseSensitive, false)
+        };
         let current_match = if primary.is_empty() {
             Some(self.word_range(primary.active)?)
         } else {
@@ -746,23 +795,36 @@ impl Editor {
         remove_cr_before_lf(&mut text);
         Some(Session {
             text,
-            whole_word: disconnected,
-            match_case: disconnected || mode == MatchMode::CaseSensitive,
+            whole_word,
+            match_case,
             disconnected,
+            uses_find_options,
             current_match,
         })
     }
 
-    fn begin_session(&mut self) {
+    fn begin_session(&mut self, text_focus: bool) {
         if self.contrib.session.is_some() {
             return;
         }
-        let Some(session) = self.create_session() else {
+        let Some(session) = self.create_session(text_focus) else {
             return;
         };
-        let changed = self.contrib.find_text != session.text || session.disconnected;
-        self.contrib.find_text.clone_from(&session.text);
+        // The session writes its search text to the find state, with
+        // overrides when it is disconnected; any other change of the state
+        // clears the overrides (`FindReplaceState.change`).
+        let state = &mut self.contrib.find;
+        let changed = state.search != session.text || session.disconnected;
+        state.search.clone_from(&session.text);
+        state.is_regex_override = session.disconnected.then_some(false);
+        state.whole_word_override = session.disconnected.then_some(true);
+        state.match_case_override = session.disconnected.then_some(true);
+        state.preserve_case_override = None;
+        let research = state.model_active && changed;
         self.contrib.session = Some(session);
+        if research {
+            self.find_research_state();
+        }
         if changed {
             self.update_selection_highlights();
         }
@@ -771,17 +833,40 @@ impl Editor {
     fn end_session(&mut self) {
         // The find widget's state gets its options back, and the highlighter listens to it.
         if self.contrib.session.take().is_some_and(|s| s.disconnected) {
+            let state = &mut self.contrib.find;
+            state.is_regex_override = None;
+            state.whole_word_override = None;
+            state.match_case_override = None;
+            state.preserve_case_override = None;
+            if state.model_active {
+                self.find_research_state();
+            }
             self.update_selection_highlights();
+        }
+    }
+
+    /// A change of the find toggles ends a session that uses them
+    /// (`MultiCursorSelectionController._beginSessionIfNeeded`).
+    pub(crate) fn end_session_on_find_toggle(&mut self) {
+        if self
+            .contrib
+            .session
+            .as_ref()
+            .is_some_and(|s| s.uses_find_options)
+        {
+            self.end_session();
         }
     }
 
     /// The text of the editor lost the focus.
     pub fn text_blurred(&mut self) {
+        self.contrib.text_focus = false;
         self.end_session();
     }
 
     /// The text of the editor got the focus.
     pub fn text_focused(&mut self) {
+        self.contrib.text_focus = true;
         if self.contrib.options.selected_text_match_mode != MatchMode::FindOptions {
             self.end_session();
         }
@@ -806,11 +891,17 @@ impl Editor {
     }
 
     /// `addSelectionTo…FindMatch` with `add`, and `moveSelectionTo…FindMatch` without it.
-    fn select_match(&mut self, next: bool, add: bool) {
+    fn select_match(&mut self, next: bool, add: bool, text_focus: bool) {
         let mut selections = self.cursors.selections();
         if next && add && self.contrib.session.is_none() && selections.len() > 1 {
-            let mode = self.contrib.options.selected_text_match_mode;
-            if !self.same_text(&selections, mode == MatchMode::CaseSensitive) {
+            let match_case = if self.find_widget_search(text_focus) {
+                self.contrib.find.eff_match_case()
+            } else if self.contrib.options.selected_text_match_mode == MatchMode::FindOptions {
+                self.contrib.find.eff_match_case()
+            } else {
+                self.contrib.options.selected_text_match_mode == MatchMode::CaseSensitive
+            };
+            if !self.same_text(&selections, match_case) {
                 // Every caret takes its word, and a later command goes on from there.
                 for s in selections.iter_mut().filter(|s| s.is_empty()) {
                     if let Some(word) = self.word_range(s.active) {
@@ -821,7 +912,7 @@ impl Editor {
                 return;
             }
         }
-        self.begin_session();
+        self.begin_session(text_focus);
         let Some(session) = self.contrib.session.as_mut() else {
             return;
         };
@@ -850,14 +941,46 @@ impl Editor {
     }
 
     /// `selectAll` of `MultiCursorSelectionController`. The match at the primary cursor stays the primary one.
-    fn select_all_matches(&mut self) {
-        self.begin_session();
+    fn select_all_matches(&mut self, text_focus: bool) {
+        // A revealed regex search is selected as it is, scope included.
+        let allow_regex = self.contrib.options.selected_text_match_mode
+            == MatchMode::FindOptions
+            || !text_focus;
+        let state = &self.contrib.find;
+        if allow_regex && state.revealed && !state.search.is_empty() && state.eff_is_regex() {
+            let params = SearchParams {
+                search_string: state.search.clone(),
+                is_regex: true,
+                match_case: state.eff_match_case(),
+                word_separators: state
+                    .eff_whole_word()
+                    .then(|| self.config.word_separators.clone()),
+            };
+            let scope = state.search_scope.clone();
+            let mut matches: Vec<Range> =
+                find_matches(&self.model, &params, scope, false, SELECT_ALL_LIMIT)
+                    .into_iter()
+                    .map(|m| m.range)
+                    .collect();
+            if matches.is_empty() {
+                return;
+            }
+            let primary = self.cursors.selections()[0].range();
+            if let Some(i) = matches.iter().position(|&m| intersect(m, primary)) {
+                matches.swap(0, i);
+            }
+            let selections: Vec<Selection> = matches.into_iter().map(selection_of).collect();
+            self.set_selections(&selections);
+            return;
+        }
+        self.begin_session(text_focus);
         let Some(session) = self.contrib.session.clone() else {
             return;
         };
         let params = self.search_params(&session);
+        let scope = self.contrib.find.search_scope.clone();
         let mut matches: Vec<Range> =
-            find_matches(&self.model, &params, None, false, SELECT_ALL_LIMIT)
+            find_matches(&self.model, &params, scope, false, SELECT_ALL_LIMIT)
                 .into_iter()
                 .map(|m| m.range)
                 .collect();
@@ -959,8 +1082,8 @@ impl Editor {
         }
         let session = match &self.contrib.session {
             Some(session) => session.clone(),
-            None if selections.len() > 1 && !self.same_text(&selections, false) => return None,
-            None => self.create_session()?,
+            None if selections.len() > 1 && !self.same_text(&selections, self.contrib.find.eff_match_case()) => return None,
+            None => self.create_session(self.contrib.text_focus)?,
         };
         let max_length = options.selection_highlight_max_length;
         let blank = session
@@ -972,6 +1095,23 @@ impl Editor {
             || (max_length > 0 && session.text.len() > max_length)
         {
             return None;
+        }
+        // The find widget already shows these matches.
+        let state = &self.contrib.find;
+        if state.revealed && !state.eff_is_regex() {
+            let fold = |text: &[u16]| {
+                if state.eff_match_case() {
+                    text.to_vec()
+                } else {
+                    change_case_units(text, str::to_lowercase)
+                }
+            };
+            if fold(&state.search) == fold(&session.text)
+                && session.match_case == state.eff_match_case()
+                && session.whole_word == state.eff_whole_word()
+            {
+                return None;
+            }
         }
         Some(session)
     }

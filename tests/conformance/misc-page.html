@@ -1,0 +1,166 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Misc contrib conformance page</title>
+<div id="monaco" style="position:absolute;top:0;left:0;width:800px;height:500px"></div>
+<div id="rustaco" style="position:absolute;top:0;left:0;width:800px;height:500px;display:none"></div>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script type="module">
+  // Milestone 7 small-contrib gate: comment, bracketMatching,
+  // smartSelect, gotoError, inPlaceReplace, fontZoom,
+  // toggleTabFocusMode, placeholderText, message, readOnlyMessage,
+  // unicodeHighlighter and the snippet commands.
+  import { ready, monaco as rustaco } from '../../web/rustaco.js';
+  const loaded = new Promise((resolve) => {
+    require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+    require(['vs/editor/editor.main'], () => resolve(window.monaco));
+  });
+  const editors = {};
+  const models = {};
+  const disposables = {};
+  const apis = {};
+  window.ready = Promise.all([ready(), loaded]);
+
+  const MISC_ACTIONS = [
+    'editor.action.commentLine', 'editor.action.addCommentLine',
+    'editor.action.removeCommentLine', 'editor.action.blockComment',
+    'editor.action.jumpToBracket', 'editor.action.selectToBracket',
+    'editor.action.removeBrackets', 'editor.action.smartSelect.expand',
+    'editor.action.smartSelect.shrink', 'editor.action.marker.next',
+    'editor.action.marker.prev', 'editor.action.marker.nextInFiles',
+    'editor.action.marker.prevInFiles', 'editor.action.inPlaceReplace.up',
+    'editor.action.inPlaceReplace.down', 'editor.action.fontZoomIn',
+    'editor.action.fontZoomOut', 'editor.action.fontZoomReset',
+    'editor.action.toggleTabFocusMode',
+  ];
+  const CONTRIBUTIONS = [
+    'editor.contrib.bracketMatchingController',
+    'editor.contrib.smartSelectController',
+    'editor.contrib.markerController',
+    'editor.contrib.inPlaceReplaceController',
+    'editor.contrib.messageController',
+    'editor.contrib.readOnlyMessageController',
+    'editor.contrib.placeholderText',
+    'editor.contrib.longLinesHelper',
+    'editor.contrib.unicodeHighlighter',
+    'editor.contrib.unusualLineTerminatorsDetector',
+    'editor.sectionHeaderDetector',
+    'snippetController2',
+  ];
+
+  window.openCase = (side, c) => {
+    const api = side === 'monaco' ? window.monaco : rustaco;
+    apis[side] = api;
+    document.getElementById('monaco').style.display = side === 'monaco' ? '' : 'none';
+    document.getElementById('rustaco').style.display = side === 'rustaco' ? '' : 'none';
+    disposables[side] = [];
+    const model = api.editor.createModel(
+      c.value ?? '', c.language ?? 'javascript');
+    models[side] = model;
+    if (c.markers) {
+      api.editor.setModelMarkers(model, 'test', c.markers.map((m) => ({
+        severity: m.severity, message: m.message,
+        startLineNumber: m.range[0], startColumn: m.range[1],
+        endLineNumber: m.range[2], endColumn: m.range[3],
+        source: m.source, code: m.code,
+        relatedInformation: m.related?.map((r) => ({
+          resource: model.uri, message: r.message,
+          startLineNumber: r.range[0], startColumn: r.range[1],
+          endLineNumber: r.range[2], endColumn: r.range[3],
+        })),
+      })));
+    }
+    if (c.selectionRanges) {
+      disposables[side].push(api.languages.registerSelectionRangeProvider(
+        c.language ?? 'javascript', {
+          provideSelectionRanges: (m, positions) => positions.map(() =>
+            c.selectionRanges.map((r) => ({
+              range: {
+                startLineNumber: r[0], startColumn: r[1],
+                endLineNumber: r[2], endColumn: r[3],
+              },
+            }))),
+        }));
+    }
+    const editor = api.editor.create(document.getElementById(side), {
+      model,
+      fontFamily: 'monospace', fontSize: 14, lineHeight: 20,
+      theme: 'vs-dark', minimap: { enabled: false },
+      wordBasedSuggestions: 'off',
+      ...(side === 'monaco' ? { editContext: false } : {}),
+      ...(c.options ?? {}),
+    });
+    editors[side] = editor;
+    if (c.selections) {
+      editor.setSelections(c.selections.map(([al, ac, pl, pc]) => ({
+        selectionStartLineNumber: al, selectionStartColumn: ac,
+        positionLineNumber: pl, positionColumn: pc,
+      })));
+    }
+    editor.focus();
+  };
+
+  window.editor = (side) => editors[side];
+
+  window.snapshot = (side) => {
+    const editor = editors[side];
+    const root = document.getElementById(side);
+    const api = apis[side];
+    const decorations = (cls) => root.querySelectorAll(`.${cls}`).length;
+    return {
+      value: editor.getValue(),
+      selections: editor.getSelections().map((s) => [
+        s.selectionStartLineNumber, s.selectionStartColumn,
+        s.positionLineNumber, s.positionColumn]),
+      actions: MISC_ACTIONS.map((id) => {
+        const action = editor.getAction(id);
+        return action ? [id, action.label] : [id, null];
+      }),
+      contributions: CONTRIBUTIONS.map((id) => !!editor.getContribution(id)),
+      bracketMatch: decorations('bracket-match-inline'),
+      unicodeHighlight: [...root.querySelectorAll('.unicode-highlight')].filter((el) => el.childElementCount === 0).length,
+      placeholder: root.querySelector('.editorPlaceholder')?.textContent ?? null,
+      message: root.querySelector('.monaco-editor-overlaymessage .message')
+        ?.textContent?.trim() || null,
+      markerWidget: (() => {
+        const widget = root.querySelector('.marker-widget');
+        if (!widget) return null;
+        const message = widget.querySelector('.message');
+        return {
+          text: widget.querySelector('.descriptioncontainer')?.textContent
+            ?.replace(/\s+/g, ' ').trim() ?? null,
+          detail: root.querySelector(
+            '.marker-widget-container .peekview-title .meta, .zone-widget .peekview-title .meta')
+            ?.textContent?.trim() ?? null,
+          ariaLabel: message?.getAttribute('aria-label') ?? null,
+          role: widget.getAttribute('role'),
+          stale: widget.classList.contains('stale'),
+          related: [...widget.querySelectorAll('a.filename')]
+            .map((a) => a.textContent.trim()),
+        };
+      })(),
+      banner: (() => {
+        const banner = root.querySelector('.editor-banner');
+        const line = root.querySelector('.view-line');
+        return {
+          text: banner?.textContent?.replace(/\s+/g, ' ').trim() ?? null,
+          firstLineTop: banner && line
+            ? Math.round(line.getBoundingClientRect().top
+              - root.getBoundingClientRect().top) : null,
+        };
+      })(),
+      fontSize: editor.getOption(api.editor.EditorOption.fontSize),
+      zoomLevel: api.editor.EditorZoom?.getZoomLevel() ?? null,
+      tabFocusMode: editor.getOption(api.editor.EditorOption.tabFocusMode),
+      comments: editor.getOption(api.editor.EditorOption.comments),
+      smartSelect: editor.getOption(api.editor.EditorOption.smartSelect),
+      matchBrackets: editor.getOption(api.editor.EditorOption.matchBrackets),
+    };
+  };
+
+  window.close = (side) => {
+    for (const d of disposables[side] ?? []) d.dispose();
+    editors[side]?.dispose();
+    models[side]?.dispose();
+    document.getElementById(side).innerHTML = '';
+  };
+</script>

@@ -1,0 +1,419 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Hints conformance page</title>
+<div id="monaco" style="position:absolute;top:0;left:0;width:800px;height:500px"></div>
+<div id="rustaco" style="position:absolute;top:0;left:0;width:800px;height:500px;display:none"></div>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script type="module">
+  // Milestone 7 parameter hints / inlay hints / code lens gates:
+  // Monaco and Rustaco on one page (hints-run.cjs). Each case
+  // registers the same providers over the same model, opens both
+  // editors with the same selections, runs the same scripted steps
+  // and compares value, selections, actions, options, the parameter
+  // hints widget, inlay hint spans, code lens widgets, hover,
+  // decorations, menus and the provider/event trace after every step.
+  import { ready, monaco as rustaco } from '../../web/rustaco.js';
+  const loaded = new Promise((resolve) => {
+    require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+    require(['vs/editor/editor.main'], () => resolve(window.monaco));
+  });
+  const editors = {};
+  const models = {};
+  const disposables = {};
+  const apis = {};
+  const emitters = {};
+  let trace = [];
+  window.ready = Promise.all([ready(), loaded]);
+
+  const rangeOf = ([sl, sc, el, ec]) => ({
+    startLineNumber: sl, startColumn: sc, endLineNumber: el, endColumn: ec,
+  });
+  const rangeText = (range) =>
+    `${range.startLineNumber},${range.startColumn}-${range.endLineNumber},${range.endColumn}`;
+  const answer = (spec, make) => {
+    const run = () => {
+      if (spec.throws) throw new Error(spec.throws);
+      if (spec.result === 'null') return null;
+      if (spec.result === 'undefined') return undefined;
+      if (spec.result === 'empty') return [];
+      return make();
+    };
+    if (spec.delayMs) {
+      return new Promise((resolve, reject) => {
+        setTimeout(() => {
+          try { resolve(run()); } catch (e) { reject(e); }
+        }, spec.delayMs);
+      });
+    }
+    return run();
+  };
+  const locationOf = (side, spec) => ({
+    uri: spec.uri === 'other' ? models[side].other.uri
+      : spec.uri === 'main' || !spec.uri ? models[side].main.uri
+        : apis[side].Uri.parse(spec.uri),
+    range: rangeOf(spec.range),
+  });
+
+  function registerProviders(side, c) {
+    const api = apis[side];
+    const language = c.language ?? 'plaintext';
+    emitters[side] = [];
+    const commandIds = new Set(c.commands ?? []);
+    const collectCommands = (value) => {
+      if (!value || typeof value !== 'object') return;
+      if (value.command?.id) commandIds.add(value.command.id);
+      if (value.resolveCommand?.id) commandIds.add(value.resolveCommand.id);
+      for (const child of Object.values(value)) collectCommands(child);
+    };
+    collectCommands(c.providers);
+    for (const id of commandIds) {
+      disposables[side].push(api.editor.registerCommand(id, (accessor, ...args) => {
+        trace.push(`command:${id}:${JSON.stringify(args)}`);
+      }));
+    }
+    (c.providers?.signature ?? []).forEach((spec, index) => {
+      const provider = {
+        signatureHelpTriggerCharacters: spec.triggerCharacters ?? ['(', ','],
+        signatureHelpRetriggerCharacters: spec.retriggerCharacters ?? [')'],
+        provideSignatureHelp(model, position, token, context) {
+          trace.push(`signature${index}:${position.lineNumber},${position.column}`
+            + `:kind=${context.triggerKind}:char=${context.triggerCharacter ?? '-'}`
+            + `:retrigger=${context.isRetrigger}`
+            + `:active=${context.activeSignatureHelp?.signatures[context.activeSignatureHelp.activeSignature]?.label ?? '-'}`);
+          return answer(spec, () => {
+            const signatures = (spec.signatures ?? []).map((sig) => ({
+              label: sig.label,
+              documentation: sig.documentation,
+              parameters: (sig.parameters ?? []).map((param) => ({
+                label: param.label, documentation: param.documentation,
+              })),
+              activeParameter: sig.activeParameter,
+            }));
+            return {
+              value: {
+                signatures,
+                activeSignature: spec.activeSignature ?? 0,
+                activeParameter: spec.activeParameter ?? 0,
+              },
+              dispose: () => trace.push(`signatureDispose${index}`),
+            };
+          });
+        },
+      };
+      disposables[side].push(api.languages.registerSignatureHelpProvider(
+        spec.selector ?? language, provider));
+    });
+    (c.providers?.inlay ?? []).forEach((spec, index) => {
+      const resolves = new Map();
+      const makeHint = (hintSpec) => {
+        const hint = {
+          position: { lineNumber: hintSpec.position[0], column: hintSpec.position[1] },
+          label: Array.isArray(hintSpec.label)
+            ? hintSpec.label.map((part) => ({
+              label: part.label,
+              tooltip: part.tooltip,
+              command: part.command,
+              location: part.location ? locationOf(side, part.location) : undefined,
+            }))
+            : hintSpec.label,
+          kind: hintSpec.kind,
+          paddingLeft: hintSpec.paddingLeft,
+          paddingRight: hintSpec.paddingRight,
+          tooltip: hintSpec.tooltip,
+          textEdits: hintSpec.textEdits?.map((edit) => ({
+            range: rangeOf(edit.range), text: edit.text,
+          })),
+        };
+        if (hintSpec.resolve) resolves.set(hint, hintSpec.resolve);
+        return hint;
+      };
+      const provider = {
+        provideInlayHints(model, range, token) {
+          trace.push(`inlay${index}:${rangeText(range)}`);
+          return answer(spec, () => ({
+            hints: (spec.hints ?? []).map(makeHint),
+            dispose: () => trace.push(`inlayDispose${index}`),
+          }));
+        },
+      };
+      if (spec.resolve || (spec.hints ?? []).some((h) => h.resolve)) {
+        provider.resolveInlayHint = (hint, token) => {
+          trace.push(`inlayResolve${index}:${typeof hint.label === 'string' ? hint.label : hint.label.map((p) => p.label).join('')}`);
+          const resolved = resolves.get(hint) ?? spec.resolve ?? {};
+          const run = () => ({
+            ...hint,
+            tooltip: resolved.tooltip ?? hint.tooltip,
+            label: resolved.label ?? hint.label,
+            textEdits: resolved.textEdits?.map((edit) => ({
+              range: rangeOf(edit.range), text: edit.text,
+            })) ?? hint.textEdits,
+          });
+          if (spec.resolveDelayMs) {
+            return new Promise((resolve) => setTimeout(() => resolve(run()), spec.resolveDelayMs));
+          }
+          return run();
+        };
+      }
+      if (spec.onDidChange) {
+        const emitter = new api.Emitter();
+        emitters[side].push(emitter);
+        provider.onDidChangeInlayHints = emitter.event;
+      }
+      disposables[side].push(api.languages.registerInlayHintsProvider(
+        spec.selector ?? language, provider));
+    });
+    (c.providers?.codelens ?? []).forEach((spec, index) => {
+      const resolves = new Map();
+      const provider = {
+        provideCodeLenses(model, token) {
+          trace.push(`codelens${index}`);
+          return answer(spec, () => ({
+            lenses: (spec.lenses ?? []).map((lensSpec) => {
+              const lens = {
+                range: rangeOf(lensSpec.range),
+                command: lensSpec.command,
+              };
+              if (lensSpec.resolveCommand) resolves.set(lens, lensSpec.resolveCommand);
+              return lens;
+            }),
+            dispose: () => trace.push(`codelensDispose${index}`),
+          }));
+        },
+      };
+      if (spec.resolve || (spec.lenses ?? []).some((l) => l.resolveCommand)) {
+        provider.resolveCodeLens = (model, lens, token) => {
+          trace.push(`codelensResolve${index}:${rangeText(lens.range)}`);
+          const run = () => ({
+            ...lens,
+            command: resolves.get(lens) ?? spec.resolveCommand ?? lens.command,
+          });
+          if (spec.resolveDelayMs) {
+            return new Promise((resolve) => setTimeout(() => resolve(run()), spec.resolveDelayMs));
+          }
+          return run();
+        };
+      }
+      if (spec.onDidChange) {
+        const emitter = new api.Emitter();
+        emitters[side].push(emitter);
+        provider.onDidChange = emitter.event;
+      }
+      disposables[side].push(api.languages.registerCodeLensProvider(
+        spec.selector ?? language, provider));
+    });
+    (c.providers?.hover ?? []).forEach((spec, index) => {
+      disposables[side].push(api.languages.registerHoverProvider(
+        spec.selector ?? language, {
+          provideHover(model, position, token) {
+            trace.push(`hover${index}:${position.lineNumber},${position.column}`);
+            return answer(spec, () => ({
+              range: spec.range ? rangeOf(spec.range) : undefined,
+              contents: (spec.contents ?? []).map((value) => ({ value })),
+            }));
+          },
+        }));
+    });
+  }
+
+  window.open = async (side, c) => {
+    const [, monaco] = await window.ready;
+    window.close(side);
+    document.getElementById('monaco').style.display = side === 'monaco' ? 'block' : 'none';
+    document.getElementById('rustaco').style.display = side === 'rustaco' ? 'block' : 'none';
+    const api = side === 'monaco' ? monaco : rustaco;
+    apis[side] = api;
+    trace = [];
+    disposables[side] = [];
+    const language = c.language ?? 'plaintext';
+    models[side] = {
+      main: api.editor.createModel(c.value, language, api.Uri.parse('file:///src/main.ts')),
+      other: api.editor.createModel(c.otherValue ?? '', language, api.Uri.parse('file:///src/other.ts')),
+    };
+    if (c.registerBefore) registerProviders(side, c);
+    const extra = side === 'monaco'
+      ? { editContext: false, pasteAs: { enabled: false }, minimap: { enabled: false } }
+      : { minimap: { enabled: false } };
+    const editor = api.editor.create(document.getElementById(side), {
+      model: models[side].main,
+      fontFamily: 'monospace', fontSize: 14, lineHeight: 20,
+      theme: c.theme ?? 'vs-dark', ...extra, ...c.options,
+    });
+    editors[side] = editor;
+    if (!c.registerBefore) registerProviders(side, c);
+    if (c.selections) {
+      editor.setSelections(c.selections.map(([al, ac, pl, pc]) => new api.Selection(al, ac, pl, pc)));
+    }
+    editor.focus();
+    await new Promise((r) => setTimeout(r, 1400));
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    trace = [];
+  };
+  window.close = (side) => {
+    editors[side]?.dispose();
+    editors[side] = null;
+    for (const d of disposables[side] ?? []) d.dispose();
+    disposables[side] = [];
+    for (const emitter of emitters[side] ?? []) emitter.dispose?.();
+    emitters[side] = [];
+    models[side]?.main.dispose();
+    models[side]?.other.dispose();
+    models[side] = null;
+  };
+  window.editor = (side) => editors[side];
+  window.api = (side) => apis[side];
+  window.models = (side) => models[side];
+  window.clearTrace = () => { trace = []; };
+  window.disposeProviders = (side) => {
+    for (const d of disposables[side] ?? []) d.dispose();
+    disposables[side] = [];
+  };
+  window.fireChange = (side) => {
+    for (const emitter of emitters[side] ?? []) emitter.fire();
+  };
+  window.pointAt = (side, lineNumber, column, dx = 2, dy = 10) => {
+    const root = document.getElementById(side);
+    const pos = editors[side].getScrolledVisiblePosition({ lineNumber, column });
+    const rect = root.getBoundingClientRect();
+    return [rect.left + pos.left + dx, rect.top + pos.top + dy];
+  };
+  const center = (el) => {
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    return [rect.left + rect.width / 2, rect.top + rect.height / 2];
+  };
+  const deepQueryAll = (selector) => {
+    const found = [...document.querySelectorAll(selector)];
+    for (const el of document.querySelectorAll('*')) {
+      if (el.shadowRoot) found.push(...el.shadowRoot.querySelectorAll(selector));
+    }
+    return found;
+  };
+  const visible = (el) => !!el && el.getClientRects().length > 0
+    && getComputedStyle(el).visibility !== 'hidden'
+    && getComputedStyle(el).display !== 'none';
+  const menuItems = () => deepQueryAll(
+    '.rustaco-context-menu .monaco-menu-item, .monaco-menu .action-label, .quick-input-widget .monaco-list-row')
+    .filter(visible);
+  window.menuItemPoint = (side, text) => center(
+    menuItems().find((el) => el.textContent.trim().startsWith(text)));
+  window.inlayPoint = (side, text) => {
+    const root = document.getElementById(side);
+    const spans = [...root.querySelectorAll('.view-line span')]
+      .filter((el) => el.className.includes('dyn-rule') && el.textContent === text);
+    return center(spans[0]);
+  };
+  window.codelensPoint = (side, text) => {
+    const root = document.getElementById(side);
+    const links = [...root.querySelectorAll('.codelens-decoration a, .codelens-decoration span')]
+      .filter((el) => el.textContent.trim() === text);
+    return center(links[0]);
+  };
+  window.parameterButtonPoint = (side, which) => center(
+    document.getElementById(side).querySelector(
+      `.parameter-hints-widget .codicon-parameter-hints-${which === 'down' ? 'next' : 'previous'}`));
+
+  const ACTIONS = [
+    'editor.action.triggerParameterHints', 'codelens.showLensesInCurrentLine',
+  ];
+  const normalizeClass = (className) => className
+    .replace(/dyn-rule-\d+-\d+/g, 'dyn-rule')
+    .split(/\s+/).filter(Boolean).sort().join(' ');
+  const decorationsOf = (model) => (model?.getAllDecorations() ?? [])
+    .filter((d) => ['InlayHint', 'codelens'].includes(d.options.description))
+    .map((d) => [
+      d.options.description, rangeText(d.range),
+      d.options.before?.content ?? null, d.options.after?.content ?? null,
+      normalizeClass(d.options.before?.inlineClassName ?? d.options.after?.inlineClassName ?? ''),
+    ])
+    .sort();
+
+  window.snapshot = (side) => {
+    const root = document.getElementById(side);
+    const editor = editors[side];
+    const model = editor.getModel();
+    const ph = root.querySelector('.parameter-hints-widget');
+    const hover = root.querySelector('.monaco-hover');
+    const rootRect = root.getBoundingClientRect();
+    const rectOf = (el) => {
+      if (!visible(el)) return null;
+      const rect = el.getBoundingClientRect();
+      return [Math.round(rect.left - rootRect.left), Math.round(rect.top - rootRect.top),
+        Math.round(rect.width), Math.round(rect.height)];
+    };
+    return {
+      uri: model?.uri.toString() ?? null,
+      value: editor.getValue(),
+      sels: editor.getSelections()?.map((s) => [s.selectionStartLineNumber,
+        s.selectionStartColumn, s.positionLineNumber, s.positionColumn]) ?? null,
+      scrollTop: Math.round(editor.getScrollTop()),
+      contentHeight: Math.round(editor.getContentHeight()),
+      focused: root.contains(document.activeElement) ? 'editor' : null,
+      options: [23, 24, 25, 100, 162].map((id) => editor.getOption(id) ?? null),
+      actions: ACTIONS.map((id) => {
+        const action = editor.getAction(id);
+        return action
+          ? [id, action.label, action.alias ?? null,
+            action.precondition ?? null, action.isSupported()]
+          : [id, null];
+      }),
+      supported: editor.getSupportedActions()
+        .map((a) => a.id).filter((id) => ACTIONS.includes(id)).sort(),
+      contributions: [
+        !!editor.getContribution('editor.controller.parameterHints'),
+        !!editor.getContribution('editor.contrib.InlayHints'),
+        !!editor.getContribution('css.editor.codeLens'),
+      ],
+      enums: [
+        apis[side].languages.SignatureHelpTriggerKind,
+        apis[side].languages.InlayHintKind,
+      ],
+      parameterHints: visible(ph) ? {
+        classes: normalizeClass(ph.className),
+        rect: rectOf(ph),
+        overloads: ph.querySelector('.overloads')?.textContent ?? null,
+        code: [...ph.querySelectorAll('.signature .code > span')]
+          .map((el) => [el.className, el.textContent]),
+        docs: [...ph.querySelectorAll('.signature .docs p, .signature .docs .markdown-docs')]
+          .map((el) => el.textContent.replace(/\s+/g, ' ').trim()),
+        buttons: [...ph.querySelectorAll('.controls .button')]
+          .map((el) => el.className),
+      } : null,
+      inlaySpans: [...root.querySelectorAll('.view-line span')]
+        .filter((el) => el.className.includes('dyn-rule'))
+        .map((el) => [
+          el.textContent.replace(/ /g, ' '),
+          normalizeClass(el.className),
+          Math.round(el.getBoundingClientRect().width),
+          getComputedStyle(el).fontSize,
+          getComputedStyle(el).textDecorationLine,
+          getComputedStyle(el).cursor,
+        ]),
+      viewLines: [...root.querySelectorAll('.view-line')]
+        .map((el) => el.textContent.replace(/ /g, ' ')),
+      codelens: [...root.querySelectorAll('.codelens-decoration')]
+        .filter(visible)
+        .map((el) => ({
+          classes: normalizeClass(el.className),
+          rect: rectOf(el),
+          children: [...el.children].map((child) => [
+            child.tagName.toLowerCase(),
+            child.id ? child.id.replace(/\d+/g, 'N') : '',
+            child.getAttribute('title'),
+            child.getAttribute('role'),
+            child.textContent.replace(/ /g, ' '),
+            [...child.querySelectorAll('span')].map((span) => span.className),
+          ]),
+          fontSize: getComputedStyle(el).fontSize,
+        })),
+      hover: visible(hover) ? {
+        text: hover.textContent.replace(/\s+/g, ' ').trim(),
+        rect: rectOf(hover),
+      } : null,
+      menu: menuItems().map((el) => (
+        el.querySelector(':scope > span')?.textContent ?? el.textContent).trim())
+        .filter(Boolean),
+      decorations: decorationsOf(model),
+      trace: [...trace],
+    };
+  };
+</script>

@@ -1,0 +1,204 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Semantic tokens conformance page</title>
+<div id="monaco" style="position:absolute;top:0;left:0;width:800px;height:500px"></div>
+<div id="rustaco" style="position:absolute;top:0;left:0;width:800px;height:500px;display:none"></div>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script type="module">
+  // Milestone 7 semantic tokens gate: Monaco and Rustaco on one page
+  // (semantic-run.cjs). Same providers and scripted steps; value,
+  // token spans and colours, colorizeModelLine and trace must match.
+  import { ready, monaco as rustaco } from '../../web/rustaco.js';
+  const loaded = new Promise((resolve) => {
+    require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+    require(['vs/editor/editor.main'], () => resolve(window.monaco));
+  });
+  const editors = {};
+  const models = {};
+  const disposables = {};
+  const apis = {};
+  const emitters = {};
+  let trace = [];
+  window.ready = Promise.all([ready(), loaded]);
+
+  const rangeText = (range) =>
+    `${range.startLineNumber},${range.startColumn}-${range.endLineNumber},${range.endColumn}`;
+
+  function resultOf(spec, state) {
+    const results = spec.results ?? [{ data: spec.data ?? [], resultId: spec.resultId }];
+    const result = results[Math.min(state.calls++, results.length - 1)];
+    if (result === 'null') return null;
+    if (result.throws) throw new Error(result.throws);
+    const out = { resultId: result.resultId };
+    if (result.edits) {
+      out.edits = result.edits.map((edit) => ({
+        start: edit.start,
+        deleteCount: edit.deleteCount,
+        data: edit.data ? new Uint32Array(edit.data) : undefined,
+      }));
+    } else {
+      out.data = new Uint32Array(result.data ?? []);
+    }
+    return spec.delay
+      ? new Promise((resolve) => setTimeout(() => resolve(out), spec.delay))
+      : out;
+  }
+
+  function registerProviders(side, c) {
+    const api = apis[side];
+    const language = c.language ?? 'plaintext';
+    emitters[side] = { document: [], range: [] };
+    (c.providers?.document ?? []).forEach((spec, index) => {
+      const state = { calls: 0 };
+      const emitter = new api.Emitter();
+      emitters[side].document.push(emitter);
+      const provider = {
+        onDidChange: spec.onDidChange ? emitter.event : undefined,
+        getLegend() {
+          trace.push(`legend${index}`);
+          return spec.legend;
+        },
+        provideDocumentSemanticTokens(model, lastResultId, token) {
+          trace.push(`doc${index}:${lastResultId}`);
+          return resultOf(spec, state);
+        },
+        releaseDocumentSemanticTokens(resultId) {
+          trace.push(`release${index}:${resultId}`);
+        },
+      };
+      disposables[side].push(api.languages.registerDocumentSemanticTokensProvider(
+        spec.selector ?? language, provider));
+    });
+    (c.providers?.range ?? []).forEach((spec, index) => {
+      const state = { calls: 0 };
+      const emitter = new api.Emitter();
+      emitters[side].range.push(emitter);
+      const provider = {
+        onDidChange: spec.onDidChange ? emitter.event : undefined,
+        getLegend() {
+          trace.push(`rangeLegend${index}`);
+          return spec.legend;
+        },
+        provideDocumentRangeSemanticTokens(model, range, token) {
+          trace.push(`range${index}:${rangeText(range)}`);
+          return resultOf(spec, state);
+        },
+      };
+      disposables[side].push(api.languages.registerDocumentRangeSemanticTokensProvider(
+        spec.selector ?? language, provider));
+    });
+  }
+
+  window.openCase = async (side, c) => {
+    const [, monaco] = await window.ready;
+    window.close(side);
+    document.getElementById('monaco').style.display = side === 'monaco' ? 'block' : 'none';
+    document.getElementById('rustaco').style.display = side === 'rustaco' ? 'block' : 'none';
+    const api = side === 'monaco' ? monaco : rustaco;
+    apis[side] = api;
+    trace = [];
+    disposables[side] = [];
+    if (c.defineTheme) {
+      api.editor.defineTheme(c.defineTheme.name, c.defineTheme.data);
+    }
+    const language = c.language ?? 'plaintext';
+    models[side] = {
+      main: api.editor.createModel(c.value, language, api.Uri.parse(c.uri ?? 'file:///src/main.txt')),
+    };
+    if (c.registerBefore) registerProviders(side, c);
+    const extra = side === 'monaco'
+      ? { editContext: false, pasteAs: { enabled: false }, minimap: { enabled: false } }
+      : { minimap: { enabled: false } };
+    const editor = api.editor.create(document.getElementById(side), {
+      model: models[side].main,
+      fontFamily: 'monospace', fontSize: 14, lineHeight: 20,
+      theme: c.theme ?? 'vs-dark', ...extra, ...c.options,
+    });
+    editors[side] = editor;
+    if (!c.registerBefore) registerProviders(side, c);
+    if (c.selections) {
+      editor.setSelections(c.selections.map(([al, ac, pl, pc]) => new api.Selection(al, ac, pl, pc)));
+    }
+    editor.focus();
+    await new Promise((r) => setTimeout(r, 1400));
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  };
+  window.close = (side) => {
+    editors[side]?.updateOptions({ 'semanticHighlighting.enabled': 'configuredByTheme' });
+    editors[side]?.dispose();
+    editors[side] = null;
+    for (const d of disposables[side] ?? []) d.dispose();
+    disposables[side] = [];
+    models[side]?.main.dispose();
+    models[side] = null;
+    // Reset the global semantic highlighting setting for the next case.
+    apis[side]?.editor.setTheme('vs-dark');
+  };
+  window.editor = (side) => editors[side];
+  window.clearTrace = () => { trace = []; };
+  window.disposeProviders = (side) => {
+    for (const d of disposables[side] ?? []) d.dispose();
+    disposables[side] = [];
+  };
+  window.fireChange = (side, kind, index) => {
+    emitters[side]?.[kind]?.[index]?.fire();
+  };
+  window.setTheme = (side, name) => apis[side].editor.setTheme(name);
+  window.setLanguage = (side, language) => {
+    apis[side].editor.setModelLanguage(models[side].main, language);
+  };
+  window.triggerCommand = async (side, id, args) => {
+    const api = apis[side];
+    const model = models[side].main;
+    const mapped = (args ?? []).map((arg) => {
+      if (arg === 'uri') return model.uri;
+      if (Array.isArray(arg)) {
+        return {
+          startLineNumber: arg[0], startColumn: arg[1],
+          endLineNumber: arg[2], endColumn: arg[3],
+        };
+      }
+      return arg;
+    });
+    const result = await editors[side].trigger('test', id, mapped[0]);
+    trace.push(`cmd:${id}:${result === undefined ? 'undefined'
+      : result instanceof Uint8Array ? [...result].join(',')
+      : JSON.stringify(result)}`);
+  };
+
+  window.snapshot = (side) => {
+    const root = document.getElementById(side);
+    const editor = editors[side];
+    const model = editor.getModel();
+    const api = apis[side];
+    const seen = new Set();
+    const lines = [...root.querySelectorAll('.view-line span')]
+      .filter((el) => el.childElementCount === 0)
+      .map((el) => {
+        const style = getComputedStyle(el);
+        return [el.textContent.replace(/\u00a0/g, ' '), el.className,
+          style.fontStyle, style.fontWeight];
+      })
+      .filter(([text, className, fontStyle, fontWeight]) =>
+        text.trim() && (className !== 'mtk1' || fontStyle !== 'normal' || fontWeight !== '400'))
+      .filter((span) => {
+        const key = JSON.stringify(span);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+    const colorized = [];
+    for (let line = 1; line <= Math.min(model.getLineCount(), 4); line++) {
+      colorized.push(api.editor.colorizeModelLine(model, line, 4));
+    }
+    return {
+      value: editor.getValue(),
+      sels: editor.getSelections()?.map((s) => [s.selectionStartLineNumber,
+        s.selectionStartColumn, s.positionLineNumber, s.positionColumn]) ?? null,
+      contribution: !!editor.getContribution('editor.contrib.viewportSemanticTokens'),
+      lines,
+      colorized,
+      trace: [...trace],
+    };
+  };
+</script>

@@ -5,7 +5,7 @@
 import { ModelDecorationOptions, coreOptions } from './decorations.js';
 import { Emitter, onUnexpectedError } from './events.js';
 import { MarkerDecorations, MarkerService } from './markers.js';
-import { RustacoModelDefaults, detectLanguage, isRegisteredLanguage, languageOfMimeType } from './pkg/rustaco_wasm.js';
+import { RustacoModelDefaults, detectLanguage, isRegisteredLanguage, languageOfMimeType, requestRichLanguage } from './pkg/rustaco_wasm.js';
 import { SETTINGS } from './settings.js';
 import { Position, Range, Selection, URI, isWindows } from './types.js';
 
@@ -19,6 +19,19 @@ const MAX_COMPARED_LENGTH = 10 * 1024 * 1024;
 const MAX_LINE = 0x7fffffff;
 
 let modelCount = 0;
+
+// The language events the core queues (a language encountered, a model
+// in a language, a tokens provider factory to resolve) are drained by
+// `web/languages.js`, which owns the callbacks and factories. It
+// registers its drainer here so model creation and tokenization can
+// flush them without a circular import.
+let languageEventDrainer = null;
+export function setLanguageEventDrainer(drainer) {
+  languageEventDrainer = drainer;
+}
+export function drainLanguageEvents() {
+  languageEventDrainer?.();
+}
 
 /** A line, a column or an offset as Monaco reads it: what is not a number is 1. The core takes anything below 1 as 0. */
 const whole = (value) => (
@@ -144,6 +157,10 @@ export class TextModel {
   #prefix;
   #disposing = false;
   #disposed = false;
+  // How the language was chosen (`LanguageSelection`): by id, or by
+  // guessing from the URI and first line. Registering a language
+  // re-evaluates it.
+  #languageSelection = { kind: 'id', id: PLAINTEXT };
   // The language of a disposed model.
   #lastLanguage = PLAINTEXT;
   // The view models of the editors on this model. They hear of a change of the text before any listener.
@@ -256,6 +273,7 @@ export class TextModel {
       }
     }
     this.#fireWaiting('decorations');
+    drainLanguageEvents();
   }
 
   /** `flushEvents` for an edit. */
@@ -371,6 +389,7 @@ export class TextModel {
         while (more && performance.now() - start <= 1) more = this.#core.tokenizeSome(20);
         for (const event of this.#core.takeEvents()) this.#fire(event);
         for (const view of [...this.#views]) view.tokensChanged?.();
+        drainLanguageEvents();
         if (Date.now() < end) setTimeout(step);
         else this.#tokenizeInIdleTime();
       };
@@ -417,6 +436,11 @@ export class TextModel {
 
   isDisposed() {
     return this.#disposed;
+  }
+
+  /** Monaco's `isTooLargeForSyncing` (the 50MB sync limit). */
+  isTooLargeForSyncing() {
+    return this.getValueLength() > 50 * 1024 * 1024;
   }
 
   dispose() {
@@ -495,11 +519,57 @@ export class TextModel {
   setLanguage(language, source = 'api') {
     const newLanguage = typeof language === 'string' ? language : language.languageId;
     const oldLanguage = this.#core.setLanguage(newLanguage);
-    if (oldLanguage === undefined) return;
+    // Monaco requests the rich features even when the language is
+    // already the model's.
+    requestRichLanguage(newLanguage);
+    if (oldLanguage === undefined) {
+      drainLanguageEvents();
+      return;
+    }
     this.#restartTokenizing();
     this.flushEvents();
     this.#languageChanged.fire({ oldLanguage, newLanguage, source });
     this.#languageConfigurationChanged.fire({});
+    drainLanguageEvents();
+  }
+
+  /** How the language was chosen, for re-evaluation when a language is registered. */
+  setLanguageSelection(selection) {
+    this.#languageSelection = selection;
+  }
+
+  /** The language the selection resolves to now. */
+  #selectedLanguage() {
+    const selection = this.#languageSelection;
+    if (selection.kind === 'id') {
+      return isRegisteredLanguage(selection.id) ? selection.id : PLAINTEXT;
+    }
+    return detectLanguage(selection.path, selection.firstLine) || PLAINTEXT;
+  }
+
+  /** A language was registered: the selection may resolve differently now. */
+  reevaluateLanguageSelection() {
+    if (this.#disposed) return;
+    const language = this.#selectedLanguage();
+    if (language !== this.getLanguageId()) this.setLanguage(language);
+  }
+
+  /** The configuration of a language changed. */
+  languageConfigurationChanged(languageId) {
+    if (this.#disposed) return;
+    this.#core.languageConfigurationChanged();
+    if (this.getLanguageId() === languageId) {
+      this.#languageConfigurationChanged.fire({});
+      this.flushEvents();
+    }
+  }
+
+  /** The tokenizer of a language arrived or went. */
+  tokenizerChanged(languageId) {
+    if (this.#disposed || this.getLanguageId() !== languageId) return;
+    this.#core.resetTokenization();
+    this.#restartTokenizing();
+    this.flushEvents();
   }
 
   // -- Reading ----------------------------------------------------------------
@@ -778,13 +848,13 @@ export class TextModel {
     return computeUndoEdits ? this.#reverseEdits(operations, reverse) : undefined;
   }
 
-  pushEditOperations(beforeCursorState, operations, cursorStateComputer) {
+  pushEditOperations(beforeCursorState, operations, cursorStateComputer, actor = null) {
     this.#assertNotDisposed();
     const before = beforeCursorState ? flatSelections(beforeCursorState) : undefined;
     const tracked = operations.some((operation) => operation._isTracked);
     const reverse = this.#core.pushEdits(before, ...this.#coreEdits(operations), tracked);
     let after = null;
-    this.flushEdit(null, () => {
+    this.flushEdit(actor, () => {
       try {
         after = cursorStateComputer ? cursorStateComputer(this.#reverseEdits(operations, reverse)) : null;
       } catch (e) {
@@ -793,6 +863,23 @@ export class TextModel {
       this.#core.setCursorsAfter(after ? flatSelections(after) : undefined);
     });
     return after;
+  }
+
+  /** Monaco's buffer flag: set by built/inserted U+2028/U+2029. */
+  mightContainUnusualLineTerminators() {
+    return this.#core.mightContainUnusualLineTerminators();
+  }
+
+  /** Monaco's `removeUnusualLineTerminators(selections)`. */
+  removeUnusualLineTerminators(selections) {
+    const matches = this.findMatches(
+      '[\\u2028\\u2029]', null, true, false, null, false);
+    this.#core.resetUnusualLineTerminatorsFlag();
+    this.pushEditOperations(
+      selections,
+      matches.map((match) => ({ range: match.range, text: null })),
+      () => null,
+    );
   }
 
   undo() {
@@ -1055,6 +1142,11 @@ class ModelService {
     this.#markerDecorations ??= new MarkerDecorations(this.markers, this);
   }
 
+  /** The marker a decoration of the model shows, or null. */
+  getMarker(model, decorationId) {
+    return this.#markerDecorations?.getMarker(model, decorationId) ?? null;
+  }
+
   get onModelAdded() {
     return this.#added.event;
   }
@@ -1120,6 +1212,11 @@ class ModelService {
     }
   }
 
+  /** The `editor.semanticHighlighting.enabled` setting. */
+  semanticHighlightingSetting() {
+    return this.#setting('semanticHighlighting.enabled');
+  }
+
   // -- Models -----------------------------------------------------------------
 
   getModels() {
@@ -1134,15 +1231,26 @@ class ModelService {
   createModel(value, languageId, uri) {
     value ||= '';
     let language = languageId;
+    let selection;
     if (!language) {
+      // Monaco reads the first line off the value itself, so a
+      // snapshot without a language throws here.
       const lineFeed = value.indexOf('\n');
       const firstLine = lineFeed === -1 ? value : value.substring(0, lineFeed);
-      language = uri ? detectLanguage(pathOf(uri), firstLine) : undefined;
+      const path = uri ? pathOf(uri) : '';
+      selection = { kind: 'guess', path, firstLine };
+      language = detectLanguage(path, firstLine);
+    } else {
+      selection = { kind: 'id', id: language };
     }
     if (!language || !isRegisteredLanguage(language)) language = PLAINTEXT;
 
     const core = this.#core().createModel(textOf(value), language, String(uri));
     const model = new TextModel(this, core, uri);
+    model.setLanguageSelection(selection);
+    // Monaco's model constructor requests the rich features, which is
+    // what `onLanguage` and the tokens provider factory hang off.
+    requestRichLanguage(language);
     const key = model.uri.toString();
     if (uri) this.#reopen(key, core);
     if (this.#models.has(key)) throw new Error('ModelService: Cannot add model because it already exists!');
@@ -1153,6 +1261,7 @@ class ModelService {
       model.flushEvents();
       this.#languageChanged.fire({ model, oldLanguage });
     });
+    drainLanguageEvents();
     this.#added.fire(model);
     return model;
   }
@@ -1254,6 +1363,7 @@ export function createModel(value, language, uri) {
 /** `monaco.editor.setModelLanguage`. */
 export function setModelLanguage(model, mimeTypeOrLanguageId) {
   const language = languageOfMimeType(String(mimeTypeOrLanguageId)) || mimeTypeOrLanguageId || PLAINTEXT;
+  model.setLanguageSelection({ kind: 'id', id: language });
   model.setLanguage(isRegisteredLanguage(language) ? language : PLAINTEXT);
 }
 

@@ -167,6 +167,58 @@ impl TextModel {
         Ok(None)
     }
 
+    /// The word-based suggestion words of this model (`$textualSuggest`
+    /// for one model): distinct words by the language's word
+    /// definition, without the leading word and without numbers, in
+    /// first-seen order, stopping past 10000 distinct words. Monaco
+    /// computes this in its editor worker; here it is a streaming
+    /// scan that stops at the cap instead of collecting every word
+    /// of the document first, and the default word pattern is
+    /// scanned directly instead of through the regex engine.
+    pub fn word_based_words(
+        &self,
+        reg: &Registry,
+        leading_word: Option<&[u16]>,
+    ) -> Result<Vec<Vec<u16>>, String> {
+        let support = LanguageSupport::get(reg, self.language_id())?;
+        let mut seen: std::collections::HashSet<Vec<u16>> = Default::default();
+        let mut out: Vec<Vec<u16>> = Vec::new();
+        let mut text: Vec<u16> = Vec::new();
+        'lines: for line in 1..=self.line_count() {
+            self.line_content_units_into(line, &mut text);
+            let mut visit = |word: &[u16]| -> bool {
+                if Some(word) == leading_word || crate::suggest::is_number_word(word) {
+                    return true;
+                }
+                if !seen.contains(word) {
+                    seen.insert(word.to_vec());
+                    out.push(word.to_vec());
+                }
+                seen.len() <= 10000
+            };
+            if crate::language_support::is_default_word_pattern(&support.word) {
+                if !default_words_in_line(&text, &mut visit) {
+                    break 'lines;
+                }
+            } else {
+                let mut from = 0usize;
+                while let Some(m) = support.word.exec(&text, from) {
+                    if m.end == m.start {
+                        break;
+                    }
+                    if !visit(&text[m.start..m.end]) {
+                        break 'lines;
+                    }
+                    from = m.end;
+                    if from > text.len() {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// Monaco's `getDecorationsInRange`, for a range that `validateRange` gave.
     pub fn find_decorations(
         &mut self,
@@ -273,4 +325,81 @@ fn match_around(
         }
     }
     None
+}
+
+/// The matches of `DEFAULT_WORD_REGEXP`
+/// `(-?\d*\.\d\w*)|([^`~!@#$%^&*()-=+[{]}\\|;:'\",.<>/?\s]+)` in one
+/// line, leftmost-first as the regex engine finds them. The visitor
+/// answers whether to keep scanning.
+fn default_words_in_line(text: &[u16], visit: &mut impl FnMut(&[u16]) -> bool) -> bool {
+    fn is_space(c: u16) -> bool {
+        matches!(c, 0x09..=0x0d | 0x20 | 0xa0 | 0x1680 | 0x2000..=0x200a | 0x2028 | 0x2029 | 0x202f | 0x205f | 0x3000 | 0xfeff)
+    }
+    fn is_separator(c: u16) -> bool {
+        // `~!@#$%^&*()-=+[{]}\|;:'",.<>/?
+        matches!(c, 0x60 | 0x7e | 0x21 | 0x40 | 0x23 | 0x24 | 0x25 | 0x5e | 0x26 | 0x2a
+            | 0x28 | 0x29 | 0x2d | 0x3d | 0x2b | 0x5b | 0x7b | 0x5d | 0x7d | 0x5c | 0x7c
+            | 0x3b | 0x3a | 0x27 | 0x22 | 0x2c | 0x2e | 0x3c | 0x3e | 0x2f | 0x3f)
+    }
+    let digit = |c: u16| (0x30..=0x39).contains(&c);
+    let word_char = |c: u16| (0x30..=0x39).contains(&c) || (0x41..=0x5a).contains(&c) || (0x61..=0x7a).contains(&c) || c == 0x5f;
+    let mut i = 0usize;
+    while i < text.len() {
+        // The number alternative: -? \d* \. \d \w*
+        let mut j = i;
+        if text[j] == 0x2d {
+            j += 1;
+        }
+        while j < text.len() && digit(text[j]) {
+            j += 1;
+        }
+        if j < text.len() && text[j] == 0x2e && j + 1 < text.len() && digit(text[j + 1]) {
+            let mut k = j + 2;
+            while k < text.len() && word_char(text[k]) {
+                k += 1;
+            }
+            if !visit(&text[i..k]) {
+                return false;
+            }
+            i = k;
+            continue;
+        }
+        if is_space(text[i]) || is_separator(text[i]) {
+            i += 1;
+            continue;
+        }
+        let mut k = i + 1;
+        while k < text.len() && !is_space(text[k]) && !is_separator(text[k]) {
+            k += 1;
+        }
+        if !visit(&text[i..k]) {
+            return false;
+        }
+        i = k;
+    }
+    true
+}
+
+#[cfg(test)]
+mod word_scan_tests {
+    use super::default_words_in_line;
+
+    fn scan(text: &str) -> Vec<String> {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let mut out = Vec::new();
+        default_words_in_line(&units, &mut |word| {
+            out.push(String::from_utf16_lossy(word));
+            true
+        });
+        out
+    }
+
+    #[test]
+    fn default_word_scan_matches_the_regex_shape() {
+        assert_eq!(scan("const value1 = compute2(input, \"text 3\");"),
+            ["const", "value1", "compute2", "input", "text", "3"]);
+        assert_eq!(scan("-1.5x .5 a.5 1.5.6 -abc --.5 1..5 x_y"),
+            ["-1.5x", ".5", "a", ".5", "1.5", ".6", "abc", "-.5", "1", ".5", "x_y"]);
+        assert_eq!(scan("a\u{a0}b\tc"), ["a", "b", "c"]);
+    }
 }

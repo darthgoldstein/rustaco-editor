@@ -995,6 +995,108 @@ pub(crate) fn move_up(
     s.move_to(in_selection_mode, r.line, r.column, r.leftover)
 }
 
+/// A move down by view lines (`_moveDownByViewLines`): hidden lines are
+/// skipped, so the model-line delta is whatever the folded target gives.
+pub(crate) fn move_down_view(
+    config: &CursorConfig,
+    model: &TextModel,
+    s: CursorState,
+    in_selection_mode: bool,
+    lines_count: i64,
+    hidden: &[(usize, usize)],
+) -> CursorState {
+    if hidden.is_empty() {
+        return move_down(config, model, s, in_selection_mode, lines_count);
+    }
+    let start = if s.has_selection() && !in_selection_mode {
+        s.selection().range().end.line
+    } else {
+        s.position.line
+    };
+    let target = crate::folding::target_folded_down(start, lines_count, hidden, model.line_count());
+    if target == start {
+        // The last view line: the column goes to its end.
+        return s.move_to(in_selection_mode, start, max_column(model, start), 0);
+    }
+    move_down(config, model, s, in_selection_mode, (target - start) as i64)
+}
+
+/// A move up by view lines, the mirror of [`move_down_view`].
+pub(crate) fn move_up_view(
+    config: &CursorConfig,
+    model: &TextModel,
+    s: CursorState,
+    in_selection_mode: bool,
+    lines_count: i64,
+    hidden: &[(usize, usize)],
+) -> CursorState {
+    if hidden.is_empty() {
+        return move_up(config, model, s, in_selection_mode, lines_count);
+    }
+    let start = if s.has_selection() && !in_selection_mode {
+        s.selection().range().start.line
+    } else {
+        s.position.line
+    };
+    let target = crate::folding::target_folded_up(start, lines_count, hidden);
+    if target == start {
+        return s.move_to(in_selection_mode, start, 1, 0);
+    }
+    move_up(config, model, s, in_selection_mode, (start - target) as i64)
+}
+
+/// A move left by view columns: stepping off the start of a line lands at
+/// the end of the previous visible line.
+pub(crate) fn move_left_view(
+    config: &CursorConfig,
+    model: &TextModel,
+    s: CursorState,
+    in_selection_mode: bool,
+    no_of_columns: i64,
+    hidden: &[(usize, usize)],
+) -> CursorState {
+    let moved = move_left(config, model, s, in_selection_mode, no_of_columns);
+    if hidden.is_empty() || (s.has_selection() && !in_selection_mode) {
+        return moved;
+    }
+    if let Some(&(start, _)) = hidden
+        .iter()
+        .find(|&&(hs, he)| hs <= moved.position.line && moved.position.line <= he)
+    {
+        let line = start - 1;
+        return moved.move_to(in_selection_mode, line, max_column(model, line), 0);
+    }
+    moved
+}
+
+/// A move right by view columns, the mirror of [`move_left_view`].
+pub(crate) fn move_right_view(
+    config: &CursorConfig,
+    model: &TextModel,
+    s: CursorState,
+    in_selection_mode: bool,
+    no_of_columns: i64,
+    hidden: &[(usize, usize)],
+) -> CursorState {
+    let moved = move_right(config, model, s, in_selection_mode, no_of_columns);
+    if hidden.is_empty() || (s.has_selection() && !in_selection_mode) {
+        return moved;
+    }
+    if let Some(&(_, end)) = hidden
+        .iter()
+        .find(|&&(hs, he)| hs <= moved.position.line && moved.position.line <= he)
+    {
+        if end < model.line_count() {
+            return moved.move_to(in_selection_mode, end + 1, 1, 0);
+        }
+        // The fold reaches the end of the document: stay at the end of the
+        // collapsed line.
+        let line = s.position.line;
+        return moved.move_to(in_selection_mode, line, max_column(model, line), 0);
+    }
+    moved
+}
+
 /// `MoveOperations.moveToBeginningOfLine`: toggles between the first column and the first non-whitespace
 /// column.
 /// Runs a view-coordinate move on the cursor's view state, then validates the result into the model.
@@ -1070,13 +1172,30 @@ fn translate_vertically(
     model: &TextModel,
     s: CursorState,
     direction_down: bool,
+    hidden: &[(usize, usize)],
 ) -> CursorState {
     let selection = s.selection();
     let step = |line: usize, column: usize, leftover: i64| {
-        if direction_down {
-            down(config, model, line, column, leftover, 1, false)
+        // `translateDown` / `translateUp` run on the view model, so the
+        // copy lands on the next visible line.
+        let target = if direction_down {
+            crate::folding::target_folded_down(line, 1, hidden, model.line_count())
         } else {
-            up(config, model, line, column, leftover, 1, false)
+            crate::folding::target_folded_up(line, 1, hidden)
+        };
+        let delta = target as i64 - line as i64;
+        if delta == 0 {
+            // At the first or last view line the copy stays where it is.
+            return CursorPosition {
+                line,
+                column,
+                leftover,
+            };
+        }
+        if direction_down {
+            down(config, model, line, column, leftover, delta, false)
+        } else {
+            up(config, model, line, column, leftover, -delta, false)
         }
     };
     let selection_start = step(
@@ -1183,6 +1302,7 @@ pub fn run_command(
     cursors: &Cursors,
     command: Command,
     select: bool,
+    hidden: &[(usize, usize)],
 ) -> Vec<CursorState> {
     let states = cursors.states();
     // Monaco's `wordSeparators` option, read once per command.
@@ -1194,25 +1314,25 @@ pub fn run_command(
     match command {
         Command::Left => states
             .iter()
-            .map(|s| in_view(model, *s, |v| move_left(config, model, v, select, 1)))
+            .map(|s| in_view(model, *s, |v| move_left_view(config, model, v, select, 1, hidden)))
             .collect(),
         Command::Right => states
             .iter()
-            .map(|s| in_view(model, *s, |v| move_right(config, model, v, select, 1)))
+            .map(|s| in_view(model, *s, |v| move_right_view(config, model, v, select, 1, hidden)))
             .collect(),
         Command::Up => states
             .iter()
-            .map(|s| in_view(model, *s, |v| move_up(config, model, v, select, 1)))
+            .map(|s| in_view(model, *s, |v| move_up_view(config, model, v, select, 1, hidden)))
             .collect(),
         Command::Down => states
             .iter()
-            .map(|s| in_view(model, *s, |v| move_down(config, model, v, select, 1)))
+            .map(|s| in_view(model, *s, |v| move_down_view(config, model, v, select, 1, hidden)))
             .collect(),
         Command::PageUp => states
             .iter()
             .map(|s| {
                 in_view(model, *s, |v| {
-                    move_up(config, model, v, select, config.page_size as i64)
+                    move_up_view(config, model, v, select, config.page_size as i64, hidden)
                 })
             })
             .collect(),
@@ -1220,7 +1340,7 @@ pub fn run_command(
             .iter()
             .map(|s| {
                 in_view(model, *s, |v| {
-                    move_down(config, model, v, select, config.page_size as i64)
+                    move_down_view(config, model, v, select, config.page_size as i64, hidden)
                 })
             })
             .collect(),
@@ -1301,7 +1421,7 @@ pub fn run_command(
             let mut out = Vec::with_capacity(states.len() * 2);
             for s in states {
                 out.push(*s);
-                out.push(translate_vertically(config, model, *s, down));
+                out.push(translate_vertically(config, model, *s, down, hidden));
             }
             out
         }

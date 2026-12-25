@@ -378,6 +378,22 @@ impl RustacoModel {
         Ok(object.into())
     }
 
+    /// The word-based suggestion words of this model (`$textualSuggest`
+    /// for one model): distinct words without the leading word and
+    /// without numbers, in first-seen order.
+    #[wasm_bindgen(js_name = wordBasedWords)]
+    pub fn word_based_words(&self, leading_word: Option<JsString>) -> Result<Array, JsValue> {
+        let leading = leading_word.as_ref().map(js_units);
+        let words = MONARCH
+            .with(|reg| self.model.borrow().word_based_words(reg, leading.as_deref()))
+            .map_err(|e| JsValue::from_str(&e))?;
+        let out = Array::new();
+        for word in words {
+            out.push(&to_js_string(&word).into());
+        }
+        Ok(out)
+    }
+
     // Searching
 
     /// `scopes` holds four numbers for each range, and is empty for the whole model.
@@ -543,6 +559,14 @@ impl RustacoModel {
             .map_err(js_error)
     }
 
+    /// `tokenization.tokenizeIfCheap(lineNumber)`.
+    #[wasm_bindgen(js_name = tokenizeIfCheap)]
+    pub fn tokenize_if_cheap(&self, line: usize) -> Result<(), JsValue> {
+        MONARCH
+            .with(|reg| self.model.borrow_mut().tokenize_if_cheap(reg, line))
+            .map_err(js_error)
+    }
+
     /// How many times a line has got new tokens, for the editor's render cache.
     #[wasm_bindgen(js_name = tokenEpoch)]
     pub fn token_epoch(&self) -> f64 {
@@ -562,6 +586,21 @@ impl RustacoModel {
         })
     }
 
+    /// Whether the buffer might contain U+2028/U+2029
+    /// (`TextModel.mightContainUnusualLineTerminators`).
+    #[wasm_bindgen(js_name = mightContainUnusualLineTerminators)]
+    pub fn might_contain_unusual_line_terminators(&self) -> bool {
+        self.model.borrow().might_contain_unusual_line_terminators()
+    }
+
+    /// Clears the unusual-line-terminator flag after removal.
+    #[wasm_bindgen(js_name = resetUnusualLineTerminatorsFlag)]
+    pub fn reset_unusual_line_terminators_flag(&self) {
+        self.model
+            .borrow_mut()
+            .reset_unusual_line_terminators_flag();
+    }
+
     /// Monaco's `editor.colorizeModelLine(model, lineNumber, tabSize)` for this model.
     #[wasm_bindgen(js_name = colorizeLine)]
     pub fn colorize_line(&self, line: usize, tab_size: f64) -> Result<JsString, JsValue> {
@@ -577,6 +616,63 @@ impl RustacoModel {
         Ok(to_js_string(&rustaco_core::colorize::render_line_html(
             &text, &tokens, tab_size,
         )))
+    }
+
+    /// `tokenization.setSemanticTokens`: decode `data` against the
+    /// legend (JSON `{tokenTypes, tokenModifiers}`) under the current
+    /// theme and replace the model's semantic tokens. Null data
+    /// clears them.
+    #[wasm_bindgen(js_name = setSemanticTokens)]
+    pub fn set_semantic_tokens(
+        &self,
+        data: Option<Vec<u32>>,
+        legend_json: &str,
+        complete: bool,
+    ) {
+        let spans = match data {
+            Some(data) => decode_semantic(&data, legend_json),
+            None => Vec::new(),
+        };
+        self.model.borrow_mut().set_semantic_tokens(spans, complete);
+    }
+
+    /// `tokenization.setPartialSemanticTokens`.
+    #[wasm_bindgen(js_name = setPartialSemanticTokens)]
+    pub fn set_partial_semantic_tokens(
+        &self,
+        start_line: usize,
+        start_column: usize,
+        end_line: usize,
+        end_column: usize,
+        data: Vec<u32>,
+        legend_json: &str,
+    ) {
+        let spans = decode_semantic(&data, legend_json);
+        let range = Range::new(
+            Position::new(start_line, start_column),
+            Position::new(end_line, end_column),
+        );
+        self.model
+            .borrow_mut()
+            .set_partial_semantic_tokens(range, spans);
+    }
+
+    /// `tokenization.hasCompleteSemanticTokens`.
+    #[wasm_bindgen(js_name = hasCompleteSemanticTokens)]
+    pub fn has_complete_semantic_tokens(&self) -> bool {
+        self.model.borrow().has_complete_semantic_tokens()
+    }
+
+    /// `tokenization.hasSomeSemanticTokens`.
+    #[wasm_bindgen(js_name = hasSomeSemanticTokens)]
+    pub fn has_some_semantic_tokens(&self) -> bool {
+        self.model.borrow().has_some_semantic_tokens()
+    }
+
+    /// A language configuration changed.
+    #[wasm_bindgen(js_name = languageConfigurationChanged)]
+    pub fn language_configuration_changed(&self) {
+        self.model.borrow_mut().language_configuration_changed();
     }
 
     /// Drops the tokens, as a change of theme does.
@@ -971,16 +1067,60 @@ impl RustacoModelDefaults {
 #[wasm_bindgen(js_name = detectLanguage)]
 pub fn detect_language(path: &str, first_line: JsString) -> Option<String> {
     let line = js_units(&first_line);
-    MONARCH.with(|reg| reg.detect_language(path, &line).map(str::to_string))
+    MONARCH.with(|reg| reg.detect_language(path, &line))
 }
 
 /// `getLanguageIdByMimeType`.
 #[wasm_bindgen(js_name = languageOfMimeType)]
 pub fn language_of_mime_type(mime: &str) -> Option<String> {
-    MONARCH.with(|reg| reg.language_of_mime_type(mime).map(str::to_string))
+    MONARCH.with(|reg| reg.language_of_mime_type(mime))
 }
 
 #[wasm_bindgen(js_name = isRegisteredLanguage)]
 pub fn is_registered_language(id: &str) -> bool {
     MONARCH.with(|reg| reg.is_registered(id))
+}
+
+/// Decode semantic token data against a legend under the current theme.
+fn decode_semantic(data: &[u32], legend_json: &str) -> Vec<rustaco_core::semantic_tokens::SemanticSpan> {
+    #[derive(serde::Deserialize)]
+    struct Legend {
+        #[serde(rename = "tokenTypes", default)]
+        token_types: Vec<String>,
+        #[serde(rename = "tokenModifiers", default)]
+        token_modifiers: Vec<String>,
+    }
+    let legend: Legend = serde_json::from_str(legend_json).unwrap_or(Legend {
+        token_types: Vec::new(),
+        token_modifiers: Vec::new(),
+    });
+    let theme = rustaco_core::token_theme::current_token_theme();
+    rustaco_core::semantic_tokens::decode(data, &legend.token_types, &legend.token_modifiers, &theme)
+}
+
+/// Apply semantic token edits to previous data. Returns the new data,
+/// or an empty array with `invalid` set through the error string:
+/// `invalidDeleteCount` or `invalidStart`.
+#[wasm_bindgen(js_name = applySemanticTokenEdits)]
+pub fn apply_semantic_token_edits(previous: Vec<u32>, edits_json: &str) -> Result<Vec<u32>, JsValue> {
+    #[derive(serde::Deserialize)]
+    struct Edit {
+        start: usize,
+        #[serde(rename = "deleteCount")]
+        delete_count: usize,
+        data: Option<Vec<u32>>,
+    }
+    let edits: Vec<Edit> = serde_json::from_str(edits_json).unwrap_or_default();
+    let edits: Vec<(usize, usize, Option<Vec<u32>>)> = edits
+        .into_iter()
+        .map(|edit| (edit.start, edit.delete_count, edit.data))
+        .collect();
+    rustaco_core::semantic_tokens::apply_edits(&previous, &edits).map_err(|error| {
+        JsValue::from_str(match error {
+            rustaco_core::semantic_tokens::EditsError::InvalidDeleteCount => {
+                "invalidDeleteCount"
+            }
+            rustaco_core::semantic_tokens::EditsError::InvalidStart => "invalidStart",
+        })
+    })
 }

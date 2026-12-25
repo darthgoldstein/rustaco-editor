@@ -355,6 +355,7 @@ pub(crate) fn tokenize(line: &[u16], state: &JsonState) -> (Vec<Token>, JsonStat
             offset: start.saturating_sub(prefix.len()),
             token_type: token_type.to_string(),
             language: "json".to_string(),
+            metadata: None,
         });
     }
     (tokens, end)

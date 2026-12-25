@@ -632,6 +632,22 @@ impl StandaloneTheme {
                 }
             }
         }
+        // The `symbolIcons` contribution's registered colours: the one
+        // part of the colour registry's defaults that is ported, so a
+        // theme that does not define them still colours symbol icons
+        // as Monaco does. The rest of the registry stays a recorded
+        // gap (section 7, milestone 5).
+        let foreground = colors
+            .iter()
+            .find(|(name, _)| name == "foreground")
+            .map(|(_, color)| color.css());
+        for (id, value) in
+            crate::contrib2::symbol_icon_colors(self.scheme(), foreground.as_deref())
+        {
+            if !colors.iter().any(|(name, _)| *name == id) {
+                colors.push((id, Color::from_hex(&value)));
+            }
+        }
         *self.colors.borrow_mut() = Some(colors.clone());
         colors
     }
@@ -715,6 +731,9 @@ pub struct ThemeService {
     known: Vec<(String, Rc<StandaloneTheme>)>,
     current: Rc<StandaloneTheme>,
     auto_detect_high_contrast: bool,
+    /// `languages.setColorMap`: replaces the theme's colour map for
+    /// the token CSS until cleared.
+    color_map_override: Option<Vec<Option<Color>>>,
 }
 
 impl Default for ThemeService {
@@ -741,6 +760,7 @@ impl ThemeService {
             known,
             current,
             auto_detect_high_contrast: true,
+            color_map_override: None,
         }
     }
 
@@ -834,6 +854,27 @@ impl ThemeService {
             Some(theme) => self.update_actual_theme(theme),
             None => false,
         }
+    }
+
+    /// `languages.setColorMap`: the given colours by id (index 0 is
+    /// ignored, as Monaco's is), or `None` to go back to the theme's.
+    pub fn set_color_map(&mut self, color_map: Option<Vec<String>>) {
+        self.color_map_override = color_map.map(|colors| {
+            let mut map: Vec<Option<Color>> = vec![None];
+            for color in colors.iter().skip(1) {
+                map.push(Some(Color::from_hex(color)));
+            }
+            map
+        });
+    }
+
+    /// The colour map the token CSS is generated from: the override
+    /// when one is set, else the current theme's.
+    pub fn effective_color_map(&mut self) -> Result<Vec<Option<Color>>, String> {
+        if let Some(map) = &self.color_map_override {
+            return Ok(map.clone());
+        }
+        Ok(self.current_token_theme()?.color_map().to_vec())
     }
 
     /// `setAutoDetectHighContrast`.

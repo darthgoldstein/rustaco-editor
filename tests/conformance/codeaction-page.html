@@ -1,0 +1,313 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Code action conformance page</title>
+<div id="monaco" style="position:absolute;top:0;left:0;width:600px;height:300px"></div>
+<div id="rustaco" style="position:absolute;top:0;left:0;width:600px;height:300px;display:none"></div>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script type="module">
+  // Milestone 7 code-action gates: Monaco and Rustaco on one page
+  // (codeaction-run.cjs). Each case registers the same code action
+  // providers (with metadata, documentation, resolve behaviour and
+  // test commands), markers and options, opens both editors with the
+  // same value and selections, runs the same scripted steps (cursor
+  // moves, the commands and keybindings, menu keyboard/mouse, the
+  // lightbulb and gutter, the hover Quick Fix) and compares the
+  // lightbulb, menu and message DOM (classes, rows, ARIA, geometry),
+  // the gutter/highlight decorations, focus, the actions, the
+  // lightbulb option and the provider/event trace after every step.
+  import { ready, monaco as rustaco } from '../../web/rustaco.js';
+  const loaded = new Promise((resolve) => {
+    require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+    require(['vs/editor/editor.main'], () => resolve(window.monaco));
+  });
+  const editors = {};
+  const disposables = {};
+  const otherModels = {};
+  const apis = {};
+  let trace = [];
+  window.ready = Promise.all([ready(), loaded]);
+
+  const replaceResources = (value, editor, side) => {
+    if (Array.isArray(value)) return value.map((entry) => replaceResources(entry, editor, side));
+    if (value && typeof value === 'object') {
+      const out = {};
+      for (const [key, entry] of Object.entries(value)) {
+        if (key === 'resource' && entry === '$model') out[key] = editor.getModel().uri;
+        else if (key === 'resource' && entry === '$other') out[key] = otherModels[side].uri;
+        else out[key] = replaceResources(entry, editor, side);
+      }
+      return out;
+    }
+    return value;
+  };
+
+  window.open = async (side, c) => {
+    const [, monaco] = await window.ready;
+    window.close(side);
+    document.getElementById('monaco').style.display = side === 'monaco' ? 'block' : 'none';
+    document.getElementById('rustaco').style.display = side === 'rustaco' ? 'block' : 'none';
+    const api = side === 'monaco' ? monaco : rustaco;
+    apis[side] = api;
+    trace = [];
+    disposables[side] = [];
+    if (c.otherModel) {
+      otherModels[side] = api.editor.createModel(
+        c.otherModel.value, c.language ?? 'plaintext',
+        api.Uri.parse(c.otherModel.uri ?? 'file:///other.txt'));
+    }
+    const commandIds = new Set(c.commands ?? []);
+    for (const spec of c.providers ?? []) {
+      for (const action of spec.actions ?? []) {
+        if (action.command?.id) commandIds.add(action.command.id);
+      }
+      for (const doc of spec.metadata?.documentation ?? []) commandIds.add(doc.command.id);
+    }
+    for (const id of commandIds) {
+      disposables[side].push(api.editor.registerCommand(id, (accessor, ...args) => {
+        trace.push(`command:${id}:${JSON.stringify(args)}`);
+      }));
+    }
+    const extra = side === 'monaco'
+      ? { editContext: false, pasteAs: { enabled: false }, minimap: { enabled: false } }
+      : { minimap: { enabled: false } };
+    const editor = api.editor.create(document.getElementById(side), {
+      value: c.value, language: c.language ?? 'plaintext',
+      fontFamily: 'monospace', fontSize: 14, lineHeight: 20,
+      theme: c.theme ?? 'vs-dark', ...extra, ...c.options,
+    });
+    editors[side] = editor;
+    (c.providers ?? []).forEach((spec, index) => {
+      const provider = {
+        provideCodeActions(model, range, context, token) {
+          trace.push(`provide${index}:${range.startLineNumber},${range.startColumn}-${range.endLineNumber},${range.endColumn}`
+            + `:only=${context.only ?? '-'}:trigger=${context.trigger}`
+            + `:markers=${context.markers.map((m) => m.message).join('|')}`);
+          const answer = () => {
+            if (spec.throws) throw new Error('provider failed');
+            if (spec.empty) return null;
+            if (spec.onlyWhenMarkers && !context.markers.length) {
+              return { actions: [], dispose: () => trace.push(`dispose${index}`) };
+            }
+            return {
+              actions: replaceResources(structuredClone(spec.actions ?? []), editor, side),
+              dispose: () => trace.push(`dispose${index}`),
+            };
+          };
+          if (spec.delayMs) {
+            return new Promise((resolve, reject) => {
+              setTimeout(() => {
+                try { resolve(answer()); } catch (e) { reject(e); }
+              }, spec.delayMs);
+            });
+          }
+          return answer();
+        },
+      };
+      if (spec.resolveActions) {
+        provider.resolveCodeAction = (action) => {
+          trace.push(`resolve:${action.title}`);
+          const resolved = spec.resolveActions[action.title];
+          return resolved
+            ? replaceResources(structuredClone(resolved), editor, side) : action;
+        };
+      }
+      disposables[side].push(api.languages.registerCodeActionProvider(
+        spec.selector ?? (c.language ?? 'plaintext'), provider, spec.metadata));
+    });
+    if (c.markers) {
+      api.editor.setModelMarkers(editor.getModel(), 'codeaction-test', structuredClone(c.markers));
+    }
+    if (c.selections) {
+      editor.setSelections(c.selections.map(([al, ac, pl, pc]) => new api.Selection(al, ac, pl, pc)));
+    }
+    editor.onDidChangeModelContent((e) => trace.push(`content:${e.changes.map((ch) => `${ch.range.startLineNumber},${ch.range.startColumn}-${ch.range.endLineNumber},${ch.range.endColumn}=${JSON.stringify(ch.text)}`).join(';')}`));
+    editor.onDidChangeCursorSelection((e) => trace.push(`selection:${e.source}:${e.reason}`));
+    editor.focus();
+    await new Promise((r) => setTimeout(r, 1400));
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    trace = [];
+  };
+  window.close = (side) => {
+    editors[side]?.dispose();
+    editors[side] = null;
+    for (const d of disposables[side] ?? []) d.dispose();
+    disposables[side] = [];
+    otherModels[side]?.dispose();
+    otherModels[side] = null;
+  };
+  window.editor = (side) => editors[side];
+  window.clearTrace = () => { trace = []; };
+  window.setMarkers = (side, markers) => {
+    apis[side].editor.setModelMarkers(
+      editors[side].getModel(), 'codeaction-test', structuredClone(markers));
+  };
+  window.pointAt = (side, lineNumber, column, dx = 2, dy = 10) => {
+    const root = document.getElementById(side);
+    const pos = editors[side].getScrolledVisiblePosition({ lineNumber, column });
+    const rect = root.getBoundingClientRect();
+    return [rect.left + pos.left + dx, rect.top + pos.top + dy];
+  };
+  const center = (el) => {
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    return [rect.left + rect.width / 2, rect.top + rect.height / 2];
+  };
+  window.lightbulbPoint = (side) => center(
+    document.getElementById(side).querySelector('.lightBulbWidget'));
+  window.menuRowPoint = (side, index) => center(
+    document.getElementById(side).querySelectorAll('.context-view .monaco-list-row')[index]);
+  window.actionBarPoint = (side, index) => center(
+    document.getElementById(side).querySelectorAll('.action-widget-action-bar .action-label')[index]);
+  window.statusPoint = (side, index) => center(
+    document.getElementById(side).querySelectorAll('.monaco-hover .status-bar .action-container')[index]);
+  window.glyphPoint = (side, line) => {
+    const root = document.getElementById(side);
+    const pos = editors[side].getScrolledVisiblePosition({ lineNumber: line, column: 1 });
+    const rect = root.getBoundingClientRect();
+    return [rect.left + 8, rect.top + pos.top + 10];
+  };
+
+  const classes = (el) => (el && typeof el.className === 'string'
+    ? el.className.split(/\s+/).filter(Boolean).sort().join(' ')
+      .replace(/list_id_\d+/g, 'list_id') : null);
+  const rectOf = (root, el) => {
+    const rect = el.getBoundingClientRect();
+    const rootRect = root.getBoundingClientRect();
+    return [Math.round(rect.left - rootRect.left), Math.round(rect.top - rootRect.top),
+      Math.round(rect.width), Math.round(rect.height)];
+  };
+  const visible = (el) => el && el.getBoundingClientRect().width > 0
+    && getComputedStyle(el).display !== 'none'
+    && getComputedStyle(el).visibility !== 'hidden';
+
+  const menuSnapshot = (root) => {
+    const view = root.querySelector('.context-view');
+    if (!visible(view)) return null;
+    const widget = view.querySelector('.action-widget');
+    const list = view.querySelector('.monaco-list');
+    const rows = [...view.querySelectorAll('.monaco-list-row')].map((row) => ({
+      classes: classes(row),
+      role: row.getAttribute('role'),
+      ariaLabel: row.getAttribute('aria-label'),
+      ariaDisabled: row.getAttribute('aria-disabled'),
+      title: row.getAttribute('title'),
+      text: row.textContent,
+      dataIndex: row.getAttribute('data-index'),
+      dataParity: row.getAttribute('data-parity'),
+      dataLast: row.getAttribute('data-last-element'),
+      ariaSetsize: row.getAttribute('aria-setsize'),
+      ariaPosinset: row.getAttribute('aria-posinset'),
+      id: row.id.replace(/list_id_\d+/g, 'list_id'),
+      top: row.style.top,
+      height: row.style.height,
+      children: [...row.children].map((child) => [
+        child.tagName.toLowerCase() + (classes(child) ? `.${classes(child).replace(/ /g, '.')}` : ''),
+        child.style.display || null,
+        child.textContent || null,
+        child.style.color || null,
+        child.getAttribute('aria-hidden'),
+      ]),
+    }));
+    return {
+      classes: classes(view),
+      rect: rectOf(root, view),
+      widgetClasses: classes(widget),
+      widgetWidth: widget?.style.width ?? null,
+      listClasses: classes(list),
+      listRole: list?.getAttribute('role') ?? null,
+      listAriaLabel: list?.getAttribute('aria-label') ?? null,
+      listAriaMultiselectable: list?.getAttribute('aria-multiselectable') ?? null,
+      activeDescendant: list?.getAttribute('aria-activedescendant')
+        ?.replace(/list_id_\d+/g, 'list_id') ?? null,
+      listTabIndex: list?.tabIndex ?? null,
+      actionListHeight: view.querySelector('.actionList')?.style.height ?? null,
+      submenu: (() => {
+        const panel = view.querySelector('.action-list-submenu-panel');
+        return panel ? [classes(panel), panel.style.display, panel.tabIndex] : null;
+      })(),
+      rows,
+      actionBar: [...view.querySelectorAll('.action-widget-action-bar .action-label')]
+        .map((el) => [el.textContent, el.getAttribute('aria-label'),
+          el.getAttribute('role'), el.tabIndex]),
+      block: !!view.querySelector(':scope > .context-view-block'),
+    };
+  };
+
+  const CODE_ACTION_ACTIONS = [
+    'editor.action.quickFix', 'editor.action.codeAction',
+    'editor.action.refactor', 'editor.action.sourceAction',
+    'editor.action.organizeImports', 'editor.action.fixAll',
+    'editor.action.autoFix',
+  ];
+  window.snapshot = (side) => {
+    const root = document.getElementById(side);
+    const editor = editors[side];
+    const model = editor.getModel();
+    const bulb = root.querySelector('.lightBulbWidget');
+    const message = root.querySelector('.monaco-editor-overlaymessage');
+    const gutter = [];
+    const highlight = [];
+    for (let line = 1; model && line <= model.getLineCount(); line++) {
+      for (const d of editor.getLineDecorations(line) ?? []) {
+        if (/lightbulb|sparkle/.test(d.options.glyphMarginClassName ?? '')) {
+          gutter.push([line, d.options.glyphMarginClassName, d.options.description,
+            d.range.startLineNumber, d.range.startColumn,
+            d.range.endLineNumber, d.range.endColumn]);
+        }
+        if (d.options.className === 'quickfix-edit-highlight') {
+          highlight.push([d.range.startLineNumber, d.range.startColumn,
+            d.range.endLineNumber, d.range.endColumn]);
+        }
+      }
+    }
+    const hover = root.querySelector('.monaco-hover:not(.hidden)');
+    const active = document.activeElement;
+    return {
+      value: editor.getValue(),
+      otherValue: otherModels[side]?.getValue() ?? null,
+      sels: editor.getSelections()?.map((s) => [s.selectionStartLineNumber,
+        s.selectionStartColumn, s.positionLineNumber, s.positionColumn]) ?? null,
+      lightbulb: visible(bulb) ? {
+        classes: classes(bulb),
+        role: bulb.getAttribute('role'),
+        widgetId: bulb.getAttribute('widgetid'),
+        title: bulb.getAttribute('title'),
+        rect: rectOf(root, bulb),
+      } : null,
+      gutter,
+      glyphRendered: [...root.querySelectorAll('.cgmr')]
+        .filter((el) => /lightbulb|sparkle/.test(el.className))
+        .map((el) => [classes(el), rectOf(root, el)]),
+      menu: menuSnapshot(root),
+      message: visible(message) ? {
+        classes: classes(message),
+        widgetId: message.getAttribute('widgetid'),
+        text: message.querySelector('.message')?.textContent ?? null,
+        rect: rectOf(root, message),
+        marginLeft: message.style.marginLeft,
+        left: message.style.left,
+        top: message.style.top,
+      } : null,
+      highlight,
+      hoverStatus: hover ? [...hover.querySelectorAll('.status-bar .actions > *')]
+        .map((el) => [classes(el), el.textContent.replace(/\u00a0/g, ' '),
+          [...el.querySelectorAll('*')].map((child) => classes(child))]) : null,
+      contextMenuItems: [...document.querySelectorAll(
+        '.rustaco-context-menu .monaco-menu-item, .monaco-menu .action-label')]
+        .map((el) => el.textContent.trim()).filter(Boolean),
+      focused: active && root.contains(active)
+        ? classes(active) || active.tagName.toLowerCase() : null,
+      lightbulbOption: editor.getOption(73),
+      actions: editor.getActions()
+        .filter((a) => CODE_ACTION_ACTIONS.includes(a.id))
+        .map((a) => [a.id, a.label])
+        .sort((a, b) => a[0].localeCompare(b[0])),
+      contributions: [
+        !!editor.getContribution('editor.contrib.codeActionController'),
+        !!editor.getContribution('editor.contrib.lightbulbWidget'),
+        !!editor.getContribution('editor.contrib.messageController'),
+      ],
+      trace: [...trace],
+    };
+  };
+</script>

@@ -9,7 +9,7 @@
 //! Not yet ported: embedded languages (`nextEmbedded`, the nested tokenizers). A definition that uses them fails
 //! with `MonarchError::EmbeddedNotPorted` rather than producing tokens that differ from Monaco's.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -1069,11 +1069,18 @@ pub struct LineState {
     pub embedded: Option<Embedded>,
     /// The state of the JSON tokenizer, which has no Monarch stack.
     pub json: Option<JsonState>,
+    /// The state of a custom tokens provider (`setTokensProvider`): the
+    /// support's id and the provider state, interned by the host so
+    /// that equal states (by the provider's own `equals`) share an id.
+    pub custom: Option<(u64, u64)>,
 }
 
 impl LineState {
     /// Monaco's `MonarchLineState.equals`.
     pub fn equals(&self, other: &LineState) -> bool {
+        if self.custom.is_some() || other.custom.is_some() {
+            return self.custom == other.custom;
+        }
         if let (Some(a), Some(b)) = (&self.json, &other.json) {
             return a.equals(b);
         }
@@ -1096,11 +1103,25 @@ impl LineState {
 }
 
 /// One classic token: its start offset, its type and its language.
+/// A token from an encoded tokens provider has no type; it carries
+/// the provider's metadata instead.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Token {
     pub offset: usize,
     pub token_type: String,
     pub language: String,
+    pub metadata: Option<u32>,
+}
+
+impl Token {
+    /// The metadata bits that do not depend on the theme: the
+    /// provider's own, or the standard type of the token type.
+    pub fn meta(&self) -> u32 {
+        match self.metadata {
+            Some(metadata) => metadata,
+            None => crate::token_theme::metadata(&self.token_type),
+        }
+    }
 }
 
 pub struct TokenizeResult {
@@ -1197,6 +1218,7 @@ impl Collector {
                     offset,
                     token_type,
                     language: language.clone().unwrap_or_default(),
+                    metadata: None,
                 });
             }
             CollectorKind::Modern {
@@ -1250,6 +1272,7 @@ impl Collector {
                         offset: t.offset + offset_delta,
                         token_type: t.token_type,
                         language: t.language,
+                        metadata: t.metadata,
                     });
                 }
                 *last = None;
@@ -1316,6 +1339,7 @@ impl LineState {
             stack: StackElement::root(""),
             embedded: None,
             json: None,
+            custom: None,
         }
     }
 
@@ -1334,6 +1358,7 @@ impl Lexer {
             stack: StackElement::root(&self.start),
             embedded: None,
             json: None,
+            custom: None,
         }
     }
 
@@ -1352,6 +1377,7 @@ impl Lexer {
                     offset: 0,
                     token_type: String::new(),
                     language: self.language_id.clone(),
+                    metadata: None,
                 }],
                 seams: Vec::new(),
                 end_state: state.clone(),
@@ -1471,6 +1497,7 @@ impl Lexer {
                     state: end.map(Box::new),
                 }),
                 json: None,
+                custom: None,
             });
         }
         let pop = pop as usize;
@@ -1816,6 +1843,7 @@ impl Lexer {
             stack,
             embedded,
             json: None,
+            custom: None,
         })
     }
 
@@ -1836,12 +1864,13 @@ impl Lexer {
         let language_id = reg.resolve_language_name(name);
         let data = Embedded {
             language_id: language_id.clone(),
-            state: reg.initial_state_of(&language_id)?,
+            state: reg.initial_state_of(&language_id, &self.language_id)?,
         };
         let entered = LineState {
             stack: stack.clone(),
             embedded: Some(data),
             json: None,
+            custom: None,
         };
         // The content after `pos` is in the embedded language; with a line feed, `pos` may be past the end.
         if pos < line_without_lf.len() + usize::from(self.include_lf && has_eol) {
@@ -1908,25 +1937,127 @@ fn find_bracket(lexer: &Lexer, matched: &[u16]) -> Option<(String, i8)> {
     None
 }
 
-/// The Monarch languages of one registry: definitions compiled on first use, and the names that resolve to them.
-pub struct Registry {
-    /// Which registry this is, for caches of encoded tokens: the language numbers are this registry's.
+/// A custom tokens provider (`setTokensProvider`), implemented by the
+/// host: the provider object and its states live outside the core.
+/// States are interned by the host: two states the provider's own
+/// `equals` calls equal share an id, so the core can compare them.
+pub trait CustomTokenizer {
+    /// Whether this is an encoded provider (`tokenizeEncoded`).
+    fn is_encoded(&self) -> bool;
+    /// Whether a classic `tokenize` is available. An encoded provider
+    /// without one throws `Not supported!` on the classic path, as
+    /// Monaco's `EncodedTokenizationSupportAdapter` does.
+    fn has_classic(&self) -> bool;
+    /// `getInitialState`, interned.
+    fn initial_state(&self) -> Result<u64, String>;
+    /// The classic `tokenize(line, state)`: raw `(startIndex, scopes)`
+    /// pairs and the end state. The adapter's start-index fixing is
+    /// the core's.
+    fn tokenize_classic(
+        &self,
+        line: &[u16],
+        state: u64,
+    ) -> Result<(Vec<(usize, String)>, u64), String>;
+    /// The encoded `tokenizeEncoded(line, state)`: raw start-offset
+    /// and metadata pairs, and the end state.
+    fn tokenize_encoded(&self, line: &[u16], state: u64) -> Result<(Vec<u32>, u64), String>;
+}
+
+/// What tokenizes a language (`TokenizationRegistry`): a bundled
+/// Monarch definition (or the JSON tokenizer), a Monarch definition
+/// the host set, or a custom provider.
+#[derive(Clone)]
+enum TokenizerSupport {
+    Bundled,
+    Monarch(Rc<Lexer>),
+    Custom(Rc<dyn CustomTokenizer>),
+}
+
+/// A tokens provider factory (`registerTokensProviderFactory`). The
+/// host owns the factory object; the core tracks whether it has
+/// resolved and which support it installed, so disposing or replacing
+/// it removes that support as Monaco's factory data does.
+struct FactoryState {
     id: u64,
-    definitions: HashMap<String, Value>,
-    /// Each language's `conf` object, for languages with or without a tokenizer (`LanguageConfigurationRegistry`).
-    confs: HashMap<String, Value>,
-    /// Every registered language id (`ModesRegistry`), with or without a tokenizer.
-    registered: std::collections::HashSet<String>,
-    /// The registered language ids in registration order, which is what `LanguageIdCodec` numbers them by.
+    resolved: bool,
+    /// The host is resolving it: `LazyTokenizationSupport` caches the
+    /// promise, so `create` is called once.
+    resolving: bool,
+    support_id: Option<u64>,
+}
+
+/// One `setLanguageConfiguration` registration.
+struct ConfEntry {
+    id: u64,
+    priority: i64,
+    order: u64,
+    conf: Value,
+}
+
+/// What the host must be told, in order: a language was encountered
+/// (`onLanguageEncountered`), a model is in a language (`onLanguage`),
+/// or a factory must resolve (`TokenizationRegistry.getOrCreate`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LanguageEvent {
+    Basic(String),
+    Rich(String),
+    Factory(String),
+}
+
+#[derive(Default)]
+struct RegistryInner {
+    /// The language extension points in registration order
+    /// (`ModesRegistry.getLanguages`), duplicates kept.
+    registrations: Vec<Value>,
+    /// Registered language ids in first-registration order, which is
+    /// what `LanguageIdCodec` numbers them by.
     order: Vec<String>,
-    /// The `LanguageIdCodec` number of each registered language id but `plaintext`, which is 1. Encoding a token
-    /// asks for this per token, so it is a map rather than a scan of `order`.
     encoded_ids: HashMap<String, u32>,
+    next_encoded: u32,
     /// Lower-cased alias to language id (`_lowercaseNameMap`).
     names: HashMap<String, String>,
     /// MIME type to language id (`_mimeTypesMap`).
     mimes: HashMap<String, String>,
     associations: Associations,
+    /// The current tokenizer of each language, with its install id.
+    tokenizers: HashMap<String, (u64, TokenizerSupport)>,
+    factories: HashMap<String, FactoryState>,
+    next_support: u64,
+    next_factory: u64,
+    /// Language configurations by language (`LanguageConfigurationRegistry`).
+    conf_entries: HashMap<String, Vec<ConfEntry>>,
+    next_conf: u64,
+    conf_order: u64,
+    /// Bundled configurations already inserted into the stack: Monaco
+    /// registers a bundled language's configuration when the language
+    /// is first encountered, so it wins over a configuration the host
+    /// set before that (same priority, later order).
+    bundled_conf_inserted: HashSet<String>,
+    basic_requested: HashSet<String>,
+    rich_requested: HashSet<String>,
+    events: Vec<LanguageEvent>,
+    /// Goes up when a tokenizer arrives or goes, so models tokenize
+    /// again (Monaco resets the models of the language and of the
+    /// languages embedding it; the host resets those, and this makes
+    /// any other model's stale tokens flush on next use).
+    generation: u32,
+}
+
+/// The languages of one registry: the bundled Monarch definitions and
+/// configurations, what the host registers (`languages.register`),
+/// the tokenizers and configurations it sets, and which languages
+/// have been encountered. Monaco's `ModesRegistry`, `LanguagesRegistry`,
+/// `LanguageService`, `LanguageConfigurationRegistry` and
+/// `TokenizationRegistry` together.
+pub struct Registry {
+    /// Which registry this is, for caches of encoded tokens: the language numbers are this registry's.
+    id: u64,
+    /// The bundled Monarch definitions by language id.
+    definitions: HashMap<String, Value>,
+    /// The bundled language configurations, inserted into the
+    /// configuration stack on first encounter.
+    bundled_confs: HashMap<String, Value>,
+    inner: RefCell<RegistryInner>,
     compiled: RefCell<HashMap<String, Option<Rc<Lexer>>>>,
     /// What the editor reads from each language configuration, built on first use.
     pub(crate) supports: RefCell<HashMap<String, Rc<LanguageSupport>>>,
@@ -1946,28 +2077,22 @@ pub fn bundled_registry() -> Rc<Registry> {
 
 /// The one language with a tokenizer that is not a Monarch definition.
 const JSON: &str = "json";
-
-thread_local! {
-    static JSON_REQUESTED: Cell<bool> = const { Cell::new(false) };
-}
-
-/// `requestRichLanguageFeatures`: a model is in this language. Monaco loads its JSON tokenizer at the first JSON
-/// model. Before that, JSON has no tokens, in `tokenize` and inside another language.
-pub(crate) fn request_language(id: &str) {
-    if id == JSON {
-        JSON_REQUESTED.set(true);
-    }
-}
-
-fn json_requested() -> bool {
-    JSON_REQUESTED.get()
-}
+const PLAINTEXT: &str = "plaintext";
 
 impl Registry {
-    /// The registry of monaco-editor 0.58.0's Monarch languages (`data/monarch-definitions.json`).
+    /// The registry of monaco-editor 0.58.0's languages
+    /// (`data/monarch-definitions.json`): `plaintext`, then `json`,
+    /// then the basic languages, which is the order Monaco registers
+    /// them, `LanguageIdCodec` numbers them and `getLanguages`
+    /// answers.
     pub fn bundled() -> Result<Registry, String> {
         let text = include_str!("../data/monarch-definitions.json");
-        let entries: Vec<Value> = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        let mut entries: Vec<Value> = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        entries.sort_by_key(|e| match e.get("id").and_then(Value::as_str) {
+            Some("plaintext") => 0,
+            Some("json") => 1,
+            _ => 2,
+        });
         let mut reg = Registry::empty();
         for e in entries {
             let id = e
@@ -1975,48 +2100,53 @@ impl Registry {
                 .and_then(|v| v.as_str())
                 .ok_or("entry without id")?
                 .to_string();
-            for alias in e
-                .get("aliases")
-                .and_then(|v| v.as_array())
-                .into_iter()
-                .flatten()
-            {
-                if let Some(a) = alias.as_str() {
-                    reg.names.insert(a.to_lowercase(), id.clone());
-                }
-            }
-            let mimes: Vec<&str> = e
-                .get("mimetypes")
-                .and_then(|v| v.as_array())
-                .into_iter()
-                .flatten()
-                .filter_map(|m| m.as_str())
-                .collect();
-            if mimes.is_empty() {
-                reg.mimes.insert(format!("text/x-{id}"), id.clone());
-            }
-            for mime in mimes {
-                reg.mimes.insert(mime.to_string(), id.clone());
-            }
-            reg.associations.register(&id, &e);
-            reg.registered.insert(id.clone());
-            reg.order.push(id.clone());
             if let Some(conf) = e.get("conf").filter(|v| !v.is_null()) {
-                reg.confs.insert(id.clone(), conf.clone());
+                reg.bundled_confs.insert(id.clone(), conf.clone());
             }
             if let Some(language) = e.get("language").filter(|v| !v.is_null()) {
-                reg.definitions.insert(id, language.clone());
+                reg.definitions.insert(id.clone(), language.clone());
+            }
+            // The extension point as Monaco registers it: only the
+            // fields it was given (empty lists were not given).
+            let mut point = Map::new();
+            point.insert("id".to_string(), Value::String(id.clone()));
+            for key in ["aliases", "mimetypes", "extensions", "filenames"] {
+                if let Some(list) = e.get(key).and_then(Value::as_array) {
+                    if !list.is_empty() {
+                        point.insert(key.to_string(), Value::Array(list.clone()));
+                    }
+                }
+            }
+            if let Some(first_line) = e.get("firstLine").filter(|v| !v.is_null()) {
+                point.insert("firstLine".to_string(), first_line.clone());
+            }
+            reg.register_language(Value::Object(point));
+            // The bundled tokenizer, as its resolved factory installed
+            // it. JSON's arrives at the first JSON model instead.
+            if reg.definitions.contains_key(&id) {
+                let support_id = reg.install_tokenizer(&id, TokenizerSupport::Bundled);
+                let mut inner = reg.inner.borrow_mut();
+                inner.next_factory += 1;
+                let factory_id = inner.next_factory;
+                inner.factories.insert(
+                    id.clone(),
+                    FactoryState {
+                        id: factory_id,
+                        resolved: true,
+                        resolving: false,
+                        support_id: Some(support_id),
+                    },
+                );
             }
         }
-        // Monaco registers `plaintext` and then `json` (from the JSON language feature) before the Monarch
-        // definitions, which is the order `LanguageIdCodec` numbers and `getLanguages` answers.
-        reg.order.sort_by_key(|id| match id.as_str() {
-            "plaintext" => 0,
-            "json" => 1,
-            _ => 2,
-        });
-        for (index, id) in reg.order.iter().filter(|id| *id != "plaintext").enumerate() {
-            reg.encoded_ids.entry(id.clone()).or_insert(index as u32 + 2);
+        // Plaintext's configuration is registered at priority 0 when
+        // the registry is made, not on encounter.
+        if let Some(conf) = reg.bundled_confs.get(PLAINTEXT).cloned() {
+            reg.add_conf_entry(PLAINTEXT, conf, 0);
+            reg.inner
+                .borrow_mut()
+                .bundled_conf_inserted
+                .insert(PLAINTEXT.to_string());
         }
         Ok(reg)
     }
@@ -2027,13 +2157,11 @@ impl Registry {
         Registry {
             id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             definitions: HashMap::new(),
-            confs: HashMap::new(),
-            registered: Default::default(),
-            order: Vec::new(),
-            encoded_ids: HashMap::new(),
-            names: HashMap::new(),
-            mimes: HashMap::new(),
-            associations: Associations::default(),
+            bundled_confs: HashMap::new(),
+            inner: RefCell::new(RegistryInner {
+                next_encoded: 2,
+                ..Default::default()
+            }),
             compiled: RefCell::new(HashMap::new()),
             supports: RefCell::new(HashMap::new()),
             bracket_keys: RefCell::new(HashMap::new()),
@@ -2045,12 +2173,503 @@ impl Registry {
         self.id
     }
 
-    /// The `conf` object of a language (`LanguageConfigurationRegistry`), or `None` when it has none.
-    pub fn conf(&self, id: &str) -> Option<&Value> {
-        self.confs.get(id)
+    // -- registration (`ModesRegistry` + `LanguagesRegistry`) -----------------
+
+    /// `languages.register`: adds an extension point and rebuilds the
+    /// resolved languages, as `LanguagesRegistry._initializeFromRegistry`
+    /// does on every change.
+    pub fn register_language(&self, point: Value) {
+        let mut inner = self.inner.borrow_mut();
+        inner.registrations.push(point);
+        Self::rebuild(&mut inner);
     }
 
-    /// The compiled language with this id, or `None` when no Monarch tokenizer is defined for it.
+    fn rebuild(inner: &mut RegistryInner) {
+        // The resolved language of each id, merged in registration
+        // order (`_registerLanguage`/`_mergeLanguage`), kept in
+        // first-registration order for the name and MIME maps.
+        struct Resolved {
+            aliases: Vec<String>,
+            mimetypes: Vec<String>,
+        }
+        let mut resolved: Vec<(String, Resolved)> = Vec::new();
+        inner.associations = Associations::default();
+        for point in &inner.registrations {
+            let Some(id) = point.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            let id = id.to_string();
+            if !inner.encoded_ids.contains_key(&id) && id != PLAINTEXT {
+                inner.encoded_ids.insert(id.clone(), inner.next_encoded);
+                inner.next_encoded += 1;
+            }
+            if !inner.order.contains(&id) {
+                inner.order.push(id.clone());
+            }
+            let entry = match resolved.iter_mut().find(|(known, _)| *known == id) {
+                Some((_, entry)) => entry,
+                None => {
+                    resolved.push((
+                        id.clone(),
+                        Resolved {
+                            aliases: Vec::new(),
+                            mimetypes: Vec::new(),
+                        },
+                    ));
+                    &mut resolved.last_mut().unwrap().1
+                }
+            };
+            let list = |key: &str| -> Vec<String> {
+                point
+                    .get(key)
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            };
+            let mimetypes = list("mimetypes");
+            if !mimetypes.is_empty() {
+                entry.mimetypes.extend(mimetypes);
+            } else {
+                entry.mimetypes.push(format!("text/x-{id}"));
+            }
+            inner.associations.register(&id, point);
+            entry.aliases.push(id.clone());
+            for alias in list("aliases") {
+                if !alias.is_empty() {
+                    entry.aliases.push(alias);
+                }
+            }
+        }
+        inner.names.clear();
+        inner.mimes.clear();
+        for (id, entry) in &resolved {
+            for alias in &entry.aliases {
+                inner.names.insert(alias.to_lowercase(), id.clone());
+            }
+            for mime in &entry.mimetypes {
+                inner.mimes.insert(mime.clone(), id.clone());
+            }
+        }
+    }
+
+    /// `languages.getLanguages`: the extension points in registration order.
+    pub fn languages(&self) -> Vec<Value> {
+        self.inner.borrow().registrations.clone()
+    }
+
+    /// Whether a language id is registered. Monaco's `createModel` and `setModelLanguage` use `plaintext` for any
+    /// other id.
+    pub fn is_registered(&self, id: &str) -> bool {
+        !id.is_empty() && self.inner.borrow().order.iter().any(|known| known == id)
+    }
+
+    pub(crate) fn with_associations<T>(&self, f: impl FnOnce(&Associations) -> T) -> T {
+        f(&self.inner.borrow().associations)
+    }
+
+    /// Monaco's `getLanguageIdByMimeType(mimeType)`.
+    pub fn language_of_mime_type(&self, mime: &str) -> Option<String> {
+        if mime.is_empty() {
+            return None;
+        }
+        self.inner.borrow().mimes.get(mime).cloned()
+    }
+
+    /// Every registered language id, sorted.
+    pub fn language_ids(&self) -> Vec<String> {
+        let mut ids = self.inner.borrow().order.clone();
+        ids.sort();
+        ids
+    }
+
+    /// Monaco's lookup of an embedded language named in a rule: by name, then by MIME type, else as given.
+    pub fn resolve_language_name(&self, name: &str) -> String {
+        let inner = self.inner.borrow();
+        if let Some(id) = inner.names.get(&name.to_lowercase()) {
+            return id.clone();
+        }
+        if let Some(id) = inner.mimes.get(name) {
+            return id.clone();
+        }
+        name.to_string()
+    }
+
+    /// `LanguageIdCodec.encodeLanguageId`: `plaintext` is 1, the other registered languages follow in
+    /// registration order, and a language that is not registered is 0.
+    pub fn encode_language_id(&self, language_id: &str) -> u32 {
+        if language_id == PLAINTEXT {
+            return 1;
+        }
+        self.inner
+            .borrow()
+            .encoded_ids
+            .get(language_id)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// `LanguageIdCodec.decodeLanguageId`.
+    pub fn decode_language_id(&self, language_id: u32) -> String {
+        match language_id {
+            0 => "vs.editor.nullLanguage".to_string(),
+            1 => PLAINTEXT.to_string(),
+            n => self
+                .inner
+                .borrow()
+                .encoded_ids
+                .iter()
+                .find(|(_, encoded)| **encoded == n)
+                .map(|(id, _)| id.clone())
+                .unwrap_or_else(|| "vs.editor.nullLanguage".to_string()),
+        }
+    }
+
+    // -- language configurations ----------------------------------------------
+
+    fn add_conf_entry(&self, language_id: &str, conf: Value, priority: i64) -> u64 {
+        let mut inner = self.inner.borrow_mut();
+        inner.next_conf += 1;
+        inner.conf_order += 1;
+        let id = inner.next_conf;
+        let order = inner.conf_order;
+        inner
+            .conf_entries
+            .entry(language_id.to_string())
+            .or_default()
+            .push(ConfEntry {
+                id,
+                priority,
+                order,
+                conf,
+            });
+        drop(inner);
+        self.supports.borrow_mut().remove(language_id);
+        id
+    }
+
+    /// `languages.setLanguageConfiguration`: priority 100. Answers the
+    /// registration id, for disposing it.
+    pub fn set_language_configuration(&self, language_id: &str, conf: Value) -> u64 {
+        self.add_conf_entry(language_id, conf, 100)
+    }
+
+    /// Disposing a `setLanguageConfiguration` registration.
+    pub fn remove_language_configuration(&self, language_id: &str, entry_id: u64) {
+        {
+            let mut inner = self.inner.borrow_mut();
+            if let Some(entries) = inner.conf_entries.get_mut(language_id) {
+                entries.retain(|entry| entry.id != entry_id);
+            }
+        }
+        self.supports.borrow_mut().remove(language_id);
+    }
+
+    /// The composed configuration of a language
+    /// (`combineLanguageConfigurations` over the entries in priority
+    /// and registration order), or `None` when it has none.
+    pub fn conf(&self, id: &str) -> Option<Value> {
+        let inner = self.inner.borrow();
+        let entries = inner.conf_entries.get(id)?;
+        if entries.is_empty() {
+            return None;
+        }
+        let mut sorted: Vec<&ConfEntry> = entries.iter().collect();
+        sorted.sort_by_key(|entry| (entry.priority, entry.order));
+        let mut result = Map::new();
+        for key in [
+            "comments",
+            "brackets",
+            "wordPattern",
+            "indentationRules",
+            "onEnterRules",
+            "autoClosingPairs",
+            "surroundingPairs",
+            "autoCloseBefore",
+            "folding",
+            "colorizedBracketPairs",
+            "__electricCharacterSupport",
+        ] {
+            let mut value = Value::Null;
+            for entry in &sorted {
+                if let Some(candidate) = entry.conf.get(key) {
+                    if !candidate.is_null() && candidate != &Value::Bool(false) {
+                        value = candidate.clone();
+                    }
+                }
+            }
+            if !value.is_null() {
+                result.insert(key.to_string(), value);
+            }
+        }
+        Some(Value::Object(result))
+    }
+
+    fn insert_bundled_conf(&self, language_id: &str) {
+        let Some(conf) = self.bundled_confs.get(language_id).cloned() else {
+            return;
+        };
+        {
+            let mut inner = self.inner.borrow_mut();
+            if !inner.bundled_conf_inserted.insert(language_id.to_string()) {
+                return;
+            }
+        }
+        self.add_conf_entry(language_id, conf, 100);
+    }
+
+    // -- encountering languages (`LanguageService`) ----------------------------
+
+    /// `requestBasicLanguageFeatures`: the language was encountered,
+    /// as a model's language or embedded in another. The first time,
+    /// its bundled configuration is registered and the host is told.
+    pub fn request_basic_language(&self, language_id: &str) {
+        {
+            let mut inner = self.inner.borrow_mut();
+            if !inner.basic_requested.insert(language_id.to_string()) {
+                return;
+            }
+            inner.events.push(LanguageEvent::Basic(language_id.to_string()));
+        }
+        if language_id != JSON {
+            self.insert_bundled_conf(language_id);
+        }
+    }
+
+    /// `requestRichLanguageFeatures`: a model is in this language.
+    /// Basic features are requested first, the tokenizer factory is
+    /// asked to resolve, and the host is told, in Monaco's order.
+    pub fn request_rich_language(&self, language_id: &str) {
+        self.request_basic_language(language_id);
+        {
+            let mut inner = self.inner.borrow_mut();
+            if !inner.rich_requested.insert(language_id.to_string()) {
+                return;
+            }
+        }
+        // The JSON language feature sets its tokenizer and
+        // configuration up at the first JSON model, over whatever
+        // was set before.
+        if language_id == JSON && self.is_registered(JSON) {
+            self.install_tokenizer(JSON, TokenizerSupport::Bundled);
+            self.insert_bundled_conf(JSON);
+        }
+        self.queue_factory(language_id);
+        self.inner
+            .borrow_mut()
+            .events
+            .push(LanguageEvent::Rich(language_id.to_string()));
+    }
+
+    /// Whether rich features were already requested for a language.
+    pub fn rich_requested(&self, language_id: &str) -> bool {
+        self.inner.borrow().rich_requested.contains(language_id)
+    }
+
+    /// The pending language events for the host, in order.
+    pub fn take_language_events(&self) -> Vec<LanguageEvent> {
+        std::mem::take(&mut self.inner.borrow_mut().events)
+    }
+
+    // -- tokenizers (`TokenizationRegistry`) -----------------------------------
+
+    fn install_tokenizer(&self, language_id: &str, support: TokenizerSupport) -> u64 {
+        let mut inner = self.inner.borrow_mut();
+        inner.next_support += 1;
+        let id = inner.next_support;
+        inner
+            .tokenizers
+            .insert(language_id.to_string(), (id, support));
+        inner.generation += 1;
+        id
+    }
+
+    /// `setTokensProvider` / `setMonarchTokensProvider`: installs a
+    /// tokenizer, answering its install id for disposing.
+    pub fn set_tokenizer(&self, language_id: &str, support: Rc<dyn CustomTokenizer>) -> u64 {
+        self.install_tokenizer(language_id, TokenizerSupport::Custom(support))
+    }
+
+    /// `setMonarchTokensProvider` with a definition the host gave:
+    /// compiled now, as Monaco compiles it when it is set.
+    pub fn set_monarch_tokenizer(
+        &self,
+        language_id: &str,
+        definition: &Value,
+    ) -> Result<u64, MonarchError> {
+        let lexer = Rc::new(compile(language_id, definition)?);
+        Ok(self.install_tokenizer(language_id, TokenizerSupport::Monarch(lexer)))
+    }
+
+    /// Disposing a `setTokensProvider`/`setMonarchTokensProvider`
+    /// registration: the tokenizer goes only if it is still current.
+    pub fn remove_tokenizer(&self, language_id: &str, support_id: u64) -> bool {
+        let mut inner = self.inner.borrow_mut();
+        if inner
+            .tokenizers
+            .get(language_id)
+            .is_some_and(|(id, _)| *id == support_id)
+        {
+            inner.tokenizers.remove(language_id);
+            inner.generation += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// `registerTokensProviderFactory`: replaces the previous factory,
+    /// disposing it (which removes the tokenizer it installed).
+    /// Answers the factory id.
+    pub fn register_tokenizer_factory(&self, language_id: &str) -> u64 {
+        let old = {
+            let mut inner = self.inner.borrow_mut();
+            inner.next_factory += 1;
+            let id = inner.next_factory;
+            let old = inner.factories.insert(
+                language_id.to_string(),
+                FactoryState {
+                    id,
+                    resolved: false,
+                    resolving: false,
+                    support_id: None,
+                },
+            );
+            (id, old)
+        };
+        if let Some(old) = old.1 {
+            self.dispose_factory_state(language_id, &old);
+        }
+        old.0
+    }
+
+    fn dispose_factory_state(&self, language_id: &str, factory: &FactoryState) {
+        if let Some(support_id) = factory.support_id {
+            self.remove_tokenizer(language_id, support_id);
+        }
+    }
+
+    /// Disposing a `registerTokensProviderFactory` registration.
+    pub fn remove_tokenizer_factory(&self, language_id: &str, factory_id: u64) {
+        let old = {
+            let mut inner = self.inner.borrow_mut();
+            match inner.factories.get(language_id) {
+                Some(factory) if factory.id == factory_id => inner.factories.remove(language_id),
+                _ => None,
+            }
+        };
+        if let Some(old) = old {
+            self.dispose_factory_state(language_id, &old);
+        }
+    }
+
+    /// `TokenizationRegistry.getOrCreate`: asks the host to resolve
+    /// the factory when there is no tokenizer and the factory has not
+    /// resolved yet.
+    pub fn queue_factory(&self, language_id: &str) {
+        let mut inner = self.inner.borrow_mut();
+        if inner.tokenizers.contains_key(language_id) {
+            return;
+        }
+        if let Some(factory) = inner.factories.get(language_id) {
+            if !factory.resolved && !factory.resolving {
+                inner
+                    .events
+                    .push(LanguageEvent::Factory(language_id.to_string()));
+            }
+        }
+    }
+
+    /// The factory the host is about to resolve, when it still needs
+    /// resolving: its id, so a stale resolution can be dropped.
+    /// Marks it resolving, so `create` is called once.
+    pub fn factory_to_resolve(&self, language_id: &str) -> Option<u64> {
+        let mut inner = self.inner.borrow_mut();
+        if inner.tokenizers.contains_key(language_id) {
+            return None;
+        }
+        match inner.factories.get_mut(language_id) {
+            Some(factory) if !factory.resolved && !factory.resolving => {
+                factory.resolving = true;
+                Some(factory.id)
+            }
+            _ => None,
+        }
+    }
+
+    fn factory_is_current(&self, language_id: &str, factory_id: u64) -> bool {
+        self.inner
+            .borrow()
+            .factories
+            .get(language_id)
+            .is_some_and(|factory| factory.id == factory_id)
+    }
+
+    /// A factory resolved with a custom provider (or a Monarch
+    /// definition, or nothing). A resolution for a factory that was
+    /// replaced or disposed in the meantime is dropped, as Monaco's
+    /// disposed factory data drops it.
+    pub fn resolve_factory_custom(
+        &self,
+        language_id: &str,
+        factory_id: u64,
+        support: Option<Rc<dyn CustomTokenizer>>,
+    ) -> bool {
+        if !self.factory_is_current(language_id, factory_id) {
+            return false;
+        }
+        let support_id = support.map(|support| {
+            self.install_tokenizer(language_id, TokenizerSupport::Custom(support))
+        });
+        self.finish_factory(language_id, factory_id, support_id)
+    }
+
+    pub fn resolve_factory_monarch(
+        &self,
+        language_id: &str,
+        factory_id: u64,
+        definition: Option<&Value>,
+    ) -> Result<bool, MonarchError> {
+        if !self.factory_is_current(language_id, factory_id) {
+            return Ok(false);
+        }
+        let support_id = match definition {
+            Some(definition) => {
+                let lexer = Rc::new(compile(language_id, definition)?);
+                Some(self.install_tokenizer(language_id, TokenizerSupport::Monarch(lexer)))
+            }
+            None => None,
+        };
+        Ok(self.finish_factory(language_id, factory_id, support_id))
+    }
+
+    fn finish_factory(&self, language_id: &str, factory_id: u64, support_id: Option<u64>) -> bool {
+        let mut inner = self.inner.borrow_mut();
+        match inner.factories.get_mut(language_id) {
+            Some(factory) if factory.id == factory_id => {
+                factory.resolved = true;
+                factory.support_id = support_id;
+                true
+            }
+            _ => {
+                // Disposed or replaced while resolving: the tokenizer
+                // it installed goes again.
+                drop(inner);
+                if let Some(support_id) = support_id {
+                    self.remove_tokenizer(language_id, support_id);
+                }
+                false
+            }
+        }
+    }
+
+    fn tokenizer(&self, language_id: &str) -> Option<(u64, TokenizerSupport)> {
+        self.inner.borrow().tokenizers.get(language_id).cloned()
+    }
+
+    /// The compiled bundled language with this id, or `None` when no Monarch tokenizer is defined for it.
     pub fn language(&self, id: &str) -> Result<Option<Rc<Lexer>>, MonarchError> {
         if let Some(v) = self.compiled.borrow().get(id) {
             return Ok(v.clone());
@@ -2065,48 +2684,14 @@ impl Registry {
         Ok(compiled)
     }
 
-    /// Whether a language id is registered. Monaco's `createModel` and `setModelLanguage` use `plaintext` for any
-    /// other id.
-    pub fn is_registered(&self, id: &str) -> bool {
-        id == "plaintext" || self.registered.contains(id)
-    }
-
-    pub(crate) fn associations(&self) -> &Associations {
-        &self.associations
-    }
-
-    /// Monaco's `getLanguageIdByMimeType(mimeType)`.
-    pub fn language_of_mime_type(&self, mime: &str) -> Option<&str> {
-        self.mimes.get(mime).map(String::as_str)
-    }
-
-    /// Every registered language id, sorted.
-    pub fn language_ids(&self) -> Vec<String> {
-        let mut ids: Vec<String> = self.registered.iter().cloned().collect();
-        ids.sort();
-        ids
-    }
-
-    /// Monaco's lookup of an embedded language named in a rule: by name, then by MIME type, else as given.
-    pub fn resolve_language_name(&self, name: &str) -> String {
-        if let Some(id) = self.names.get(&name.to_lowercase()) {
-            return id.clone();
-        }
-        if let Some(id) = self.mimes.get(name) {
-            return id.clone();
-        }
-        name.to_string()
-    }
-
     /// Whether a language has a tokenizer, when a model is in that language.
     pub fn has_tokenizer(&self, id: &str) -> Result<bool, MonarchError> {
-        Ok((id == JSON && json_requested()) || self.language(id)?.is_some())
+        Ok(self.tokenizer(id).is_some())
     }
 
-    /// A number that changes when the tokens of an unchanged model may change: Monaco tokenizes a model again when
-    /// a tokenizer it embeds arrives.
+    /// A number that changes when the tokens of an unchanged model may change.
     pub(crate) fn generation(&self) -> u32 {
-        u32::from(json_requested())
+        self.inner.borrow().generation
     }
 
     /// The dense key of a bracket text of a language.
@@ -2119,12 +2704,32 @@ impl Registry {
     }
 
     /// Whether a line is too long for the tokenizer, which then answers one token with no brackets.
+    /// Only Monarch tokenizers have the limit.
     pub(crate) fn is_too_long(&self, language_id: &str, length: usize) -> bool {
-        language_id != JSON && length >= DEFAULT_MAX_TOKENIZATION_LINE_LENGTH
+        length >= DEFAULT_MAX_TOKENIZATION_LINE_LENGTH
+            && matches!(
+                self.tokenizer(language_id),
+                Some((_, TokenizerSupport::Bundled | TokenizerSupport::Monarch(_)))
+            )
+            && language_id != JSON
     }
 
-    /// `getInitialState` of an embedded language, or `None` (`NullState`) when it has no tokenizer.
-    fn initial_state_of(&self, id: &str) -> Result<Option<Box<LineState>>, MonarchError> {
+    /// `getInitialState` of an embedded language, or `None` (`NullState`) when it is not
+    /// registered or has no tokenizer. Encountering it requests its
+    /// basic features, as Monaco's `_getNestedEmbeddedLanguageData`
+    /// does for a language other than the embedding one.
+    fn initial_state_of(
+        &self,
+        id: &str,
+        embedding_language: &str,
+    ) -> Result<Option<Box<LineState>>, MonarchError> {
+        if !self.is_registered(id) {
+            return Ok(None);
+        }
+        if id != embedding_language {
+            self.request_basic_language(id);
+            self.queue_factory(id);
+        }
         Ok(if self.has_tokenizer(id)? {
             Some(Box::new(self.initial_state_for(id)?))
         } else {
@@ -2134,51 +2739,58 @@ impl Registry {
 
     /// The state an embedded region goes on with, or `None` when its language has no tokenizer.
     fn embedded_state(&self, emb: &Embedded) -> Result<Option<LineState>, MonarchError> {
-        let initial = self.initial_state_of(&emb.language_id)?;
-        Ok(initial.map(|initial| match &emb.state {
+        if !self.has_tokenizer(&emb.language_id)? {
+            return Ok(None);
+        }
+        Ok(Some(match &emb.state {
             Some(state) => (**state).clone(),
-            None => *initial,
+            None => self.initial_state_for(&emb.language_id)?,
         }))
     }
 
     /// `getInitialState` of a language by id: its tokenizer's state, or `NullState` when it has no tokenizer.
     pub fn initial_state_for(&self, language_id: &str) -> Result<LineState, MonarchError> {
-        if language_id == JSON && json_requested() {
-            return Ok(LineState::from_json(JsonState::default()));
-        }
-        Ok(match self.language(language_id)? {
-            Some(l) => l.initial_state(),
-            None => LineState::null(),
-        })
-    }
-
-    /// `LanguageIdCodec.encodeLanguageId`: `plaintext` is 1, the other registered languages follow in
-    /// registration order, and a language that is not registered is 0.
-    pub fn encode_language_id(&self, language_id: &str) -> u32 {
-        if language_id == "plaintext" {
-            return 1;
-        }
-        self.encoded_ids.get(language_id).copied().unwrap_or(0)
-    }
-
-    /// `LanguageIdCodec.decodeLanguageId`.
-    pub fn decode_language_id(&self, language_id: u32) -> String {
-        match language_id {
-            0 => "vs.editor.nullLanguage".to_string(),
-            1 => "plaintext".to_string(),
-            n => self
-                .order
-                .iter()
-                .filter(|id| *id != "plaintext")
-                .nth(n as usize - 2)
-                .cloned()
-                .unwrap_or_else(|| "vs.editor.nullLanguage".to_string()),
+        match self.tokenizer(language_id) {
+            Some((_, TokenizerSupport::Bundled)) if language_id == JSON => {
+                Ok(LineState::from_json(JsonState::default()))
+            }
+            Some((_, TokenizerSupport::Bundled)) => Ok(match self.language(language_id)? {
+                Some(lexer) => lexer.initial_state(),
+                None => LineState::null(),
+            }),
+            Some((_, TokenizerSupport::Monarch(lexer))) => Ok(lexer.initial_state()),
+            Some((support_id, TokenizerSupport::Custom(custom))) => {
+                let state = custom
+                    .initial_state()
+                    .map_err(MonarchError::Definition)?;
+                Ok(LineState {
+                    custom: Some((support_id, state)),
+                    ..LineState::null()
+                })
+            }
+            None => Ok(LineState::null()),
         }
     }
 
-    /// Tokenizes one line in a language, as a model does: the classic tokens, the seams an embedded region
-    /// left between them, and the end state. A language with no tokenizer gives one empty token, as Monaco's
-    /// `nullTokenize`, and keeps the state.
+    fn null_tokens(&self, language_id: &str, state: &LineState) -> (Vec<Token>, Vec<usize>, LineState) {
+        (
+            vec![Token {
+                offset: 0,
+                token_type: String::new(),
+                language: language_id.to_string(),
+                metadata: None,
+            }],
+            Vec::new(),
+            state.clone(),
+        )
+    }
+
+    /// Tokenizes one line in a language on the classic path
+    /// (`tokenize`): the classic tokens, the seams an embedded region
+    /// left between them, and the end state. A language with no
+    /// tokenizer gives one empty token, as Monaco's `nullTokenize`,
+    /// and keeps the state. An encoded provider without a classic
+    /// `tokenize` throws, as Monaco's adapter does.
     pub fn tokenize_line(
         &self,
         language_id: &str,
@@ -2186,13 +2798,26 @@ impl Registry {
         has_eol: bool,
         state: &LineState,
     ) -> Result<(Vec<Token>, Vec<usize>, LineState), MonarchError> {
-        if language_id == JSON && json_requested() {
-            let json = state.json.clone().unwrap_or_default();
-            let (tokens, end) = json_tokens::tokenize(line, &json);
-            return Ok((tokens, Vec::new(), LineState::from_json(end)));
-        }
-        match self.language(language_id)? {
-            Some(lexer) => {
+        match self.tokenizer(language_id) {
+            Some((_, TokenizerSupport::Bundled)) if language_id == JSON => {
+                let json = state.json.clone().unwrap_or_default();
+                let (tokens, end) = json_tokens::tokenize(line, &json);
+                Ok((tokens, Vec::new(), LineState::from_json(end)))
+            }
+            Some((_, TokenizerSupport::Bundled)) => match self.language(language_id)? {
+                Some(lexer) => {
+                    let r = lexer.tokenize(
+                        self,
+                        line,
+                        has_eol,
+                        state,
+                        DEFAULT_MAX_TOKENIZATION_LINE_LENGTH,
+                    )?;
+                    Ok((r.tokens, r.seams, r.end_state))
+                }
+                None => Ok(self.null_tokens(language_id, state)),
+            },
+            Some((_, TokenizerSupport::Monarch(lexer))) => {
                 let r = lexer.tokenize(
                     self,
                     line,
@@ -2202,16 +2827,97 @@ impl Registry {
                 )?;
                 Ok((r.tokens, r.seams, r.end_state))
             }
-            None => Ok((
-                vec![Token {
-                    offset: 0,
-                    token_type: String::new(),
-                    language: language_id.to_string(),
-                }],
-                Vec::new(),
-                state.clone(),
-            )),
+            Some((support_id, TokenizerSupport::Custom(custom))) => {
+                if custom.is_encoded() && !custom.has_classic() {
+                    return Err(MonarchError::Definition("Not supported!".to_string()));
+                }
+                let state_id = match state.custom {
+                    Some((id, state_id)) if id == support_id => state_id,
+                    _ => custom.initial_state().map_err(MonarchError::Definition)?,
+                };
+                let (raw, end) = custom
+                    .tokenize_classic(line, state_id)
+                    .map_err(MonarchError::Definition)?;
+                // `TokenizationSupportAdapter._toClassicTokens`.
+                let mut tokens = Vec::with_capacity(raw.len());
+                let mut previous_start = 0usize;
+                for (i, (start, scopes)) in raw.into_iter().enumerate() {
+                    let start = if i == 0 {
+                        0
+                    } else {
+                        start.max(previous_start)
+                    };
+                    tokens.push(Token {
+                        offset: start,
+                        token_type: scopes,
+                        language: language_id.to_string(),
+                        metadata: None,
+                    });
+                    previous_start = start;
+                }
+                Ok((
+                    tokens,
+                    Vec::new(),
+                    LineState {
+                        custom: Some((support_id, end)),
+                        ..LineState::null()
+                    },
+                ))
+            }
+            None => Ok(self.null_tokens(language_id, state)),
         }
+    }
+
+    /// Tokenizes one line for a model's token store, which Monaco
+    /// feeds from `tokenizeEncoded`: an encoded provider's tokens
+    /// keep their metadata, everything else is the classic tokens.
+    pub fn tokenize_line_for_model(
+        &self,
+        language_id: &str,
+        line: &[u16],
+        has_eol: bool,
+        state: &LineState,
+    ) -> Result<(Vec<Token>, Vec<usize>, LineState), MonarchError> {
+        if let Some((support_id, TokenizerSupport::Custom(custom))) = self.tokenizer(language_id)
+        {
+            if custom.is_encoded() {
+                let state_id = match state.custom {
+                    Some((id, state_id)) if id == support_id => state_id,
+                    _ => custom.initial_state().map_err(MonarchError::Definition)?,
+                };
+                let (raw, end) = custom
+                    .tokenize_encoded(line, state_id)
+                    .map_err(MonarchError::Definition)?;
+                let mut tokens = Vec::with_capacity(raw.len() / 2);
+                for pair in raw.chunks_exact(2) {
+                    tokens.push(Token {
+                        offset: pair[0] as usize,
+                        token_type: String::new(),
+                        language: self.decode_language_id(
+                            crate::token_theme::metadata_language_id(pair[1]),
+                        ),
+                        metadata: Some(pair[1]),
+                    });
+                }
+                if tokens.is_empty() {
+                    tokens.push(Token {
+                        offset: 0,
+                        token_type: String::new(),
+                        language: language_id.to_string(),
+                        metadata: None,
+                    });
+                }
+                return Ok((
+                    tokens,
+                    Vec::new(),
+                    LineState {
+                        custom: Some((support_id, end)),
+                        ..LineState::null()
+                    },
+                ));
+            }
+        }
+        self.tokenize_line(language_id, line, has_eol, state)
     }
 
     /// Tokenizes one line in a language as encoded tokens, as a model does: start offset and metadata pairs.
@@ -2224,33 +2930,32 @@ impl Registry {
         state: &LineState,
         theme: &Rc<TokenTheme>,
     ) -> Result<(Vec<u32>, LineState), MonarchError> {
-        if language_id == JSON && json_requested() {
-            // The JSON tokenizer is a classic tokens provider, which Monaco adapts with
-            // `TokenizationSupportAdapter._toBinaryTokens`.
-            let json = state.json.clone().unwrap_or_default();
-            let (tokens, end) = json_tokens::tokenize(line, &json);
-            let encoded = self.encode_language_id(language_id);
-            let mut out: Vec<u32> = Vec::new();
-            let mut previous_start = 0usize;
-            for (i, token) in tokens.iter().enumerate() {
-                let metadata =
-                    theme.match_token(encoded, &token.token_type) | BALANCED_BRACKETS_MASK;
-                if out.last() == Some(&metadata) {
-                    continue;
-                }
-                let start = if i == 0 {
-                    0
-                } else {
-                    token.offset.max(previous_start)
-                };
-                out.push(start as u32);
-                out.push(metadata);
-                previous_start = start;
+        match self.tokenizer(language_id) {
+            Some((_, TokenizerSupport::Bundled)) if language_id == JSON => {
+                // The JSON tokenizer is a classic tokens provider, which Monaco adapts with
+                // `TokenizationSupportAdapter._toBinaryTokens`.
+                let json = state.json.clone().unwrap_or_default();
+                let (tokens, end) = json_tokens::tokenize(line, &json);
+                Ok((
+                    self.classic_to_binary(language_id, &tokens, theme),
+                    LineState::from_json(end),
+                ))
             }
-            return Ok((out, LineState::from_json(end)));
-        }
-        match self.language(language_id)? {
-            Some(lexer) => {
+            Some((_, TokenizerSupport::Bundled)) => match self.language(language_id)? {
+                Some(lexer) => {
+                    let r = lexer.tokenize_encoded(
+                        self,
+                        line,
+                        has_eol,
+                        state,
+                        DEFAULT_MAX_TOKENIZATION_LINE_LENGTH,
+                        theme,
+                    )?;
+                    Ok((r.tokens, r.end_state))
+                }
+                None => Ok((self.null_encoded(language_id), state.clone())),
+            },
+            Some((_, TokenizerSupport::Monarch(lexer))) => {
                 let r = lexer.tokenize_encoded(
                     self,
                     line,
@@ -2261,14 +2966,78 @@ impl Registry {
                 )?;
                 Ok((r.tokens, r.end_state))
             }
-            None => Ok((
-                vec![
-                    0,
-                    self.encode_language_id(language_id) | DEFAULT_METADATA,
-                ],
-                state.clone(),
-            )),
+            Some((support_id, TokenizerSupport::Custom(custom))) => {
+                let state_id = match state.custom {
+                    Some((id, state_id)) if id == support_id => state_id,
+                    _ => custom.initial_state().map_err(MonarchError::Definition)?,
+                };
+                if custom.is_encoded() {
+                    let (tokens, end) = custom
+                        .tokenize_encoded(line, state_id)
+                        .map_err(MonarchError::Definition)?;
+                    Ok((
+                        tokens,
+                        LineState {
+                            custom: Some((support_id, end)),
+                            ..LineState::null()
+                        },
+                    ))
+                } else {
+                    let (raw, end) = custom
+                        .tokenize_classic(line, state_id)
+                        .map_err(MonarchError::Definition)?;
+                    let tokens: Vec<Token> = raw
+                        .into_iter()
+                        .map(|(offset, scopes)| Token {
+                            offset,
+                            token_type: scopes,
+                            language: language_id.to_string(),
+                            metadata: None,
+                        })
+                        .collect();
+                    Ok((
+                        self.classic_to_binary(language_id, &tokens, theme),
+                        LineState {
+                            custom: Some((support_id, end)),
+                            ..LineState::null()
+                        },
+                    ))
+                }
+            }
+            None => Ok((self.null_encoded(language_id), state.clone())),
         }
+    }
+
+    fn null_encoded(&self, language_id: &str) -> Vec<u32> {
+        vec![0, self.encode_language_id(language_id) | DEFAULT_METADATA]
+    }
+
+    /// `TokenizationSupportAdapter._toBinaryTokens`.
+    fn classic_to_binary(
+        &self,
+        language_id: &str,
+        tokens: &[Token],
+        theme: &TokenTheme,
+    ) -> Vec<u32> {
+        let encoded = self.encode_language_id(language_id);
+        let mut out: Vec<u32> = Vec::new();
+        let mut previous_start = 0usize;
+        for (i, token) in tokens.iter().enumerate() {
+            let metadata =
+                theme.match_token(encoded, &token.token_type) | BALANCED_BRACKETS_MASK;
+            if out.last() == Some(&metadata) {
+                continue;
+            }
+            let start = if i == 0 {
+                0
+            } else {
+                token.offset.max(previous_start)
+            };
+            out.push(start as u32);
+            out.push(metadata);
+            previous_start = start;
+        }
+        out
     }
 
     /// `monaco.editor.tokenize(text, languageId)`: per line, the classic tokens.
@@ -2384,5 +3153,153 @@ mod tests {
         assert_eq!(reg.decode_language_id(0), "vs.editor.nullLanguage");
         let json = reg.encode_language_id("json");
         assert_eq!(reg.decode_language_id(json), "json");
+    }
+
+    #[test]
+    fn registry_registration_and_configuration() {
+        let reg = Registry::bundled().unwrap();
+        let languages = reg.languages();
+        assert_eq!(languages.len(), 91);
+        assert_eq!(languages[0]["id"], "plaintext");
+        assert_eq!(languages[1]["id"], "json");
+        assert_eq!(languages[2]["id"], "abap");
+        assert!(languages[2].get("mimetypes").is_none());
+        assert_eq!(reg.encode_language_id("plaintext"), 1);
+        assert_eq!(reg.encode_language_id("json"), 2);
+        assert_eq!(reg.encode_language_id("javascript"), 37);
+        assert_eq!(reg.encode_language_id("nope"), 0);
+        assert_eq!(reg.decode_language_id(37), "javascript");
+
+        reg.register_language(serde_json::json!({
+            "id": "mylang",
+            "aliases": ["My Lang"],
+            "extensions": [".mylang"],
+            "filenames": ["Myfile"],
+            "filenamePatterns": ["*.my.conf"],
+            "firstLine": "^#!.*mylang",
+            "mimetypes": ["text/x-mine"],
+            "configuration": "./mylang.json",
+        }));
+        assert_eq!(reg.languages().len(), 92);
+        assert_eq!(reg.encode_language_id("mylang"), 92);
+        assert_eq!(reg.language_of_mime_type("text/x-mine").unwrap(), "mylang");
+        assert_eq!(
+            reg.detect_language("file:///x/a.mylang", &[]).unwrap(),
+            "mylang"
+        );
+        assert_eq!(
+            reg.detect_language("file:///x/Myfile", &[]).unwrap(),
+            "mylang"
+        );
+        assert_eq!(
+            reg.detect_language("file:///x/a.my.conf", &[]).unwrap(),
+            "mylang"
+        );
+        assert_eq!(
+            reg.detect_language("file:///x/a", &"#!/bin/mylang".encode_utf16().collect::<Vec<_>>()).unwrap(),
+            "mylang"
+        );
+        // Registering again appends and merges, keeping the number.
+        reg.register_language(serde_json::json!({"id": "mylang", "extensions": [".mine"]}));
+        assert_eq!(reg.languages().len(), 93);
+        assert_eq!(reg.encode_language_id("mylang"), 92);
+        assert_eq!(
+            reg.detect_language("file:///x/a.mine", &[]).unwrap(),
+            "mylang"
+        );
+
+        // A configuration set before the language is encountered loses
+        // to the bundled one; one set after wins, and disposing it
+        // goes back.
+        let early = reg.set_language_configuration(
+            "rust",
+            serde_json::json!({"comments": {"lineComment": "##"}}),
+        );
+        reg.request_rich_language("rust");
+        assert_eq!(reg.conf("rust").unwrap()["comments"]["lineComment"], "//");
+        let late = reg.set_language_configuration(
+            "rust",
+            serde_json::json!({"comments": {"lineComment": "%%"}}),
+        );
+        assert_eq!(reg.conf("rust").unwrap()["comments"]["lineComment"], "%%");
+        reg.remove_language_configuration("rust", late);
+        assert_eq!(reg.conf("rust").unwrap()["comments"]["lineComment"], "//");
+        reg.remove_language_configuration("rust", early);
+        assert_eq!(reg.conf("rust").unwrap()["comments"]["lineComment"], "//");
+        assert_eq!(
+            reg.take_language_events(),
+            vec![
+                LanguageEvent::Basic("rust".to_string()),
+                LanguageEvent::Rich("rust".to_string()),
+            ]
+        );
+        reg.request_rich_language("rust");
+        assert!(reg.take_language_events().is_empty());
+    }
+
+    struct Stub {
+        encoded: bool,
+    }
+
+    impl CustomTokenizer for Stub {
+        fn is_encoded(&self) -> bool {
+            self.encoded
+        }
+        fn has_classic(&self) -> bool {
+            !self.encoded
+        }
+        fn initial_state(&self) -> Result<u64, String> {
+            Ok(0)
+        }
+        fn tokenize_classic(
+            &self,
+            _line: &[u16],
+            _state: u64,
+        ) -> Result<(Vec<(usize, String)>, u64), String> {
+            Ok((
+                vec![(3, "keyword".to_string()), (1, "string".to_string())],
+                0,
+            ))
+        }
+        fn tokenize_encoded(
+            &self,
+            _line: &[u16],
+            _state: u64,
+        ) -> Result<(Vec<u32>, u64), String> {
+            Ok((vec![0, 0x1234, 2, 0x5678], 0))
+        }
+    }
+
+    #[test]
+    fn custom_tokenizers() {
+        let reg = Registry::bundled().unwrap();
+        reg.register_language(serde_json::json!({"id": "stub"}));
+        let line: Vec<u16> = "abcdef".encode_utf16().collect();
+        let state = reg.initial_state_for("stub").unwrap();
+        let (tokens, _, _) = reg.tokenize_line("stub", &line, true, &state).unwrap();
+        assert_eq!(tokens.len(), 1);
+        assert_eq!(tokens[0].token_type, "");
+
+        let id = reg.set_tokenizer("stub", Rc::new(Stub { encoded: false }));
+        let state = reg.initial_state_for("stub").unwrap();
+        let (tokens, _, _) = reg.tokenize_line("stub", &line, true, &state).unwrap();
+        // The adapter forces the first start to 0 and the rest to be
+        // non-decreasing.
+        assert_eq!(
+            tokens.iter().map(|t| (t.offset, t.token_type.as_str())).collect::<Vec<_>>(),
+            vec![(0, "keyword"), (1, "string")]
+        );
+        assert!(reg.remove_tokenizer("stub", id));
+        let (tokens, _, _) = reg.tokenize_line("stub", &line, true, &state).unwrap();
+        assert_eq!(tokens.len(), 1);
+
+        reg.set_tokenizer("stub", Rc::new(Stub { encoded: true }));
+        let state = reg.initial_state_for("stub").unwrap();
+        assert!(reg.tokenize_line("stub", &line, true, &state).is_err());
+        let (tokens, _, _) = reg
+            .tokenize_line_for_model("stub", &line, true, &state)
+            .unwrap();
+        assert_eq!(tokens[0].metadata, Some(0x1234));
+        assert_eq!(tokens[1].metadata, Some(0x5678));
     }
 }

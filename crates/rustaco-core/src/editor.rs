@@ -1202,15 +1202,29 @@ impl Editor {
             return;
         }
         self.model.push_stack_element();
-        let states = run_command(&self.model, &self.config, &self.cursors, command, select);
+        let hidden = self.folding_hidden_ranges();
+        let states = run_command(
+            &self.model,
+            &self.config,
+            &self.cursors,
+            command,
+            select,
+            &hidden,
+        );
         self.set_cursor_states(&states, Reason::Explicit);
     }
 
     /// Monaco's `CursorMoveImpl._runCursorMove`: pushes an undo stop, then moves every cursor. Returns
     /// `None`, changing nothing, for the viewport directions, which need the scroll position.
     pub fn cursor_move(&mut self, args: CursorMoveArgs) -> Option<()> {
-        let states =
-            cursor_move::move_cursors(&self.model, &self.config, self.cursors.states(), args)?;
+        let hidden = self.folding_hidden_ranges();
+        let states = cursor_move::move_cursors(
+            &self.model,
+            &self.config,
+            self.cursors.states(),
+            args,
+            &hidden,
+        )?;
         self.model.push_stack_element();
         self.set_cursor_states(&states, Reason::Explicit);
         Some(())
@@ -1229,6 +1243,7 @@ impl Editor {
             &self.cursors,
             Command::SelectAll,
             false,
+            &[],
         );
         self.set_cursor_states(&states, Reason::Explicit);
     }

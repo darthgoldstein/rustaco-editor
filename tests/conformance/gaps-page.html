@@ -1,0 +1,642 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Workspace edit and remaining-gaps conformance page</title>
+<div id="monaco" style="position:absolute;top:0;left:0;width:800px;height:500px"></div>
+<div id="monaco2" style="position:absolute;top:500px;left:0;width:800px;height:300px"></div>
+<div id="rustaco" style="position:absolute;top:0;left:0;width:800px;height:500px;display:none"></div>
+<div id="rustaco2" style="position:absolute;top:500px;left:0;width:800px;height:300px;display:none"></div>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script type="module">
+  // Milestone 7 slice 4 gate: the remaining declarations and the
+  // closable per-feature gaps, scripted against Monaco. Traces must
+  // match; timings are normalised to their shape.
+  import { ready, monaco as rustaco } from '../../web/rustaco.js';
+  const loaded = new Promise((resolve) => {
+    require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+    require(['vs/editor/editor.main'], () => resolve(window.monaco));
+  });
+  window.ready = Promise.all([ready(), loaded]);
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const range = ([sl, sc, el, ec]) => ({
+    startLineNumber: sl, startColumn: sc, endLineNumber: el, endColumn: ec,
+  });
+  const sel = (editor) => {
+    const s = editor.getSelection();
+    return s ? [s.startLineNumber, s.startColumn, s.endLineNumber, s.endColumn] : null;
+  };
+  let unhandled = [];
+  window.addEventListener('unhandledrejection', (e) => {
+    unhandled.push(String(e.reason?.message ?? e.reason));
+    e.preventDefault();
+  });
+
+  function show(side) {
+    for (const id of ['monaco', 'monaco2', 'rustaco', 'rustaco2']) {
+      document.getElementById(id).style.display =
+        id.startsWith(side) ? '' : 'none';
+    }
+  }
+  function makeEditor(side, api, options = {}, second = false) {
+    show(side);
+    const editor = api.editor.create(
+      document.getElementById(second ? `${side}2` : side), {
+        fontFamily: 'monospace', fontSize: 14, lineHeight: 20,
+        theme: 'vs', minimap: { enabled: false },
+        wordBasedSuggestions: 'off',
+        ...(side === 'monaco' ? { editContext: false } : {}),
+        ...options,
+      });
+    editor.focus();
+    return editor;
+  }
+
+  // A code action whose edit is built by `build(api, model, other)`,
+  // applied through the fix-all auto-apply path.
+  async function workspaceCase(side, api, build, options = {}) {
+    unhandled = [];
+    const trace = [];
+    const other = api.editor.createModel(
+      'other alpha\nsecond', 'plaintext',
+      api.Uri.parse(`file:///gaps-other-${side}-${Math.random()}.txt`));
+    const model = api.editor.createModel(
+      'const alpha = 1;\nlet beta = alpha;\n', 'plaintext',
+      api.Uri.parse(`file:///gaps-main-${side}-${Math.random()}.txt`));
+    const editor = makeEditor(side, api, { model, ...options });
+    editor.setPosition({ lineNumber: 1, column: 7 });
+    const disposables = [
+      api.editor.registerCommand('gaps.afterEdit', () => trace.push('command')),
+      api.languages.registerCodeActionProvider('plaintext', {
+        provideCodeActions: () => ({
+          actions: [{
+            title: 'Fix all', kind: 'source.fixAll',
+            edit: build(api, model, other),
+            command: { id: 'gaps.afterEdit', title: 'After' },
+          }],
+          dispose: () => {},
+        }),
+      }, { providedCodeActionKinds: ['source'] }),
+    ];
+    await sleep(300);
+    editor.trigger('test', 'editor.action.fixAll');
+    await sleep(700);
+    trace.push(`value=${JSON.stringify(model.getValue())}`);
+    trace.push(`other=${JSON.stringify(other.getValue())}`);
+    trace.push(`sel=${JSON.stringify(sel(editor))}`);
+    trace.push(`unhandled=${JSON.stringify(unhandled)}`);
+    // Undo both models: each bulk-edited model has its own stop.
+    await model.undo();
+    await other.undo();
+    trace.push(`undo=${JSON.stringify(model.getValue())}|${JSON.stringify(other.getValue())}`);
+    for (const d of disposables) d.dispose();
+    editor.dispose();
+    model.dispose();
+    other.dispose();
+    return trace;
+  }
+
+  const textEdit = (resource, r, text, extra = {}) => ({
+    resource, textEdit: { range: range(r), text, ...extra.textEdit },
+    ...(extra.versionId !== undefined ? { versionId: extra.versionId } : {}),
+    ...(extra.metadata ? { metadata: extra.metadata } : {}),
+  });
+
+  const CASES = {
+    'languages namespace surface': async (side, api) => {
+      const keys = Object.keys(api.languages).sort();
+      const edi = api.languages.EditDeltaInfo;
+      return [
+        keys,
+        ['css', 'html', 'json', 'typescript'].map((k) => [
+          Object.keys(api.languages[k]).sort(),
+          api[k] === api.languages[k],
+        ]),
+        api.languages.css.cssDefaults.languageId,
+        api.languages.css.cssDefaults.options.validate,
+        api.languages.css.cssDefaults.modeConfiguration.diagnostics,
+        api.languages.html.htmlDefaults.options.format.tabSize,
+        api.languages.html.handlebarDefaults.modeConfiguration.diagnostics,
+        api.languages.json.jsonDefaults.diagnosticsOptions,
+        api.languages.typescript.typescriptVersion,
+        api.languages.typescript.typescriptDefaults.getCompilerOptions(),
+        api.languages.typescript.javascriptDefaults.getDiagnosticsOptions(),
+        api.languages.typescript.ScriptTarget.ESNext,
+        api.languages.typescript.ScriptTarget[99],
+        typeof api.languages.registerMultiDocumentHighlightProvider,
+        edi ? [
+          new edi(1, 2, 3, 4),
+          edi.fromText('a\nb\r\nc'),
+          edi.fromText(''),
+          edi.tryCreate(1, undefined, 3, 4) ?? null,
+          edi.tryCreate(1, 2, 3, 4),
+          typeof edi,
+        ] : null,
+      ];
+    },
+
+    'language defaults mutate and fire': async (side, api) => {
+      const trace = [];
+      const css = api.languages.css.cssDefaults;
+      const sub = css.onDidChange((d) => trace.push(`css:${d === css}`));
+      const before = css.options;
+      css.setDiagnosticsOptions({ validate: false });
+      trace.push([css.options, css.diagnosticsOptions === css.options]);
+      css.setOptions(before);
+      css.setModeConfiguration({ ...css.modeConfiguration, diagnostics: false });
+      trace.push(css.modeConfiguration.diagnostics);
+      css.setModeConfiguration({
+        ...css.modeConfiguration, diagnostics: true,
+      });
+      sub.dispose();
+      const ts = api.languages.typescript.typescriptDefaults;
+      const events = [];
+      const sub2 = ts.onDidChange((v) => events.push(`change:${v}`));
+      const sub3 = ts.onDidExtraLibsChange(
+        (v) => events.push(`libs:${v}`));
+      const lib = ts.addExtraLib('declare const x: number;', 'file:///x.d.ts');
+      trace.push(ts.getExtraLibs()['file:///x.d.ts']);
+      const again = ts.addExtraLib('declare const y: number;', 'file:///x.d.ts');
+      trace.push(ts.getExtraLibs()['file:///x.d.ts']);
+      lib.dispose();
+      trace.push('file:///x.d.ts' in ts.getExtraLibs());
+      again.dispose();
+      trace.push('file:///x.d.ts' in ts.getExtraLibs());
+      ts.setEagerModelSync(true);
+      trace.push(ts.getEagerModelSync());
+      ts.setEagerModelSync(false);
+      await sleep(50);
+      trace.push(events);
+      sub2.dispose();
+      sub3.dispose();
+      const service = api.languages.html.registerHTMLLanguageService(
+        'gaps-html');
+      trace.push([service.defaults.languageId,
+        service.defaults.modeConfiguration.diagnostics,
+        typeof service.dispose]);
+      service.dispose();
+      return trace;
+    },
+
+    'workspace edit: text, snippet literal, metadata ignored': (side, api) =>
+      workspaceCase(side, api, (a, model, other) => ({
+        edits: [
+          textEdit(model.uri, [1, 7, 1, 12], 'gamma', {
+            metadata: { needsConfirmation: true, label: 'Rename' },
+          }),
+          textEdit(other.uri, [1, 7, 1, 12], '$1beta', {
+            textEdit: { insertAsSnippet: true, keepWhitespace: true },
+          }),
+          textEdit(model.uri, [2, 12, 2, 17], 'gamma'),
+        ],
+      })),
+
+    'workspace edit: file edit throws, nothing applies': (side, api) =>
+      workspaceCase(side, api, (a, model, other) => ({
+        edits: [
+          textEdit(model.uri, [1, 7, 1, 12], 'gamma'),
+          {
+            oldResource: other.uri,
+            newResource: a.Uri.parse('file:///gaps-renamed.txt'),
+            options: { overwrite: true },
+            metadata: { needsConfirmation: false, label: 'Rename file' },
+          },
+        ],
+      })),
+
+    'workspace edit: create and delete file edits throw': async (side, api) => {
+      const create = await workspaceCase(side, api, (a) => ({
+        edits: [{ newResource: a.Uri.parse('file:///gaps-new.txt') }],
+      }));
+      const del = await workspaceCase(side, api, (a, model) => ({
+        edits: [{ oldResource: model.uri, options: { recursive: true } }],
+      }));
+      return [create, del];
+    },
+
+    'workspace edit: custom edit is unsupported': (side, api) =>
+      workspaceCase(side, api, (a, model) => ({
+        edits: [
+          textEdit(model.uri, [1, 7, 1, 12], 'gamma'),
+          {
+            resource: model.uri,
+            metadata: { needsConfirmation: true, label: 'Custom' },
+            undo: () => {},
+            redo: () => {},
+          },
+        ],
+      })),
+
+    'workspace edit: stale version throws': (side, api) =>
+      workspaceCase(side, api, (a, model) => ({
+        edits: [textEdit(model.uri, [1, 7, 1, 12], 'gamma', {
+          versionId: model.getVersionId() + 5,
+        })],
+      })),
+
+    'workspace edit: matching version applies': (side, api) =>
+      workspaceCase(side, api, (a, model, other) => ({
+        edits: [
+          textEdit(model.uri, [1, 7, 1, 12], 'gamma', {
+            versionId: model.getVersionId(),
+          }),
+          textEdit(other.uri, [1, 7, 1, 12], 'delta', {
+            versionId: other.getVersionId(),
+          }),
+        ],
+      })),
+
+    'workspace edit: missing model throws': (side, api) =>
+      workspaceCase(side, api, (a) => ({
+        edits: [textEdit(
+          a.Uri.parse('file:///gaps-missing.txt'), [1, 1, 1, 2], 'x')],
+      })),
+
+    'doc comment auto-closes': async (side, api) => {
+      const language = `gapsdoc-${side}`;
+      api.languages.register({ id: language });
+      const disposable = api.languages.setLanguageConfiguration(language, {
+        brackets: [['{', '}']],
+        autoClosingPairs: [
+          { open: '{', close: '}' },
+          { open: '/*', close: ' */' },
+        ],
+        __electricCharacterSupport: {
+          docComment: { open: '/**', close: ' */' },
+        },
+      });
+      const editor = makeEditor(side, api, { value: '', language });
+      const trace = [];
+      for (const text of ['/', '*', '*']) {
+        editor.trigger('keyboard', 'type', { text });
+        await sleep(30);
+        trace.push([editor.getValue(), sel(editor)]);
+      }
+      editor.dispose();
+      disposable.dispose();
+      return trace;
+    },
+
+    'inline shown delta and lifetime summary': async (side, api) => {
+      const trace = [];
+      const editor = makeEditor(side, api, {
+        value: 'con', language: 'plaintext',
+        inlineSuggest: { enabled: true, showToolbar: 'never' },
+      });
+      editor.setPosition({ lineNumber: 1, column: 4 });
+      const disposable = api.languages.registerInlineCompletionsProvider(
+        'plaintext', {
+          modelInfo: {
+            models: [{ name: 'Model A', id: 'a' }],
+            currentModelId: 'a',
+          },
+          providerOptions: [{
+            id: 'opt', label: 'Option',
+            values: [{ id: 'v1', label: 'Value 1' }],
+            currentValueId: 'v1',
+          }],
+          setModelId: async (id) => trace.push(`setModelId:${id}`),
+          setProviderOption: async (o, v) => trace.push(`setOption:${o}=${v}`),
+          provideInlineCompletions: () => ({
+            items: [{
+              insertText: 'console.log',
+              warning: { message: 'careful', icon: { id: 'warning' } },
+            }],
+          }),
+          handleItemDidShow: (list, item, updated, delta) => {
+            trace.push(['shown', updated,
+              delta instanceof api.languages.EditDeltaInfo,
+              delta && [delta.linesAdded, delta.linesRemoved,
+                delta.charsAdded, delta.charsRemoved]]);
+          },
+          handleEndOfLifetime: (list, item, reason, summary) => {
+            const shape = {};
+            for (const key of Object.keys(summary).sort()) {
+              const value = summary[key];
+              shape[key] = typeof value === 'number' ? 'number'
+                : key === 'requestUuid'
+                  ? (/^icr-[0-9a-f-]{36}$/.test(value) ? 'icr-uuid' : value)
+                  : key === 'performanceMarkers'
+                    ? JSON.parse(value).map((m) => Object.keys(m)[0])
+                    : (value ?? null);
+            }
+            trace.push(['eol', reason.kind, shape]);
+          },
+          disposeInlineCompletions: (list, reason) => {
+            trace.push(`dispose:${reason.kind}`);
+          },
+        });
+      await sleep(200);
+      editor.trigger('test', 'editor.action.inlineSuggest.trigger');
+      await sleep(600);
+      editor.trigger('test', 'editor.action.inlineSuggest.commit');
+      await sleep(400);
+      trace.push([editor.getValue(), sel(editor)]);
+      disposable.dispose();
+      editor.dispose();
+      return trace;
+    },
+
+    'find extra space, view state, context menu entries': async (side, api) => {
+      const value = Array.from({ length: 60 }, (_, i) => `line ${i} alpha`).join('\n');
+      const editor = makeEditor(side, api, { value, language: 'plaintext' });
+      const trace = [];
+      const zone = () => {
+        const el = document.getElementById(side)
+          .querySelector('.dock-find-viewzone');
+        return el ? [el.getAttribute('monaco-view-zone') !== null,
+          Math.round(el.getBoundingClientRect().height)] : null;
+      };
+      trace.push(['before', editor.getScrollTop(), zone(),
+        editor.saveViewState()?.contributionsState?.['editor.contrib.findController'] ?? null]);
+      editor.trigger('test', 'actions.find');
+      await sleep(500);
+      trace.push(['find', editor.getScrollTop(), zone(),
+        editor.saveViewState()?.contributionsState?.['editor.contrib.findController'] ?? null]);
+      editor.trigger('test', 'editor.action.startFindReplaceAction');
+      await sleep(500);
+      trace.push(['replace', editor.getScrollTop(), zone()]);
+      editor.updateOptions({ find: { addExtraSpaceOnTop: false } });
+      await sleep(300);
+      trace.push(['option-off', editor.getScrollTop(), zone()]);
+      editor.updateOptions({ find: { addExtraSpaceOnTop: true } });
+      await sleep(300);
+      trace.push(['option-on', editor.getScrollTop(), zone()]);
+      const saved = editor.saveViewState();
+      editor.trigger('test', 'closeFindWidget');
+      await sleep(400);
+      trace.push(['closed', editor.getScrollTop(), zone()]);
+      editor.restoreViewState(saved);
+      await sleep(300);
+      trace.push(['restored-closed', editor.getScrollTop(), zone(),
+        !!document.getElementById(side).querySelector('.find-widget.visible')]);
+      trace.push(editor.getActions()
+        .filter((a) => a.contextMenuGroupId)
+        .map((a) => [a.id, a.contextMenuGroupId, a.contextMenuOrder ?? null])
+        .sort());
+      editor.dispose();
+      return trace;
+    },
+
+    'standalone debounce is fixed despite a slow folding provider': async (side, api) => {
+      const language = `debounce-${side}`;
+      api.languages.register({ id: language });
+      const calls = [];
+      const registration = api.languages.registerFoldingRangeProvider(language, {
+        provideFoldingRanges: async () => {
+          calls.push(Date.now());
+          await sleep(700);
+          return [{ start: 1, end: 3 }];
+        },
+      });
+      const editor = makeEditor(side, api, {
+        value: 'a\nb\nc\nd', language,
+      });
+      // The provider takes 700ms, but the standalone environment
+      // service reports isBuilt false, so the debounce service is
+      // in development mode: the delay stays at one and a half
+      // times the 200ms minimum instead of adapting.
+      await sleep(1600);
+      const editAt = Date.now();
+      editor.executeEdits('test', [{
+        range: new api.Range(4, 2, 4, 2), text: 'x',
+      }]);
+      await sleep(1800);
+      registration.dispose();
+      editor.dispose();
+      const bucket = (ms) => Math.round(ms / 250) * 250;
+      const after = calls.filter((at) => at >= editAt);
+      return [
+        after.length > 0,
+        after.length ? bucket(after[0] - editAt) : null,
+      ];
+    },
+
+    'suggest locality bonus orders by word distance': async (side, api) => {
+      const language = `locality-${side}`;
+      api.languages.register({ id: language });
+      const registration = api.languages.registerCompletionItemProvider(language, {
+        provideCompletionItems: () => ({
+          suggestions: [
+            { label: 'alphi', kind: 1, insertText: 'alphi', sortText: 'a' },
+            { label: 'alpha', kind: 1, insertText: 'alpha', sortText: 'b' },
+          ],
+        }),
+      });
+      const value = [
+        'function f() {', '  if (x) {', '    alpha();', '    al', '  }', '}',
+      ].join('\n');
+      const trace = [];
+      for (const localityBonus of [false, true]) {
+        const editor = makeEditor(side, api, {
+          value, language,
+          suggest: { localityBonus },
+          wordBasedSuggestions: 'off',
+        });
+        editor.setPosition({ lineNumber: 4, column: 7 });
+        editor.focus();
+        editor.trigger('test', 'editor.action.triggerSuggest');
+        await sleep(700);
+        const rows = [...document.getElementById(side)
+          .querySelectorAll('.suggest-widget .monaco-list-row')]
+          .map((row) => row.textContent.trim());
+        trace.push([localityBonus, rows]);
+        editor.dispose();
+      }
+      registration.dispose();
+      return trace;
+    },
+
+    'marker hover view problem and related link': async (side, api) => {
+      const editor = makeEditor(side, api, {
+        value: 'alpha beta\ngamma delta\nepsilon zeta', language: 'plaintext',
+      });
+      const model = editor.getModel();
+      api.editor.setModelMarkers(model, 'test', [{
+        severity: 8, message: 'boom here',
+        startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 6,
+        relatedInformation: [{
+          resource: model.uri, message: 'see this',
+          startLineNumber: 3, startColumn: 2, endLineNumber: 3, endColumn: 9,
+        }],
+      }, {
+        severity: 4, message: 'second problem',
+        startLineNumber: 2, startColumn: 1, endLineNumber: 2, endColumn: 6,
+      }]);
+      const root = document.getElementById(side);
+      const trace = [];
+      editor.setPosition({ lineNumber: 1, column: 2 });
+      editor.focus();
+      editor.trigger('test', 'editor.action.showHover');
+      await sleep(900);
+      const related = [...root.querySelectorAll('.monaco-hover a')]
+        .find((a) => a.textContent.includes('(3, 2)'));
+      trace.push(['related', related?.textContent ?? null]);
+      related?.click();
+      await sleep(300);
+      trace.push(['after-related', editor.getPosition()]);
+      editor.setPosition({ lineNumber: 1, column: 2 });
+      editor.trigger('test', 'editor.action.showHover');
+      await sleep(900);
+      const viewProblem = [...root.querySelectorAll('.monaco-hover .action-label, .monaco-hover a')]
+        .find((a) => a.textContent.includes('View Problem'));
+      trace.push(['view-problem', viewProblem?.textContent ?? null]);
+      viewProblem?.click();
+      await sleep(500);
+      const widget = root.querySelector('.marker-widget, .peekview-widget');
+      trace.push(['widget', widget ? widget.textContent.replace(/\s+/g, ' ').trim() : null,
+        editor.getPosition()]);
+      api.editor.setModelMarkers(model, 'test', []);
+      editor.dispose();
+      return trace;
+    },
+
+    'in-place replace numbers and keyword sets': async (side, api) => {
+      const editor = makeEditor(side, api, {
+        value: 'a = 41;\nb = true;\nc = public;\nd = 0;\ne = 1.25;',
+        language: 'javascript',
+      });
+      const trace = [];
+      const run = async (line, column, id, select) => {
+        if (select) editor.setSelection(select);
+        else editor.setPosition({ lineNumber: line, column });
+        editor.focus();
+        editor.trigger('test', id);
+        await sleep(250);
+        trace.push([editor.getValue(), editor.getSelection()]);
+      };
+      await run(1, 6, 'editor.action.inPlaceReplace.down');
+      await run(1, 6, 'editor.action.inPlaceReplace.up');
+      await run(2, 6, 'editor.action.inPlaceReplace.down');
+      await run(3, 6, 'editor.action.inPlaceReplace.up');
+      await run(4, 5, 'editor.action.inPlaceReplace.up');
+      await run(5, 6, 'editor.action.inPlaceReplace.down');
+      await run(0, 0, 'editor.action.inPlaceReplace.down',
+        new api.Selection(2, 5, 2, 9));
+      editor.dispose();
+      return trace;
+    },
+
+    'unicode highlighter decorations, hover, banner': async (side, api) => {
+      const editor = makeEditor(side, api, {
+        value: 'const \u0430 = 1; // \u0430\nconst s = "\u0430";\nconst z = a\u200bb;',
+        language: 'plaintext',
+      });
+      const root = document.getElementById(side);
+      const trace = [];
+      await sleep(800);
+      trace.push(editor.getModel().getAllDecorations()
+        .filter((d) => d.options.className === 'unicode-highlight')
+        .map((d) => [d.range.startLineNumber, d.range.startColumn,
+          d.options.hideInCommentTokens, d.options.hideInStringTokens]));
+      trace.push([...root.querySelectorAll('.unicode-highlight')].length);
+      editor.setPosition({ lineNumber: 1, column: 7 });
+      editor.focus();
+      editor.trigger('test', 'editor.action.showHover');
+      await sleep(900);
+      trace.push(root.querySelector('.monaco-hover')?.textContent
+        .replace(/\s+/g, ' ').trim() ?? null);
+      const adjust = [...root.querySelectorAll('.monaco-hover a')]
+        .find((a) => a.textContent.includes('Adjust'));
+      adjust?.click();
+      await sleep(700);
+      trace.push([...root.querySelectorAll('.quick-input-list .monaco-list-row')]
+        .map((row) => row.textContent.trim()));
+      editor.trigger('test', 'closeFindWidget');
+      document.activeElement?.blur();
+      editor.focus();
+      editor.getModel().setValue(
+        Array.from({ length: 60 }, () => '\u0430'.repeat(30)).join('\n'));
+      await sleep(1000);
+      trace.push(root.querySelector('.editor-banner')?.textContent
+        .replace(/\s+/g, ' ').trim() ?? null);
+      trace.push(editor.getModel().getAllDecorations()
+        .filter((d) => d.options.className === 'unicode-highlight').length);
+      editor.dispose();
+      return trace;
+    },
+
+    'brackets in strings and comments do not pair': async (side, api) => {
+      const editor = makeEditor(side, api, {
+        value: 'foo(")", bar) // )\nbaz(qux)',
+        language: 'javascript',
+      });
+      const trace = [];
+      await sleep(800);
+      editor.setPosition({ lineNumber: 1, column: 5 });
+      editor.focus();
+      editor.trigger('test', 'editor.action.jumpToBracket');
+      trace.push(editor.getPosition());
+      editor.setPosition({ lineNumber: 2, column: 6 });
+      editor.trigger('test', 'editor.action.smartSelect.expand');
+      await sleep(600);
+      trace.push(editor.getSelection());
+      editor.dispose();
+      return trace;
+    },
+
+    'marker widget related information link': async (side, api) => {
+      const model = api.editor.createModel('one\ntwo\nthree', 'plaintext',
+        api.Uri.parse('inmemory://gaps/marker-related'));
+      const editor = makeEditor(side, api, { model });
+      const root = document.getElementById(side);
+      api.editor.setModelMarkers(model, 'gaps', [{
+        severity: api.MarkerSeverity.Error, message: 'boom',
+        startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 4,
+        relatedInformation: [{
+          resource: model.uri, message: 'see here',
+          startLineNumber: 3, startColumn: 2, endLineNumber: 3, endColumn: 5,
+        }],
+      }]);
+      editor.focus();
+      editor.trigger('test', 'editor.action.marker.next');
+      await sleep(600);
+      const trace = [];
+      const links = [...root.querySelectorAll('a')]
+        .filter((a) => a.textContent.includes('marker-related')
+          || a.textContent.includes('(3, 2)'));
+      trace.push(links.map((a) => a.textContent.trim()));
+      links[0]?.click();
+      await sleep(400);
+      trace.push(editor.getPosition());
+      editor.dispose();
+      model.dispose();
+      return trace;
+    },
+
+    'multi-file word highlighting': async (side, api) => {
+      const modelA = api.editor.createModel(
+        'alpha beta alpha\n', 'plaintext',
+        api.Uri.parse(`file:///gaps-multi-a-${side}.txt`));
+      const modelB = api.editor.createModel(
+        'alpha gamma alpha\n', 'plaintext',
+        api.Uri.parse(`file:///gaps-multi-b-${side}.txt`));
+      const editorA = makeEditor(side, api, {
+        model: modelA, occurrencesHighlight: 'multiFile',
+        occurrencesHighlightDelay: 0,
+      });
+      const editorB = makeEditor(side, api, {
+        model: modelB, occurrencesHighlight: 'multiFile',
+        occurrencesHighlightDelay: 0,
+      }, true);
+      editorA.focus();
+      editorA.setPosition({ lineNumber: 1, column: 2 });
+      await sleep(900);
+      const decorations = (editor) => (editor.getLineDecorations(1) ?? [])
+        .filter((d) => /wordHighlight/.test(d.options.className ?? ''))
+        .map((d) => [d.options.className, d.range.startColumn, d.range.endColumn])
+        .sort();
+      const trace = [decorations(editorA), decorations(editorB)];
+      editorA.dispose();
+      editorB.dispose();
+      modelA.dispose();
+      modelB.dispose();
+      return trace;
+    },
+  };
+
+  window.caseNames = Object.keys(CASES);
+  window.runCase = async (side, name) => {
+    const [, monaco] = await window.ready;
+    const api = side === 'monaco' ? monaco : rustaco;
+    return CASES[name](side, api);
+  };
+</script>
