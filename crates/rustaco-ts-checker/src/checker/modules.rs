@@ -385,7 +385,7 @@ impl<'p> Checker<'p> {
         }
     }
 
-    fn get_symbol_of_part_of_right_hand_side_of_import_equals(&mut self, name: Node, dont_resolve_alias: bool) -> SymbolId {
+    pub(crate) fn get_symbol_of_part_of_right_hand_side_of_import_equals(&mut self, name: Node, dont_resolve_alias: bool) -> SymbolId {
         let mut entity = name;
         if self.kind(entity) == k::IDENTIFIER && self.is_right_side_of_qualified_name(entity) {
             entity = self.parent(entity);

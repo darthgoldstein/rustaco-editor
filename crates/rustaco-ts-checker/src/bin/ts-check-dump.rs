@@ -181,6 +181,27 @@ fn diagnostics(program: &Program, roots: &[String], suggestions: bool) -> String
     out
 }
 
+fn locations(program: &Program, roots: &[String]) -> String {
+    let mut out = String::from("[");
+    for (i, root) in roots.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push('[');
+        if let Some(file) = program.file_index(root) {
+            for (j, line) in Checker::new(program).describe_locations(file).iter().enumerate() {
+                if j > 0 {
+                    out.push(',');
+                }
+                json_string(&line.encode_utf16().collect::<Vec<_>>(), &mut out);
+            }
+        }
+        out.push(']');
+    }
+    out.push(']');
+    out
+}
+
 fn main() {
     let stdin = std::io::stdin();
     let mut out = std::io::stdout().lock();
@@ -202,6 +223,7 @@ fn main() {
             "globals" => globals(&Checker::new(&program)),
             "diagnostics" => diagnostics(&program, &root_names, false),
             "suggestions" => diagnostics(&program, &root_names, true),
+            "locations" => locations(&program, &root_names),
             other => panic!("unknown feature {other}"),
         };
         writeln!(out, "{result}").expect("write");

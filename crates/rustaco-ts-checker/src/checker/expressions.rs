@@ -163,7 +163,7 @@ impl<'p> Checker<'p> {
         None
     }
 
-    fn is_import_call(&self, node: Node) -> bool {
+    pub(crate) fn is_import_call(&self, node: Node) -> bool {
         if self.kind(node) != k::CALL_EXPRESSION {
             return false;
         }
@@ -888,7 +888,7 @@ impl<'p> Checker<'p> {
         self.check_property_access_expression_or_qualified_name(node, left, left_type, right, mode, write_only)
     }
 
-    fn check_qualified_name(&mut self, node: Node, mode: u32) -> TypeId {
+    pub(crate) fn check_qualified_name(&mut self, node: Node, mode: u32) -> TypeId {
         let left = self.child(node, F::Left);
         let left_type = if self.is_part_of_type_query(node) && self.kind(left) == k::IDENTIFIER && self.text_u16(left) == utf16("this") {
             let this = self.check_this_expression(left);

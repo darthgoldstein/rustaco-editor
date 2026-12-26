@@ -81,6 +81,38 @@ const FEATURES = {
       return JSON.stringify(c.files.map(([name]) => s.getSuggestionDiagnostics(name).map((d) => diagnostic(ts, d))));
     },
   },
+  // What every name refers to and its type: the ground under hover, definitions and references.
+  locations: {
+    cases: () => [...cases(), ...require('./ts-check-snippets.cjs')(), ...require('./ts-check-stress.cjs')()],
+    expected: (ts, c) => {
+      const s = service(ts, c);
+      const program = s.getProgram();
+      const checker = program.getTypeChecker();
+      return JSON.stringify(c.files.map(([name]) => {
+        const file = program.getSourceFile(name);
+        if (!file) return [];
+        checker.getDiagnostics(file);
+        const kinds = new Set([ts.SyntaxKind.Identifier, ts.SyntaxKind.PrivateIdentifier, ts.SyntaxKind.ThisKeyword,
+          ts.SyntaxKind.SuperKeyword, ts.SyntaxKind.StringLiteral, ts.SyntaxKind.NumericLiteral,
+          ts.SyntaxKind.PropertyAccessExpression, ts.SyntaxKind.Constructor, ts.SyntaxKind.ThisType]);
+        const out = [];
+        const visit = (node) => {
+          if (kinds.has(node.kind)) {
+            const symbol = checker.getSymbolAtLocation(node);
+            const type = checker.getTypeAtLocation(node);
+            let line = `${node.pos}:`;
+            if (symbol) line += `${checker.symbolToString(symbol)}:${symbol.flags}:`;
+            line += checker.typeToString(type);
+            if (symbol && symbol.flags & ts.SymbolFlags.Value) line += `:${checker.typeToString(checker.getTypeOfSymbolAtLocation(symbol, node))}`;
+            out.push(line);
+          }
+          ts.forEachChild(node, visit);
+        };
+        visit(file);
+        return out;
+      }));
+    },
+  },
   files: {
     expected: (ts, c) => service(ts, c).getProgram().getSourceFiles().map((f) => f.fileName).join(' '),
   },
@@ -184,6 +216,18 @@ async function main() {
       for (const [c, e, g] of bad.slice(0, SHOW)) {
         console.log(`--- ${name} ${c.name}`);
         for (const [file, source] of c.files) console.log(`// ${file}\n${source.length > 600 ? `${source.slice(0, 600)}…` : source}`);
+        if (name === 'locations' && g.startsWith('[')) {
+          // Each place that differs, with what both sides say about it.
+          const [a, b] = [JSON.parse(e).flat(), JSON.parse(g).flat()];
+          let shown = 0;
+          for (let n = 0; n < Math.max(a.length, b.length) && shown < 6; n++) {
+            if (a[n] === b[n]) continue;
+            const pos = parseInt(a[n] ?? b[n], 10);
+            console.log(`at ${pos} ${JSON.stringify(c.files[0][1].slice(pos, pos + 40))}\n  ts   ${a[n]}\n  rust ${b[n]}`);
+            shown++;
+          }
+          continue;
+        }
         let at = 0;
         while (at < e.length && e[at] === g[at]) at++;
         console.log(`at ${at}\nexpected …${String(e).slice(Math.max(0, at - 200), at + 400)}\n     got …${String(g).slice(Math.max(0, at - 200), at + 400)}`);

@@ -258,7 +258,7 @@ impl<'p> Checker<'p> {
 
     // Intrinsic elements.
 
-    fn intrinsic_tag_symbol(&mut self, node: Node) -> SymbolId {
+    pub(crate) fn intrinsic_tag_symbol(&mut self, node: Node) -> SymbolId {
         if let Some(symbol) = self.node_links(node).resolved_symbol {
             return symbol;
         }
@@ -274,11 +274,7 @@ impl<'p> Checker<'p> {
             } else {
                 let key = self.get_string_literal_type(name);
                 let type_symbol = self.ty(elements).symbol;
-                let index = if self.get_applicable_index_info(elements, key).is_some() && type_symbol != 0 {
-                    self.get_index_symbol(type_symbol)
-                } else {
-                    0
-                };
+                let index = self.applicable_index_symbol(elements, key);
                 if index != 0 {
                     self.node_links_mut(node).jsx_flags |= INTRINSIC_INDEXED_ELEMENT;
                     index

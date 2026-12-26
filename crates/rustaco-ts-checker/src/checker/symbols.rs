@@ -747,9 +747,7 @@ impl<'p> Checker<'p> {
         if let Some(&declaration) = symbol.declarations.first() {
             let name = self.name_of_declaration(declaration);
             if name.is_some() {
-                let tree = self.tree(name);
-                let text = self.source(name);
-                return rustaco_ts_syntax::utilities::source_text_of_node(tree, text, name.id).to_vec();
+                return self.declaration_name_to_string(name);
             }
         }
         self.atoms.get(self.symbol(s).name).to_vec()

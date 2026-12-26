@@ -161,6 +161,10 @@ impl<'p> Checker<'p> {
 
     pub(crate) fn type_to_string_ex(&mut self, t: TypeId, _enclosing: Node, format: u32) -> Vec<u16> {
         let format = if format == 0 { tff::ALLOW_UNIQUE_ES_SYMBOL_TYPE | tff::USE_ALIAS_DEFINED_OUTSIDE_CURRENT_SCOPE } else { format };
+        if t == self.intrinsics.unresolved {
+            // The one type TypeScript writes with its comment.
+            return utf16("/*unresolved*/ any");
+        }
         let no_truncation = self.program.options.no_error_truncation || format & flags::NO_TRUNCATION != 0;
         let mut builder = Builder {
             flags: format | if no_truncation { flags::NO_TRUNCATION } else { 0 },
@@ -301,7 +305,7 @@ impl<'p> Checker<'p> {
             return keyword(builder, word, word.len());
         }
         if type_flags & tf::UNIQUE_ES_SYMBOL != 0 {
-            if builder.flags & tff::ALLOW_UNIQUE_ES_SYMBOL_TYPE == 0 || self.ty(t).symbol != 0 {
+            if builder.flags & tff::ALLOW_UNIQUE_ES_SYMBOL_TYPE == 0 {
                 let symbol = self.ty(t).symbol;
                 if self.is_global_value(symbol) {
                     builder.length += 6;
@@ -1208,7 +1212,9 @@ impl<'p> Checker<'p> {
             }
         }
         let symbol = self.ty(t).symbol;
-        text.extend(self.symbol_name_as_written(symbol));
+        let name = self.symbol_name_as_written(symbol);
+        builder.length += name.len() + 1;
+        text.extend(name);
         if let Some(constraint) = constraint {
             text.extend(utf16(" extends "));
             text.extend(constraint);

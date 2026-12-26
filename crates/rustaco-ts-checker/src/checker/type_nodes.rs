@@ -92,7 +92,7 @@ impl<'p> Checker<'p> {
             k::TEMPLATE_LITERAL_TYPE => self.get_type_from_template_type_node(node),
             k::IMPORT_TYPE => self.get_type_from_import_type_node(node),
             k::IDENTIFIER | k::QUALIFIED_NAME | k::PROPERTY_ACCESS_EXPRESSION => {
-                let symbol = self.resolve_entity_name(node, sf::TYPE, true, false, Node::NONE);
+                let symbol = self.get_symbol_at_location(node);
                 if symbol != 0 {
                     self.get_declared_type_of_symbol(symbol)
                 } else {
@@ -214,7 +214,7 @@ impl<'p> Checker<'p> {
         }
     }
 
-    fn get_type_from_this_type_node(&mut self, node: Node) -> TypeId {
+    pub(crate) fn get_type_from_this_type_node(&mut self, node: Node) -> TypeId {
         if let Some(t) = self.node_links(node).resolved_type {
             return t;
         }
@@ -323,7 +323,7 @@ impl<'p> Checker<'p> {
         }
     }
 
-    fn get_unresolved_symbol_for_entity_name(&mut self, name: Node) -> SymbolId {
+    pub(crate) fn get_unresolved_symbol_for_entity_name(&mut self, name: Node) -> SymbolId {
         let identifier = match self.kind(name) {
             k::QUALIFIED_NAME => self.child(name, F::Right),
             k::PROPERTY_ACCESS_EXPRESSION => self.name(name),

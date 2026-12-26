@@ -871,7 +871,7 @@ impl<'p> Checker<'p> {
         self.get_type_of_symbol(symbol)
     }
 
-    fn get_write_type_of_accessors(&mut self, symbol: SymbolId) -> TypeId {
+    pub(crate) fn get_write_type_of_accessors(&mut self, symbol: SymbolId) -> TypeId {
         if let Some(t) = self.links(symbol).write_type {
             return t;
         }
