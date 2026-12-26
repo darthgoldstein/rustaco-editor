@@ -15,6 +15,7 @@ mod declared;
 mod expressions;
 mod flow;
 mod index_types;
+mod intersections;
 mod flow_refs;
 mod flow_types;
 mod grammar;
@@ -36,6 +37,7 @@ mod signatures;
 mod symbols;
 mod tuples;
 mod type_nodes;
+mod union_members;
 mod widening;
 mod types;
 
@@ -134,6 +136,9 @@ pub struct Checker<'p> {
     pub(crate) big_int_literal_types: HashMap<(bool, Atom), TypeId>,
     pub(crate) union_types: HashMap<String, TypeId>,
     pub(crate) union_of_union_types: HashMap<String, TypeId>,
+    pub(crate) intersection_types: HashMap<String, TypeId>,
+    pub(crate) subtype_reductions: HashMap<String, Vec<TypeId>>,
+    pub(crate) unknown_signature: SignatureId,
 
     pub(crate) node_links: HashMap<Node, NodeLinks>,
     pub(crate) resolution_targets: Vec<(symbol_types::Target, symbol_types::Resolving)>,
@@ -250,6 +255,9 @@ impl<'p> Checker<'p> {
             big_int_literal_types: HashMap::new(),
             union_types: HashMap::new(),
             union_of_union_types: HashMap::new(),
+            intersection_types: HashMap::new(),
+            subtype_reductions: HashMap::new(),
+            unknown_signature: 0,
             node_links: HashMap::new(),
             resolution_targets: Vec::new(),
             resolution_results: Vec::new(),
@@ -453,6 +461,9 @@ impl<'p> Checker<'p> {
 
     /// The global types of `initializeTypeChecker`, in its order.
     pub(crate) fn initialize_global_types(&mut self) {
+        let error = self.intrinsics.error;
+        self.unknown_signature =
+            self.create_signature(Signature { resolved_return_type: Some(error), ..Default::default() });
         let undefined = self.undefined_symbol;
         self.links_mut(undefined).type_ = Some(self.intrinsics.undefined_widening);
         let arguments = self.arguments_symbol;

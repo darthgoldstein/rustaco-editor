@@ -708,7 +708,7 @@ impl<'p> Checker<'p> {
         result
     }
 
-    fn get_union_index_infos(&mut self, types: &[TypeId]) -> Vec<IndexInfoId> {
+    pub(crate) fn get_union_index_infos(&mut self, types: &[TypeId]) -> Vec<IndexInfoId> {
         let mut result = Vec::new();
         for &info in self.get_index_infos_of_type(types[0]).iter() {
             let key = self.index_infos[info as usize].key_type;

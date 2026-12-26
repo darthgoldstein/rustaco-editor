@@ -517,10 +517,6 @@ impl<'p> Checker<'p> {
         self.error(node, d::Type_0_recursively_references_itself_as_a_base_type, &[&text]);
     }
 
-    fn get_tuple_base_type(&mut self, _t: TypeId) -> TypeId {
-        self.unported("getTupleBaseType")
-    }
-
     fn resolve_base_types_of_class(&mut self, t: TypeId) {
         self.object_mut(t).resolved_base_types = Some(empty_list());
         let constructor = self.get_base_constructor_type_of_class(t);

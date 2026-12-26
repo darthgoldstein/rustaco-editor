@@ -1302,7 +1302,7 @@ impl<'p> Checker<'p> {
         }
     }
 
-    fn is_empty_resolved(&self, resolved: &Resolved) -> bool {
+    pub(crate) fn is_empty_resolved(&self, resolved: &Resolved) -> bool {
         resolved.properties.is_empty()
             && resolved.call_signatures.is_empty()
             && resolved.construct_signatures.is_empty()

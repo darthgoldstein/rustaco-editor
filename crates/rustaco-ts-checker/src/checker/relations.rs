@@ -174,7 +174,7 @@ impl<'p> Checker<'p> {
     }
 
     /// `getTargetType`.
-    fn get_target_type(&self, t: TypeId) -> TypeId {
+    pub(crate) fn get_target_type(&self, t: TypeId) -> TypeId {
         if self.object_flags(t) & of::REFERENCE != 0 {
             self.object(t).target
         } else {

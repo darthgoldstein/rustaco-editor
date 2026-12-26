@@ -426,7 +426,7 @@ impl<'p> Checker<'p> {
         false
     }
 
-    fn is_generic_string_like_type(&mut self, t: TypeId) -> bool {
+    pub(crate) fn is_generic_string_like_type(&mut self, t: TypeId) -> bool {
         self.flags(t) & (tf::TEMPLATE_LITERAL | tf::STRING_MAPPING) != 0 && !self.is_pattern_literal_type(t)
     }
 

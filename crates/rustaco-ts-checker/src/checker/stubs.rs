@@ -24,7 +24,6 @@ stubs! {
     get_constraint_of_indexed_access(TypeId) -> TypeId;
     get_constraint_of_conditional_type(TypeId) -> TypeId;
     get_constraint_from_conditional_type(TypeId) -> TypeId;
-    get_substitution_intersection(TypeId) -> TypeId;
     substitute_indexed_mapped_type(TypeId, TypeId) -> TypeId;
     is_mapped_type_generic_indexed_access(TypeId) -> bool;
     get_simplified_indexed_access_type(TypeId, bool) -> TypeId;
@@ -34,19 +33,14 @@ stubs! {
     type_predicate_to_string(&TypePredicate) -> Vec<u16>;
     instantiate_signature_in_context_of(SignatureId, SignatureId) -> SignatureId;
     create_promise_type(TypeId) -> TypeId;
-    has_no_default_lib(Node) -> bool;
     get_type_predicate_from_body(Node) -> Option<std::rc::Rc<TypePredicate>>;
     get_widened_type_for_assignment_declaration(SymbolId, TypeId) -> TypeId;
-    get_intersection_type(&[TypeId]) -> TypeId;
-    get_intersection_type_ex(&[TypeId], u32, SymbolId, Option<List<TypeId>>) -> TypeId;
     get_type_for_declaration_from_js_doc_comment(Node) -> Option<TypeId>;
     get_substitution_type(TypeId, TypeId) -> TypeId;
     get_string_mapping_type(SymbolId, TypeId) -> TypeId;
     get_return_type_from_body(Node, u32) -> TypeId;
     get_no_infer_type(TypeId) -> TypeId;
     apply_fixing_mapper(u32, TypeId, bool) -> TypeId;
-    resolve_union_type_members(TypeId);
-    resolve_intersection_type_members(TypeId);
     is_global_symbol_constructor(Node) -> bool;
     get_type_from_template_type_node(Node) -> TypeId;
     get_type_from_mapped_type_node(Node) -> TypeId;
@@ -114,7 +108,6 @@ stubs! {
     is_symbol_or_symbol_for_call(Node) -> bool;
     is_template_literal_context(Node) -> bool;
     is_template_literal_contextual_type(TypeId) -> bool;
-    is_this_type_parameter(TypeId) -> bool;
     report_nonexistent_property(Node, TypeId);
     no_infer_base_type(TypeId) -> TypeId;
     has_contextual_type_with_no_generic_types(Node, u32) -> bool;
@@ -127,7 +120,6 @@ stubs! {
 stubs! {
     get_iterated_type_or_element_type(u32, TypeId, TypeId, Node, bool) -> Option<TypeId>;
     check_iterated_type_or_element_type(u32, TypeId, TypeId, Node) -> TypeId;
-    compare_signatures_identical_partial(SignatureId, SignatureId) -> bool;
 }
 
 stubs! {

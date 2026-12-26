@@ -869,18 +869,6 @@ impl<'p> Checker<'p> {
         t
     }
 
-    fn remove_string_literals_matched_by_template_literals(&mut self, _set: &mut Vec<TypeId>) {
-        self.unported("removeStringLiteralsMatchedByTemplateLiterals")
-    }
-
-    fn remove_constrained_type_variables(&mut self, _set: &mut Vec<TypeId>) {
-        self.unported("removeConstrainedTypeVariables")
-    }
-
-    fn remove_subtypes(&mut self, _set: Vec<TypeId>, _has_object_types: bool) -> Option<Vec<TypeId>> {
-        self.unported("removeSubtypes")
-    }
-
     pub(crate) fn report_error_global_type(&mut self, node: Node, message: rustaco_ts_syntax::diagnostic::Message, args: &[&[u16]]) {
         let _ = d::Global_type_0_must_be_a_class_or_interface_type;
         self.error(node, message, args);
