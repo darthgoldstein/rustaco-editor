@@ -14,6 +14,7 @@ mod constraints;
 mod contextual;
 mod declaration_order;
 mod declared;
+mod enums;
 mod expressions;
 mod flow;
 mod functions;
@@ -144,6 +145,13 @@ pub struct Checker<'p> {
     pub(crate) intersection_types: HashMap<String, TypeId>,
     pub(crate) subtype_reductions: HashMap<String, Vec<TypeId>>,
     pub(crate) promised_types: HashMap<TypeId, TypeId>,
+    pub(crate) enum_literal_types: HashMap<(SymbolId, bool, u64), TypeId>,
+    /// Computed enum type to its (fresh, regular) pair.
+    pub(crate) computed_enum_types: HashMap<TypeId, (TypeId, TypeId)>,
+    pub(crate) enum_member_origin: HashMap<Node, (bool, bool)>,
+    /// `simplifiedForReading` and `simplifiedForWriting`, by (type, writing).
+    pub(crate) simplified_types: HashMap<(TypeId, bool), TypeId>,
+    pub(crate) instantiation_expression_types: HashMap<(Node, TypeId), TypeId>,
     pub(crate) reported_properties: HashSet<(Node, TypeId)>,
     pub(crate) awaited_types: HashMap<TypeId, TypeId>,
     pub(crate) awaited_type_stack: Vec<TypeId>,
@@ -272,6 +280,11 @@ impl<'p> Checker<'p> {
             intersection_types: HashMap::new(),
             subtype_reductions: HashMap::new(),
             promised_types: HashMap::new(),
+            enum_literal_types: HashMap::new(),
+            computed_enum_types: HashMap::new(),
+            enum_member_origin: HashMap::new(),
+            simplified_types: HashMap::new(),
+            instantiation_expression_types: HashMap::new(),
             reported_properties: Default::default(),
             awaited_types: HashMap::new(),
             awaited_type_stack: Vec::new(),

@@ -1880,6 +1880,16 @@ impl<'p> Checker<'p> {
         self.unported("mapped type constraints");
     }
 
+    pub(crate) fn check_enum_member(&mut self, node: Node) {
+        if self.kind(self.name(node)) == k::PRIVATE_IDENTIFIER {
+            self.error(node, d::An_enum_member_cannot_be_named_with_a_private_identifier, &[]);
+        }
+        let initializer = self.initializer(node);
+        if initializer.is_some() {
+            self.check_expression(initializer, 0);
+        }
+    }
+
     pub(crate) fn check_indexed_access_type(&mut self, node: Node) {
         let object = self.child(node, F::ObjectType);
         self.check_source_element(object);

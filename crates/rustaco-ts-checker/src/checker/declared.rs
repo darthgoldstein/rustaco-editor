@@ -151,7 +151,9 @@ impl<'p> Checker<'p> {
         if let Some(t) = self.links(symbol).declared_type {
             return t;
         }
-        self.unported("getDeclaredTypeOfEnum")
+        let t = self.compute_declared_type_of_enum(symbol);
+        self.links_mut(symbol).declared_type = Some(t);
+        t
     }
 
     pub(crate) fn get_declared_type_of_enum_member(&mut self, symbol: SymbolId) -> TypeId {

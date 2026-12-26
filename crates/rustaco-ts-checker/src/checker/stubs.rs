@@ -26,7 +26,6 @@ stubs! {
     get_constraint_from_conditional_type(TypeId) -> TypeId;
     substitute_indexed_mapped_type(TypeId, TypeId) -> TypeId;
     is_mapped_type_generic_indexed_access(TypeId) -> bool;
-    get_simplified_indexed_access_type(TypeId, bool) -> TypeId;
     get_simplified_conditional_type(TypeId, bool) -> TypeId;
     get_modifiers_type_from_mapped_type(TypeId) -> TypeId;
     type_predicate_to_string(&TypePredicate) -> Vec<u16>;
@@ -48,12 +47,9 @@ stubs! {
     get_conditional_type_instantiation(TypeId, MapperId, bool, SymbolId, Option<List<TypeId>>) -> TypeId;
     get_builtin_iterator_return_type() -> TypeId;
     check_jsx_attribute(Node, u32) -> TypeId;
-    check_expression_with_type_arguments(Node) -> TypeId;
     check_jsx_self_closing_element_deferred(Node);
     check_jsx_element_deferred(Node);
     check_import_type(Node);
-    check_enum_member(Node);
-    check_enum_declaration(Node);
     check_assertion_deferred(Node);
     resolve_js_doc_member_name(Node);
     check_unused_identifiers(u32);
@@ -75,7 +71,6 @@ stubs! {
     check_synthetic_expression(Node) -> TypeId;
     check_tagged_template_expression(Node) -> TypeId;
     check_yield_expression(Node) -> TypeId;
-    evaluate_string(Node) -> Option<Vec<u16>>;
     get_flow_type_in_constructor(SymbolId, Node) -> TypeId;
     get_flow_type_in_static_blocks(SymbolId, Node) -> TypeId;
     get_flow_type_of_property(Node, SymbolId) -> TypeId;

@@ -637,7 +637,7 @@ impl<'p> Checker<'p> {
         true
     }
 
-    fn has_correct_type_argument_arity(&mut self, signature: SignatureId, type_arguments: usize) -> bool {
+    pub(crate) fn has_correct_type_argument_arity(&mut self, signature: SignatureId, type_arguments: usize) -> bool {
         let parameters = self.signatures[signature as usize].type_parameters.clone().unwrap_or_else(empty_list);
         let min = self.get_min_type_argument_count(&parameters);
         type_arguments == 0 || type_arguments >= min && type_arguments <= parameters.len()

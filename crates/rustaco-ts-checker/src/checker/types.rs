@@ -440,6 +440,9 @@ impl<'p> Checker<'p> {
         if self.flags(t) & type_flags::FRESHABLE == 0 {
             return t;
         }
+        if let Some(&(fresh, _)) = self.computed_enum_types.get(&t) {
+            return fresh;
+        }
         match &self.ty(t).data {
             TypeData::Literal { fresh, value, .. } => {
                 if *fresh != 0 {
@@ -468,6 +471,9 @@ impl<'p> Checker<'p> {
     }
 
     pub(crate) fn get_regular_type_of_literal_type(&mut self, t: TypeId) -> TypeId {
+        if let Some(&(_, regular)) = self.computed_enum_types.get(&t) {
+            return regular;
+        }
         let flags = self.flags(t);
         if flags & type_flags::FRESHABLE != 0 {
             return match &self.ty(t).data {

@@ -362,6 +362,68 @@ impl<'p> Checker<'p> {
         }
     }
 
+    fn get_simplified_indexed_access_type(&mut self, t: TypeId, writing: bool) -> TypeId {
+        if let Some(&cached) = self.simplified_types.get(&(t, writing)) {
+            return if cached == self.intrinsics.circular_constraint { t } else { cached };
+        }
+        self.simplified_types.insert((t, writing), self.intrinsics.circular_constraint);
+        let result = self.simplify_indexed_access_type(t, writing);
+        self.simplified_types.insert((t, writing), result);
+        result
+    }
+
+    fn simplify_indexed_access_type(&mut self, t: TypeId, writing: bool) -> TypeId {
+        let TypeData::IndexedAccess { object_type, index_type, .. } = self.ty(t).data else { return t };
+        let object = self.get_simplified_type(object_type, writing);
+        let index = self.get_simplified_type(index_type, writing);
+        // Distribute the object type over a union index type.
+        if self.flags(index) & tf::UNION != 0 {
+            let types: Vec<TypeId> = self
+                .types_of(index)
+                .into_iter()
+                .map(|part| {
+                    let access = self.get_indexed_access_type(object, part);
+                    self.get_simplified_type(access, writing)
+                })
+                .collect();
+            return if writing { self.get_intersection_type(&types) } else { self.get_union_type(&types) };
+        }
+        if self.flags(index) & tf::INSTANTIABLE == 0 {
+            // Distribute the index type over a union or intersection object type.
+            let flags = self.flags(object);
+            if flags & tf::UNION != 0 || flags & tf::INTERSECTION != 0 && !self.should_defer_index_type(object, 0) {
+                let types: Vec<TypeId> = self
+                    .types_of(object)
+                    .into_iter()
+                    .map(|part| {
+                        let access = self.get_indexed_access_type(part, index);
+                        self.get_simplified_type(access, writing)
+                    })
+                    .collect();
+                return if flags & tf::INTERSECTION != 0 || writing {
+                    self.get_intersection_type(&types)
+                } else {
+                    self.get_union_type(&types)
+                };
+            }
+        }
+        if self.is_generic_tuple_type(object) && self.flags(index) & tf::NUMBER_LIKE != 0 {
+            let fixed = if self.flags(index) & tf::NUMBER != 0 {
+                0
+            } else {
+                let target = self.object(object).target;
+                self.tuple_fixed_length(target)
+            };
+            if let Some(element) = self.get_element_type_of_slice_of_tuple_type(object, fixed, 0, writing, false) {
+                return element;
+            }
+        }
+        if self.is_generic_mapped_type(object) {
+            self.unported("indexed access of a generic mapped type");
+        }
+        t
+    }
+
     pub(crate) fn get_simplified_type_or_constraint(&mut self, t: TypeId) -> TypeId {
         let simplified = self.get_simplified_type(t, false);
         if simplified != t {

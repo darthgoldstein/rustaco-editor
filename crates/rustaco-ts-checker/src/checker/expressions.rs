@@ -1202,6 +1202,172 @@ impl<'p> Checker<'p> {
         self.intrinsics.error
     }
 
+    pub(crate) fn check_expression_with_type_arguments(&mut self, node: Node) -> TypeId {
+        let is_with_arguments = self.kind(node) == k::EXPRESSION_WITH_TYPE_ARGUMENTS;
+        if is_with_arguments
+            && self.kind(self.expression(node)) == k::IMPORT_KEYWORD
+            && self.has_list(node, F::TypeArguments)
+        {
+            self.grammar_error_on_node(
+                node,
+                d::This_use_of_import_is_invalid_import_calls_can_be_written_but_they_must_have_parentheses_and_cannot_have_type_arguments,
+                &[],
+            );
+        } else {
+            self.check_grammar_type_arguments(node);
+        }
+        for argument in self.elements(node, F::TypeArguments) {
+            self.check_source_element(argument);
+        }
+        if is_with_arguments {
+            let mut parent = self.parent(node);
+            while self.kind(parent) == k::PARENTHESIZED_EXPRESSION {
+                parent = self.parent(parent);
+            }
+            if self.kind(parent) == k::BINARY_EXPRESSION && self.operator(parent) == k::INSTANCE_OF_KEYWORD {
+                let right = self.child(parent, F::Right);
+                if self.is_node_descendant_of(node, right) {
+                    self.error(node, d::The_right_hand_side_of_an_instanceof_expression_must_not_be_an_instantiation_expression, &[]);
+                }
+            }
+        }
+        let expression = if is_with_arguments { self.expression(node) } else { self.child(node, F::ExprName) };
+        let is_this = !is_with_arguments && self.kind(expression) == k::IDENTIFIER && self.text_u16(expression) == utf16("this");
+        let expression_type = if is_this { self.check_this_expression(expression) } else { self.check_expression(expression, 0) };
+        self.get_instantiation_expression_type(expression_type, node)
+    }
+
+    fn get_instantiation_expression_type(&mut self, expression_type: TypeId, node: Node) -> TypeId {
+        let arguments = self.elements(node, F::TypeArguments);
+        if expression_type == self.intrinsics.silent_never || self.is_error_type(expression_type) || arguments.is_empty() {
+            return expression_type;
+        }
+        if let Some(&t) = self.instantiation_expression_types.get(&(node, expression_type)) {
+            return t;
+        }
+        let mut applicable = false;
+        let mut non_applicable = None;
+        let result = self.instantiated_expression_type(expression_type, node, &arguments, &mut applicable, &mut non_applicable);
+        self.instantiation_expression_types.insert((node, expression_type), result);
+        if let Some(bad) = if applicable { non_applicable } else { Some(expression_type) } {
+            let text = self.type_to_string(bad);
+            let (pos, end, _) = self.list_info(node, F::TypeArguments).unwrap_or((0, 0, false));
+            let start = rustaco_ts_syntax::chars::skip_trivia(&self.program.files[node.file as usize].text, pos);
+            let mut diagnostic = self.diagnostic_for_node(
+                node,
+                d::Type_0_has_no_signatures_for_which_the_type_argument_list_is_applicable,
+                &[&text],
+            );
+            diagnostic.start = start as u32;
+            diagnostic.length = (end.max(start) - start) as u32;
+            self.add_diagnostic(diagnostic);
+        }
+        result
+    }
+
+    fn instantiated_expression_type(
+        &mut self,
+        t: TypeId,
+        node: Node,
+        arguments: &[Node],
+        applicable: &mut bool,
+        non_applicable: &mut Option<TypeId>,
+    ) -> TypeId {
+        let mut has_signatures = false;
+        let mut has_applicable = false;
+        let result = self.instantiated_expression_part(t, node, arguments, &mut has_signatures, &mut has_applicable, applicable, non_applicable);
+        *applicable |= has_applicable;
+        if has_signatures && !has_applicable {
+            non_applicable.get_or_insert(t);
+        }
+        result
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn instantiated_expression_part(
+        &mut self,
+        t: TypeId,
+        node: Node,
+        arguments: &[Node],
+        has_signatures: &mut bool,
+        has_applicable: &mut bool,
+        applicable: &mut bool,
+        non_applicable: &mut Option<TypeId>,
+    ) -> TypeId {
+        let flags = self.flags(t);
+        if flags & tf::OBJECT != 0 {
+            let resolved = self.resolve_structured_type_members(t);
+            let calls = self.instantiated_expression_signatures(&resolved.call_signatures, arguments);
+            let constructs = self.instantiated_expression_signatures(&resolved.construct_signatures, arguments);
+            *has_signatures |= !resolved.call_signatures.is_empty() || !resolved.construct_signatures.is_empty();
+            *has_applicable |= !calls.is_empty() || !constructs.is_empty();
+            if calls[..] != resolved.call_signatures[..] || constructs[..] != resolved.construct_signatures[..] {
+                let name = self.atom("__instantiationExpression");
+                let symbol = self.create_symbol(0, name);
+                let result = self.create_anonymous_type(symbol, resolved.members, calls.into(), constructs.into(), resolved.index_infos.clone());
+                self.ty_mut(result).object_flags |= of::INSTANTIATION_EXPRESSION_TYPE;
+                self.object_mut(result).node = node;
+                return result;
+            }
+        } else if flags & tf::INSTANTIABLE_NON_PRIMITIVE != 0 {
+            let constraint = self.get_base_constraint_of_type(t);
+            if constraint != 0 {
+                let instantiated = self.instantiated_expression_part(
+                    constraint,
+                    node,
+                    arguments,
+                    has_signatures,
+                    has_applicable,
+                    applicable,
+                    non_applicable,
+                );
+                if instantiated != constraint {
+                    return instantiated;
+                }
+            }
+        } else if flags & tf::UNION != 0 {
+            return self.map_type(t, |c, part| c.instantiated_expression_type(part, node, arguments, applicable, non_applicable));
+        } else if flags & tf::INTERSECTION != 0 {
+            let types: Vec<TypeId> = self
+                .types_of(t)
+                .into_iter()
+                .map(|part| {
+                    self.instantiated_expression_part(
+                        part,
+                        node,
+                        arguments,
+                        has_signatures,
+                        has_applicable,
+                        applicable,
+                        non_applicable,
+                    )
+                })
+                .collect();
+            return self.get_intersection_type(&types);
+        }
+        t
+    }
+
+    fn instantiated_expression_signatures(&mut self, signatures: &[SignatureId], arguments: &[Node]) -> Vec<SignatureId> {
+        let mut result = Vec::new();
+        for &signature in signatures {
+            if self.signatures[signature as usize].type_parameters.is_none()
+                || !self.has_correct_type_argument_arity(signature, arguments.len())
+            {
+                continue;
+            }
+            match self.check_type_arguments(signature, arguments, true, None) {
+                Some(types) => {
+                    let declaration = self.signatures[signature as usize].declaration;
+                    let js = declaration.is_some() && self.is_in_js_file(declaration);
+                    result.push(self.get_signature_instantiation(signature, types, js));
+                }
+                None => result.push(signature),
+            }
+        }
+        result
+    }
+
     // ---- unary and conditional --------------------------------------------------------------
 
     fn check_delete_expression(&mut self, node: Node) -> TypeId {
