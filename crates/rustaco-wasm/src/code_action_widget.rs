@@ -166,7 +166,7 @@ impl CodeActionWidgetDom {
         let _ = message.set_attribute("monaco-visible-content-widget", "true");
         set_style(
             &message,
-            "position:absolute;display:none;pointer-events:auto;             font-family:-apple-system, BlinkMacSystemFont, \"Segoe WPC\", \"Segoe UI\",              HelveticaNeue-Light, system-ui, Ubuntu, \"Droid Sans\", sans-serif;             font-size:16px;line-height:22px;",
+            "position:absolute;display:none;pointer-events:auto;             font-family:-apple-system, BlinkMacSystemFont, \"Segoe WPC\", \"Segoe UI\",              HelveticaNeue-Light, system-ui, Ubuntu, \"Droid Sans\", sans-serif;             font-size:16px;",
         );
         let anchor_top = el("div", "anchor top");
         let message_text = el("div", "message");
@@ -468,7 +468,7 @@ impl CodeActionWidgetDom {
                         "margin-left:-6px;position:absolute;display:block;visibility:inherit;\
                          pointer-events:auto;font-family:-apple-system, BlinkMacSystemFont, \
                          \"Segoe WPC\", \"Segoe UI\", HelveticaNeue-Light, system-ui, Ubuntu, \
-                         \"Droid Sans\", sans-serif;font-size:16px;line-height:22px;\
+                         \"Droid Sans\", sans-serif;font-size:16px;\
                          max-width:{}px;top:{}px;left:{}px;",
                         message.editor_width, message.top, message.left
                     ),

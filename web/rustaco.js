@@ -12886,13 +12886,16 @@ export class StandaloneEditor {
     // The caret box at a colour range start already sits half a
     // character into the decorator's injected width, as Monaco's
     // visible position does.
-    const anchorLeft = anchorBox ? anchorBox.left - rootRect.left : 0;
+    // Monaco places content widgets at a rounded horizontal position
+    // (`HorizontalPosition`), which matters where glyph widths are not
+    // whole pixels.
+    const anchorLeft = anchorBox ? Math.round(anchorBox.left - rootRect.left) : 0;
     const placement = JSON.parse(this.#rustView.updateHoverWidget(JSON.stringify({
       visible: true,
       rows,
       status: result.status?.sync ?? null,
       anchorLeft,
-      secondaryLeft: secondaryBox ? secondaryBox.left - rootRect.left : 0,
+      secondaryLeft: secondaryBox ? Math.round(secondaryBox.left - rootRect.left) : 0,
       anchorTop: anchorBox ? anchorBox.top - rootRect.top : 0,
       lineHeight: this.#lineHeight(),
       editorWidth: rootRect.width,

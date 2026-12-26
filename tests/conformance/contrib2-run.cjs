@@ -250,8 +250,24 @@ function diff(a, b, at = '') {
   return out;
 }
 
+// A middle click pastes the X primary selection, which the browser keeps
+// across editors: without this, one editor's selection is what the other
+// pastes. Both start from the same text.
+async function seedPrimarySelection(page) {
+  await page.evaluate(() => {
+    const area = document.createElement('textarea');
+    area.value = 'primary!';
+    document.body.append(area);
+    area.focus();
+    area.select();
+  });
+  await page.keyboard.press('Shift+ArrowLeft');
+  await page.evaluate(() => document.activeElement.remove());
+}
+
 async function runCase(page, side, c, dialogs) {
   dialogs.length = 0;
+  await seedPrimarySelection(page);
   await page.evaluate(([s, cc]) => window.openCase(s, cc), [side, c]);
   const snapshots = [await page.evaluate((s) => window.snapshot(s), side)];
   for (const step of c.steps ?? []) {
