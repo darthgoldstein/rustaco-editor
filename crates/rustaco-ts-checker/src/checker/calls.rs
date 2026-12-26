@@ -140,7 +140,7 @@ impl<'p> Checker<'p> {
             k::TAGGED_TEMPLATE_EXPRESSION => self.resolve_tagged_template_expression(node, mode),
             k::DECORATOR => self.resolve_decorator(node),
             k::BINARY_EXPRESSION => self.unported("instanceof with Symbol.hasInstance"),
-            _ => self.unported("JSX signatures"),
+            _ => self.resolve_jsx_opening_like(node, mode),
         };
         self.resolution_start = save_start;
         if result != self.resolving_signature {
@@ -170,7 +170,11 @@ impl<'p> Checker<'p> {
                 let left = self.child(node, F::Left);
                 self.check_expression(left, 0);
             }
-            k::DECORATOR => {}
+            k::DECORATOR | k::JSX_OPENING_FRAGMENT => {}
+            k::JSX_OPENING_ELEMENT | k::JSX_SELF_CLOSING_ELEMENT => {
+                let attributes = self.child(node, F::Attributes);
+                self.check_expression(attributes, 0);
+            }
             k::TAGGED_TEMPLATE_EXPRESSION => {
                 let template = self.child(node, F::Template);
                 self.check_expression(template, 0);
@@ -539,6 +543,8 @@ impl<'p> Checker<'p> {
             } else {
                 expression
             }
+        } else if self.is_jsx_opening_like(node) {
+            self.child(node, F::TagName)
         } else {
             node
         }
@@ -655,9 +661,28 @@ impl<'p> Checker<'p> {
 
     fn has_correct_arity(&mut self, call: &Call, signature: SignatureId) -> bool {
         let node = call.node;
+        if self.kind(node) == k::JSX_OPENING_FRAGMENT {
+            return true;
+        }
         let args = call.args.len();
         let parameters = self.get_parameter_count(signature);
         let minimum = self.get_min_argument_count(signature, 0);
+        if self.is_jsx_opening_like(node) {
+            let attributes = self.child(node, F::Attributes);
+            if self.tree(attributes).node(attributes.id).end == self.tree(node).node(node.id).end {
+                return true;
+            }
+            let count = if minimum == 0 { args } else { 1 };
+            let parameters = if args == 0 { parameters } else { 1 };
+            let minimum = minimum.min(1);
+            if !self.has_effective_rest_parameter(signature) && count > parameters {
+                return false;
+            }
+            if count >= minimum {
+                return true;
+            }
+            return self.missing_arguments_accept_void(signature, count, minimum);
+        }
         let (args, incomplete) = if self.kind(node) == k::DECORATOR {
             (self.decorator_argument_count(node, signature), false)
         } else if self.kind(node) == k::TAGGED_TEMPLATE_EXPRESSION {
@@ -690,6 +715,10 @@ impl<'p> Checker<'p> {
         if incomplete || args >= minimum {
             return true;
         }
+        self.missing_arguments_accept_void(signature, args, minimum)
+    }
+
+    fn missing_arguments_accept_void(&mut self, signature: SignatureId, args: usize, minimum: usize) -> bool {
         for i in args..minimum {
             let t = self.get_type_at_position(signature, i);
             let accepted = self.filter_type(t, |c, t| c.flags(t) & tf::VOID != 0);
@@ -731,6 +760,9 @@ impl<'p> Checker<'p> {
 
     fn infer_type_arguments(&mut self, call: &Call, signature: SignatureId, mode: u32, context: u32) -> Vec<TypeId> {
         let node = call.node;
+        if self.is_jsx_opening_like(node) {
+            return self.infer_jsx_type_arguments(node, signature, mode, context);
+        }
         let type_parameters = self.signatures[signature as usize].type_parameters.clone().unwrap_or_else(empty_list);
         let skip_binding_patterns = type_parameters.iter().all(|&p| self.get_default_from_type_parameter(p) != 0);
         let contextual_flags = if skip_binding_patterns { context_flags::SKIP_BINDING_PATTERNS } else { context_flags::NONE };
@@ -972,6 +1004,9 @@ impl<'p> Checker<'p> {
         chain: Option<&MessageChain>,
     ) -> Option<Vec<Diagnostic>> {
         let node = call.node;
+        if self.is_jsx_opening_like(node) || self.kind(node) == k::JSX_OPENING_FRAGMENT {
+            return self.jsx_applicability_error(node, signature, relation, mode, report, chain);
+        }
         let mut output = ErrorOutput { errors: Vec::new(), skip_logging: true };
         let void = self.intrinsics.void;
         if let Some(this_type) = self.get_this_type_of_signature(signature) {
@@ -1111,6 +1146,9 @@ impl<'p> Checker<'p> {
     }
 
     fn get_effective_call_arguments(&mut self, node: Node) -> Vec<Arg> {
+        if self.is_jsx_opening_like(node) || self.kind(node) == k::JSX_OPENING_FRAGMENT {
+            return self.jsx_call_arguments(node);
+        }
         if self.kind(node) == k::DECORATOR {
             return self.get_effective_decorator_arguments(node);
         }

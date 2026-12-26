@@ -11,6 +11,7 @@ use rustaco_ts_syntax::schema::F;
 use rustaco_ts_syntax::utilities as u;
 
 use super::data::*;
+use super::iteration::IterationKind;
 use super::properties::is_numeric_literal_name;
 use super::symbol_types::{Resolving, Target};
 use super::Checker;
@@ -292,6 +293,8 @@ impl<'p> Checker<'p> {
     fn regular_type_of(&self, t: TypeId) -> TypeId {
         match self.ty(t).data {
             TypeData::Literal { regular, .. } => regular,
+            _ if t == self.intrinsics.true_ => self.intrinsics.regular_true,
+            _ if t == self.intrinsics.false_ => self.intrinsics.regular_false,
             _ => t,
         }
     }
@@ -299,6 +302,8 @@ impl<'p> Checker<'p> {
     fn fresh_type_of(&self, t: TypeId) -> TypeId {
         match self.ty(t).data {
             TypeData::Literal { fresh, .. } => fresh,
+            _ if t == self.intrinsics.regular_true => self.intrinsics.true_,
+            _ if t == self.intrinsics.regular_false => self.intrinsics.false_,
             _ => t,
         }
     }
@@ -1205,7 +1210,18 @@ impl<'p> Checker<'p> {
                 &[],
             );
         } else if self.object_flags(source) & of::JSX_ATTRIBUTES != 0 && self.flags(target) & tf::INTERSECTION != 0 {
-            self.unported("JSX attribute errors");
+            let node = r.error_node;
+            if node.is_some() {
+                let attributes = self.jsx_type("IntrinsicAttributes", node);
+                let class_attributes = self.jsx_type("IntrinsicClassAttributes", node);
+                let types = self.types_of(target);
+                if !self.is_error_type(attributes)
+                    && !self.is_error_type(class_attributes)
+                    && (types.contains(&attributes) || types.contains(&class_attributes))
+                {
+                    return;
+                }
+            }
         } else {
             r.error_info = self.elaborate_never_intersection(r.error_info.take(), original_target);
         }
@@ -1308,7 +1324,8 @@ impl<'p> Checker<'p> {
                     let error_target = self.filter_type(reduced_target, |c, t| c.is_excess_property_check_target(t));
                     let error_node = r.error_node;
                     if self.is_jsx_context(error_node) {
-                        self.unported("JSX excess property errors");
+                        self.report_unknown_jsx_attribute(r, property, error_target);
+                        return true;
                     }
                     let declaration = if source_symbol != 0 {
                         self.symbol(source_symbol).declarations.first().copied().unwrap_or(Node::NONE)
@@ -1359,6 +1376,39 @@ impl<'p> Checker<'p> {
         false
     }
 
+    fn report_unknown_jsx_attribute(&mut self, r: &mut Rel, property: SymbolId, target: TypeId) {
+        let value = self.symbol(property).value_declaration;
+        if value.is_some()
+            && self.kind(value) == k::JSX_ATTRIBUTE
+            && self.source_file_of(r.error_node) == self.source_file_of(value)
+        {
+            r.error_node = self.name(value);
+        }
+        let name = self.symbol_to_string(property);
+        let target_name = self.type_to_string(target);
+        let properties = self.get_properties_of_type(target).to_vec();
+        let written = String::from_utf16_lossy(&name);
+        let specific = match written.as_str() {
+            "for" => Some("htmlFor"),
+            "class" => Some("className"),
+            _ => None,
+        };
+        let mut suggestion = 0;
+        if let Some(specific) = specific {
+            let atom = self.atom(specific);
+            suggestion = properties.iter().copied().find(|&p| self.symbol(p).name == atom).unwrap_or(0);
+        }
+        if suggestion == 0 {
+            suggestion = self.get_spelling_suggestion_for_name(&name, &properties, sf::VALUE);
+        }
+        if suggestion != 0 {
+            let suggestion = self.symbol_to_string(suggestion);
+            self.report_error(r, d::Property_0_does_not_exist_on_type_1_Did_you_mean_2, &[name, target_name, suggestion]);
+        } else {
+            self.report_error(r, d::Property_0_does_not_exist_on_type_1, &[name, target_name]);
+        }
+    }
+
     fn is_jsx_context(&mut self, node: Node) -> bool {
         let parent = self.parent(node);
         let is_opening = |c: &Self, n: Node| {
@@ -1378,7 +1428,8 @@ impl<'p> Checker<'p> {
         let value = self.symbol(property).value_declaration;
         value.is_some() && container != 0 && {
             let c = self.symbol(container).value_declaration;
-            c.is_some() && self.parent(value) == c
+            // The made up `children` declaration stands in the attributes themselves.
+            c.is_some() && (self.parent(value) == c || value == c && self.kind(c) == k::JSX_ATTRIBUTES)
         }
     }
 
@@ -4190,7 +4241,9 @@ impl<'p> Checker<'p> {
             k::ARRAY_LITERAL_EXPRESSION => {
                 return self.elaborate_array_literal(node, source, target, relation, chain, output);
             }
-            k::JSX_ATTRIBUTES => self.unported("elaborate JSX"),
+            k::JSX_ATTRIBUTES => {
+                return self.elaborate_jsx_components(node, source, target, relation, chain, output);
+            }
             k::ARROW_FUNCTION => {
                 return self.elaborate_arrow_function(node, source, target, relation, chain, output);
             }
@@ -4358,13 +4411,167 @@ impl<'p> Checker<'p> {
                     };
                     (
                         self.child(property, F::Initializer),
-                        computed.then_some(d::Type_of_computed_property_s_value_is_0_which_is_not_assignable_to_type_1),
+                        computed.then_some(Preformatted::Message(d::Type_of_computed_property_s_value_is_0_which_is_not_assignable_to_type_1)),
                     )
                 }
                 _ => (Node::NONE, None),
             };
-            let element = Element { error_node: name, inner, name_type, message };
+            let element = Element { error_node: name, inner, name_type, message, related: true, iterated: None };
             reported |= self.elaborate_element(element, source, target, target, relation, chain, output.as_deref_mut());
+        }
+        reported
+    }
+
+    fn elaborate_jsx_components(
+        &mut self,
+        node: Node,
+        source: TypeId,
+        target: TypeId,
+        relation: Relation,
+        chain: Option<&MessageChain>,
+        mut output: Option<&mut ErrorOutput>,
+    ) -> bool {
+        let mut reported = false;
+        for attribute in self.elements(node, F::Properties) {
+            if self.kind(attribute) == k::JSX_SPREAD_ATTRIBUTE {
+                continue;
+            }
+            let name = self.name(attribute);
+            let text = self.jsx_name_text(name);
+            if text.contains(&u16::from(b'-')) {
+                continue;
+            }
+            let atom = self.atoms.intern(&text);
+            let name_type = self.get_string_literal_type(atom);
+            let element = Element { error_node: name, inner: self.initializer(attribute), name_type, message: None, related: true, iterated: None };
+            reported |= self.elaborate_element(element, source, target, target, relation, chain, output.as_deref_mut());
+        }
+        let opening = self.parent(node);
+        let containing = self.parent(opening);
+        if self.kind(opening) != k::JSX_OPENING_ELEMENT || self.kind(containing) != k::JSX_ELEMENT {
+            return reported;
+        }
+        let property = self.jsx_children_property_name(node);
+        let children_name = property.unwrap_or_else(|| self.atom("children"));
+        let children_name_type = self.get_string_literal_type(children_name);
+        let children_target = self.get_indexed_access_type(target, children_name_type);
+        let children = self.jsx_semantic_children(containing);
+        if children.is_empty() {
+            return reported;
+        }
+        let iterable = self.get_global_type_or_zero("Iterable", 3);
+        let (array_like, other) = if iterable != 0 {
+            let any = self.intrinsics.any;
+            let any_iterable = self.create_iterable_type(any);
+            let array_like = self.filter_type(children_target, |c, t| c.is_type_assignable_to(t, any_iterable));
+            let other = self.filter_type(children_target, |c, t| !c.is_type_assignable_to(t, any_iterable));
+            (array_like, other)
+        } else {
+            let array_like = self.filter_type(children_target, |c, t| c.is_array_or_tuple_like_type(t));
+            let other = self.filter_type(children_target, |c, t| !c.is_array_or_tuple_like_type(t));
+            (array_like, other)
+        };
+        let never = self.intrinsics.never;
+        let many = children.len() > 1;
+        let relevant = if many { array_like } else { other };
+        if relevant != never {
+            if many {
+                let types = self.check_jsx_children(containing, 0);
+                let real = self.create_tuple_type(types, None, false, Vec::new());
+                reported |= self.elaborate_jsx_children(node, real, array_like, relation, chain, output);
+            } else {
+                let child = children[0];
+                if let Some(element) = self.jsx_child_element(node, child, children_name_type, children_target) {
+                    reported |=
+                        self.elaborate_element(element, source, target, target, relation, chain, output);
+                }
+            }
+            return reported;
+        }
+        let provided = self.get_indexed_access_type(source, children_name_type);
+        if !self.is_type_related_to(provided, children_target, relation) {
+            let tag = self.child(opening, F::TagName);
+            let name = self.atoms.get(children_name).to_vec();
+            let expected = self.type_to_string(children_target);
+            let message = if many {
+                d::This_JSX_tag_s_0_prop_expects_a_single_child_of_type_1_but_multiple_children_were_provided
+            } else {
+                d::This_JSX_tag_s_0_prop_expects_type_1_which_requires_multiple_children_but_only_a_single_child_was_provided
+            };
+            let diagnostic = self.diagnostic_for_node(tag, message, &[&name, &expected]);
+            if let Some(output) = output.as_deref_mut().filter(|o| o.skip_logging) {
+                output.errors.push(diagnostic);
+            } else {
+                self.add_diagnostic(diagnostic);
+            }
+            return true;
+        }
+        reported
+    }
+
+    /// `getElaborationElementForJsxChild`.
+    fn jsx_child_element(&mut self, attributes: Node, child: Node, name_type: TypeId, children_target: TypeId) -> Option<Element> {
+        match self.kind(child) {
+            k::JSX_EXPRESSION => {
+                Some(Element { error_node: child, inner: self.expression(child), name_type, message: None, related: true, iterated: None })
+            }
+            k::JSX_TEXT => {
+                let opening = self.parent(attributes);
+                let tag = self.child(opening, F::TagName);
+                let tag_name = self.text_of_node(tag);
+                let property = self.jsx_children_property_name(attributes);
+                let name = property.unwrap_or_else(|| self.atom("children"));
+                let name = self.atoms.get(name).to_vec();
+                let expected = self.type_to_string(children_target);
+                let message = MessageChain::new(
+                    d::_0_components_don_t_accept_text_as_child_elements_Text_in_JSX_has_the_type_string_but_the_expected_type_of_1_is_2,
+                    &[&tag_name, &name, &expected],
+                );
+                Some(Element { error_node: child, inner: Node::NONE, name_type, message: Some(Preformatted::Chain(message)), related: true, iterated: None })
+            }
+            _ => Some(Element { error_node: child, inner: child, name_type, message: None, related: true, iterated: None }),
+        }
+    }
+
+    /// The several children of an element against the array-like parts of the `children` type.
+    fn elaborate_jsx_children(
+        &mut self,
+        attributes: Node,
+        source: TypeId,
+        target: TypeId,
+        relation: Relation,
+        chain: Option<&MessageChain>,
+        mut output: Option<&mut ErrorOutput>,
+    ) -> bool {
+        let opening = self.parent(attributes);
+        let containing = self.parent(opening);
+        let property = self.jsx_children_property_name(attributes);
+        let children_name = property.unwrap_or_else(|| self.atom("children"));
+        let children_name_type = self.get_string_literal_type(children_name);
+        let tuple_parts = self.filter_type(target, |c, t| c.is_array_or_tuple_like_type(t));
+        let other = self.filter_type(target, |c, t| !c.is_array_or_tuple_like_type(t));
+        let iterated = if other != self.intrinsics.never {
+            self.get_iteration_type_of_iterable(13, IterationKind::Yield, other, Node::NONE)
+        } else {
+            None
+        };
+        let mut reported = false;
+        let mut skipped = 0;
+        // `generateJsxChildren` numbers the children, leaving out only blank text.
+        for (i, child) in self.elements(containing, F::Children).into_iter().enumerate() {
+            if self.kind(child) == k::JSX_TEXT
+                && self.tree(child).node(child.id).bits & rustaco_ts_syntax::ast::bits::ONLY_TRIVIA_WHITE_SPACES != 0
+            {
+                skipped += 1;
+                continue;
+            }
+            let name_type = self.get_number_literal_type((i - skipped) as f64);
+            // A text child's message is written for the `children` property as a whole.
+            let Some(element) = self.jsx_child_element(attributes, child, children_name_type, target) else {
+                continue;
+            };
+            let element = Element { name_type, related: false, iterated, ..element };
+            reported |= self.elaborate_element(element, source, tuple_parts, tuple_parts, relation, chain, output.as_deref_mut());
         }
         reported
     }
@@ -4420,7 +4627,7 @@ impl<'p> Checker<'p> {
             };
             let id = u::skip_outer_expressions(self.tree(element), element.id, kinds);
             let check_node = self.at(element, id);
-            let e = Element { error_node: check_node, inner: check_node, name_type, message: None };
+            let e = Element { error_node: check_node, inner: check_node, name_type, message: None, related: true, iterated: None };
             reported |= self.elaborate_element(e, source, target, target, relation, chain, output.as_deref_mut());
         }
         reported
@@ -4456,13 +4663,24 @@ impl<'p> Checker<'p> {
         chain: Option<&MessageChain>,
         mut output: Option<&mut ErrorOutput>,
     ) -> bool {
-        let Element { error_node, inner, name_type, message } = element;
-        let Some(mut target_type) = self.get_best_match_indexed_access_type(source, lookup_target, name_type) else {
-            return false;
+        let Element { error_node, inner, name_type, message, related: related_wanted, iterated } = element;
+        let (message, written) = match message {
+            Some(Preformatted::Message(message)) => (Some(message), None),
+            Some(Preformatted::Chain(chain)) => (None, Some(chain)),
+            None => (None, None),
         };
-        if self.flags(target_type) & tf::INDEXED_ACCESS != 0 {
-            return false;
-        }
+        let indexed = if lookup_target == self.intrinsics.never {
+            None
+        } else {
+            self.get_best_match_indexed_access_type(source, lookup_target, name_type)
+                .filter(|&t| self.flags(t) & tf::INDEXED_ACCESS == 0)
+        };
+        let mut target_type = match (iterated, indexed) {
+            (Some(a), Some(b)) => self.get_union_type(&[a, b]),
+            (Some(a), None) => a,
+            (None, Some(b)) => b,
+            (None, None) => return false,
+        };
         let Some(mut source_type) = self.get_indexed_access_type_or_undefined(source, name_type, access_flags::NONE) else {
             return false;
         };
@@ -4513,7 +4731,20 @@ impl<'p> Checker<'p> {
                 self.check_type_related_to(source_type, target_type, relation, error_node, message, chain, Some(&mut *out));
             }
         }
-        if out.errors.len() > before {
+        if let Some(written) = written {
+            // A written out message stands in place of the relation's own head.
+            if out.errors.len() > before {
+                if let Some(last) = out.errors.last_mut() {
+                    last.message = written.clone();
+                }
+                if logged {
+                    if let Some(last) = self.diagnostics.last_mut() {
+                        last.message = written;
+                    }
+                }
+            }
+        }
+        if out.errors.len() > before && related_wanted {
             let mut related = Vec::new();
             let usable = self.flags(name_type) & tf::STRING_OR_NUMBER_LITERAL_OR_UNIQUE != 0;
             let name = if usable { Some(self.get_property_name_from_type(name_type)) } else { None };
@@ -4573,7 +4804,17 @@ struct Element {
     error_node: Node,
     inner: Node,
     name_type: TypeId,
-    message: Option<Message>,
+    message: Option<Preformatted>,
+    /// Whether to point at the declaration the expected type comes from.
+    related: bool,
+    /// What an iterable part of the target yields, which every element may also be.
+    iterated: Option<TypeId>,
+}
+
+/// The head of an element's error: a message the relation fills in, or one already written out.
+enum Preformatted {
+    Message(Message),
+    Chain(MessageChain),
 }
 
 /// How a comparison in `compare_signatures_related` compares types.

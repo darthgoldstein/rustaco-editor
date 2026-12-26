@@ -963,10 +963,13 @@ impl<'p> Checker<'p> {
     }
 
     pub(crate) fn check_deferred_nodes(&mut self, context: Node) {
-        let Some(nodes) = self.deferred_nodes.remove(&context) else { return };
-        for node in nodes {
+        // Checking a deferred node can defer more, which are checked in turn.
+        let mut next = 0;
+        while let Some(&node) = self.deferred_nodes.get(&context).and_then(|nodes| nodes.get(next)) {
             self.check_deferred_node(node);
+            next += 1;
         }
+        self.deferred_nodes.remove(&context);
     }
 
     pub(crate) fn check_node_deferred(&mut self, node: Node) {

@@ -26,6 +26,7 @@ mod inference;
 mod intersections;
 mod iteration;
 mod imports;
+mod jsx;
 mod flow_refs;
 mod flow_types;
 mod grammar;
@@ -226,6 +227,9 @@ pub struct Checker<'p> {
     /// The contextual types pushed while checking, with whether each was only a cache.
     pub(crate) contextual_types: Vec<(Node, Option<TypeId>, bool)>,
     pub(crate) discriminated_contextual_types: HashMap<(Node, TypeId), TypeId>,
+    /// The `JSX` container of each file's automatic runtime, and its fragment type.
+    pub(crate) jsx_implicit_imports: HashMap<u32, SymbolId>,
+    pub(crate) jsx_fragment_types: HashMap<u32, TypeId>,
     /// The destructuring patterns types were made from (`type.pattern`).
     pub(crate) binding_pattern_types: HashMap<TypeId, Node>,
     pub(crate) widening_contexts: Vec<widening::WideningContext>,
@@ -268,6 +272,9 @@ pub(crate) struct NodeLinks {
     pub is_visible: Option<bool>,
     pub has_reported_statement_in_ambient_context: bool,
     pub skip_direct_inference: bool,
+    /// How an intrinsic element's name resolved, and its attributes type.
+    pub jsx_flags: u8,
+    pub jsx_attributes_type: Option<TypeId>,
 }
 
 impl<'p> Checker<'p> {
@@ -366,6 +373,8 @@ impl<'p> Checker<'p> {
             flow: Default::default(),
             contextual_types: Vec::new(),
             discriminated_contextual_types: HashMap::new(),
+            jsx_implicit_imports: HashMap::new(),
+            jsx_fragment_types: HashMap::new(),
             binding_pattern_types: HashMap::new(),
             widening_contexts: Vec::new(),
             generic_index_types: HashMap::new(),

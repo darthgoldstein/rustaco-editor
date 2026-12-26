@@ -415,7 +415,13 @@ impl<'p> Checker<'p> {
                 self.is_context_sensitive(expression)
             }
             k::JSX_ATTRIBUTES => {
-                self.unported("context sensitivity of JSX attributes");
+                self.elements(node, F::Properties).into_iter().any(|p| self.is_context_sensitive(p)) || {
+                    let opening = self.parent(node);
+                    self.kind(opening) == k::JSX_OPENING_ELEMENT && {
+                        let element = self.parent(opening);
+                        self.elements(element, F::Children).into_iter().any(|c| self.is_context_sensitive(c))
+                    }
+                }
             }
             k::JSX_ATTRIBUTE => {
                 let initializer = self.initializer(node);

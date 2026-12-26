@@ -364,7 +364,7 @@ impl<'p> Checker<'p> {
         result
     }
 
-    fn create_iterable_type(&mut self, iterated: TypeId) -> TypeId {
+    pub(crate) fn create_iterable_type(&mut self, iterated: TypeId) -> TypeId {
         let mut iterable = self.get_global_type_or_zero("Iterable", 3);
         if iterable == 0 {
             iterable = self.get_global_type("Iterable", 3, true);

@@ -155,7 +155,9 @@ impl<'p> Checker<'p> {
                     && kind != k::SHORTHAND_PROPERTY_ASSIGNMENT
                     && self.is_context_sensitive(declaration)
                 {
-                    self.unported("intra-expression inference sites");
+                    let context = self.get_inference_context(node);
+                    let site = if kind == k::PROPERTY_ASSIGNMENT { self.initializer(declaration) } else { declaration };
+                    self.add_intra_expression_inference_site(context, site, t);
                 }
             } else if kind == k::SPREAD_ASSIGNMENT {
                 if self.program.options.emit_script_target() < 2 {
@@ -494,7 +496,8 @@ impl<'p> Checker<'p> {
                     && mode & check_mode::SKIP_CONTEXT_SENSITIVE == 0
                     && self.is_context_sensitive(e)
                 {
-                    self.unported("intra-expression inference sites");
+                    let context = self.get_inference_context(node);
+                    self.add_intra_expression_inference_site(context, e, t);
                 }
             }
         }
@@ -663,7 +666,7 @@ impl<'p> Checker<'p> {
         self.get_check_flags(symbol) & cf::LATE
     }
 
-    fn check_spread_prop_overrides(&mut self, t: TypeId, props: TableId, spread: Node) {
+    pub(crate) fn check_spread_prop_overrides(&mut self, t: TypeId, props: TableId, spread: Node) {
         for &right in self.get_properties_of_type(t).iter() {
             if self.symbol(right).flags & sf::OPTIONAL == 0 {
                 let name = self.symbol(right).name;

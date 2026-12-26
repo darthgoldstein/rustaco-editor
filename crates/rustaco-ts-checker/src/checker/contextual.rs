@@ -22,6 +22,16 @@ pub(crate) mod context_flags {
     pub const SKIP_BINDING_PATTERNS: u32 = 8;
 }
 
+/// The value a property is discriminated by.
+#[derive(Clone, Copy)]
+pub(crate) enum Discriminator {
+    Value(Node),
+    /// An attribute without an initializer.
+    True,
+    /// An optional discriminant the literal leaves out.
+    Missing,
+}
+
 impl<'p> Checker<'p> {
     pub(crate) fn push_contextual_type(&mut self, node: Node, t: TypeId, is_cache: bool) {
         self.push_contextual_type_opt(node, Some(t), is_cache);
@@ -40,7 +50,7 @@ impl<'p> Checker<'p> {
         self.contextual_types.pop();
     }
 
-    fn find_contextual_node(&self, node: Node, include_caches: bool) -> Option<usize> {
+    pub(crate) fn find_contextual_node(&self, node: Node, include_caches: bool) -> Option<usize> {
         self.contextual_types.iter().rposition(|&(n, _, cache)| n == node && (include_caches || !cache))
     }
 
@@ -128,9 +138,9 @@ impl<'p> Checker<'p> {
                 Some(self.get_type_from_type_node(type_node))
             }
             k::EXPORT_ASSIGNMENT => self.try_get_type_from_effective_type_node(parent),
-            k::JSX_EXPRESSION | k::JSX_ATTRIBUTE | k::JSX_SPREAD_ATTRIBUTE | k::JSX_OPENING_ELEMENT | k::JSX_SELF_CLOSING_ELEMENT => {
-                self.unported("contextual types in JSX")
-            }
+            k::JSX_EXPRESSION => self.contextual_type_for_jsx_expression(parent, flags),
+            k::JSX_ATTRIBUTE | k::JSX_SPREAD_ATTRIBUTE => self.contextual_type_for_jsx_attribute(parent, flags),
+            k::JSX_OPENING_ELEMENT | k::JSX_SELF_CLOSING_ELEMENT => self.contextual_jsx_attributes_type(parent, flags),
             k::IMPORT_ATTRIBUTE => self.unported("contextual type of an import attribute"),
             _ => None,
         }
@@ -629,12 +639,12 @@ impl<'p> Checker<'p> {
             return Some(self.discriminate_contextual_type_by_object_members(node, apparent));
         }
         if self.flags(apparent) & tf::UNION != 0 && self.kind(node) == k::JSX_ATTRIBUTES {
-            self.unported("discriminating JSX attributes");
+            return Some(self.discriminate_contextual_type_by_jsx_attributes(node, apparent));
         }
         Some(apparent)
     }
 
-    fn is_possibly_discriminant_value(&self, node: Node) -> bool {
+    pub(crate) fn is_possibly_discriminant_value(&self, node: Node) -> bool {
         match self.kind(node) {
             k::STRING_LITERAL
             | k::NUMERIC_LITERAL
@@ -715,11 +725,21 @@ impl<'p> Checker<'p> {
                 }
             }
         }
+        let all = discriminators
+            .into_iter()
+            .map(|(n, a)| (Discriminator::Value(n), a))
+            .chain(missing.into_iter().map(|a| (Discriminator::Missing, a)))
+            .collect();
+        let result = self.discriminate_by_values(contextual, all);
+        self.discriminated_contextual_types.insert((node, contextual), result);
+        result
+    }
+
+    /// `discriminateTypeByDiscriminableItems` with the values a literal writes.
+    pub(crate) fn discriminate_by_values(&mut self, contextual: TypeId, all: Vec<(Discriminator, Atom)>) -> TypeId {
         let types = self.types_of(contextual);
         // 1 keeps a constituent, 0 drops it, 2 is undecided.
         let mut include: Vec<u8> = types.iter().map(|&t| u8::from(self.flags(t) & tf::PRIMITIVE == 0)).collect();
-        let all: Vec<(Option<Node>, Atom)> =
-            discriminators.into_iter().map(|(n, a)| (Some(n), a)).chain(missing.into_iter().map(|a| (None, a))).collect();
         for (value, name) in all {
             let mut matched = false;
             for i in 0..types.len() {
@@ -728,8 +748,9 @@ impl<'p> Checker<'p> {
                 }
                 if let Some(target_type) = self.get_type_of_property_or_index_signature_of_type(types[i], name) {
                     let t = match value {
-                        Some(value) => self.get_context_free_type_of_expression(value),
-                        None => self.intrinsics.undefined,
+                        Discriminator::Value(value) => self.get_context_free_type_of_expression(value),
+                        Discriminator::True => self.intrinsics.true_,
+                        Discriminator::Missing => self.intrinsics.undefined,
                     };
                     if self.some_type(t, |c, t| c.is_type_assignable_to(t, target_type)) {
                         matched = true;
@@ -744,7 +765,7 @@ impl<'p> Checker<'p> {
                 }
             }
         }
-        let result = if include.contains(&0) {
+        if include.contains(&0) {
             let kept: Vec<TypeId> = types.iter().zip(&include).filter(|(_, &f)| f != 0).map(|(&t, _)| t).collect();
             let filtered = self.get_union_type_ex(&kept, crate::generated::flags::union_reduction::NONE, 0, None, 0);
             if self.flags(filtered) & tf::NEVER != 0 {
@@ -754,9 +775,7 @@ impl<'p> Checker<'p> {
             }
         } else {
             contextual
-        };
-        self.discriminated_contextual_types.insert((node, contextual), result);
-        result
+        }
     }
 
     pub(crate) fn instantiate_contextual_type(&mut self, contextual: Option<TypeId>, node: Node, flags: u32) -> Option<TypeId> {

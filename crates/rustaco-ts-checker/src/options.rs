@@ -58,6 +58,9 @@ pub struct CompilerOptions {
     pub erasable_syntax_only: bool,
     pub import_helpers: bool,
     pub jsx_import_source: Option<String>,
+    pub jsx_factory: Option<String>,
+    pub jsx_fragment_factory: Option<String>,
+    pub react_namespace: Option<String>,
 }
 
 pub const TARGET_ES3: u32 = 0;

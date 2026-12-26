@@ -219,7 +219,7 @@ impl<'p> Checker<'p> {
         Some(result)
     }
 
-    fn get_union_signatures(&mut self, lists: &[Vec<SignatureId>]) -> Vec<SignatureId> {
+    pub(crate) fn get_union_signatures(&mut self, lists: &[Vec<SignatureId>]) -> Vec<SignatureId> {
         let mut result: Option<Vec<SignatureId>> = None;
         let mut index_with_length_over_one: Option<isize> = None;
         for (i, list) in lists.iter().enumerate() {

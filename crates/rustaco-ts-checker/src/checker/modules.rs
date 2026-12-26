@@ -34,7 +34,7 @@ impl<'p> Checker<'p> {
         self.resolve_external_module(location, &reference, message, error_node)
     }
 
-    fn resolve_external_module(&mut self, location: Node, reference: &[u16], not_found: rustaco_ts_syntax::diagnostic::Message, error_node: Node) -> SymbolId {
+    pub(crate) fn resolve_external_module(&mut self, location: Node, reference: &[u16], not_found: rustaco_ts_syntax::diagnostic::Message, error_node: Node) -> SymbolId {
         let text = String::from_utf16_lossy(reference);
         if error_node.is_some() && text.starts_with("@types/") {
             let trimmed = utf16(&text["@types/".len()..]);
