@@ -1396,7 +1396,7 @@ impl<'p> Checker<'p> {
             || self.is_function_like_declaration(node) && self.check_grammar_for_use_strict_simple_parameter_list(node)
     }
 
-    fn is_function_like_declaration(&self, node: Node) -> bool {
+    pub(crate) fn is_function_like_declaration(&self, node: Node) -> bool {
         u::is_function_like_declaration_kind(self.kind(node))
     }
 
@@ -1645,6 +1645,21 @@ impl<'p> Checker<'p> {
             self.check_source_element(argument);
         }
         self.check_type_reference_or_import(node);
+        if self.kind(node) == k::TYPE_REFERENCE {
+            self.check_deprecated_type_reference(node);
+        }
+    }
+
+    fn check_deprecated_type_reference(&mut self, node: Node) {
+        let Some(symbol) = self.node_links(node).resolved_symbol.filter(|&s| s != 0) else {
+            return;
+        };
+        let declarations = self.symbol(symbol).declarations.clone();
+        if declarations.iter().any(|&d| self.is_type_declaration(d) && self.is_deprecated_declaration(d)) {
+            let at = self.deprecated_suggestion_node(node);
+            let name = self.atoms.get(self.symbol(symbol).name).to_vec();
+            self.add_deprecated_suggestion(at, &declarations, &name);
+        }
     }
 
     pub(crate) fn check_type_reference_or_import(&mut self, node: Node) {

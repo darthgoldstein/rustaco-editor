@@ -220,7 +220,7 @@ impl<'p> Checker<'p> {
         self.at(node, id)
     }
 
-    fn is_export_equals(&self, node: Node) -> bool {
+    pub(crate) fn is_export_equals(&self, node: Node) -> bool {
         self.tree(node).node(node.id).bits & rustaco_ts_syntax::ast::bits::EXPORT_EQUALS != 0
     }
 

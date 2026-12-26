@@ -145,9 +145,10 @@ impl<'p> Checker<'p> {
     }
 
     pub(crate) fn error_or_suggestion(&mut self, is_error: bool, location: Node, message: Message, args: &[&[u16]]) {
-        // Suggestions are not among the semantic diagnostics.
         if is_error {
             self.error(location, message, args);
+        } else {
+            self.suggestion(location, message, args);
         }
     }
 

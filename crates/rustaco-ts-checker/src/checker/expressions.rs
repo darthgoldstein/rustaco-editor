@@ -297,7 +297,11 @@ impl<'p> Checker<'p> {
         if string_to_number(self.text_u16(node)) <= 9007199254740991.0 {
             return;
         }
-        // A suggestion, which the semantic diagnostics do not include.
+        self.suggestion(
+            node,
+            d::Numeric_literals_with_absolute_values_equal_to_2_53_or_greater_are_too_large_to_be_represented_accurately_as_integers,
+            &[],
+        );
     }
 
     fn check_grammar_big_int_literal(&mut self, node: Node) {
@@ -332,6 +336,7 @@ impl<'p> Checker<'p> {
             self.check_external_emit_helpers(node);
         }
         let signature = self.get_resolved_signature(node);
+        self.check_deprecated_signature(signature, node);
         self.get_return_type_of_signature(signature)
     }
 
@@ -417,6 +422,9 @@ impl<'p> Checker<'p> {
             return self.get_type_of_symbol(symbol);
         }
         let local = self.get_export_symbol_of_value_symbol_if_exported(symbol);
+        let target = self.resolve_alias_with_deprecation_check(local, node);
+        let written = self.text_u16(node).to_vec();
+        self.check_deprecated_mention(target, node, node, &written);
         let mut declaration = self.symbol(local).value_declaration;
         let immediate = declaration;
         if declaration.is_some() && self.kind(declaration) == k::BINDING_ELEMENT {
@@ -1028,8 +1036,15 @@ impl<'p> Checker<'p> {
                 let text = self.declaration_name_to_string(right);
                 self.error(right, d::Property_0_comes_from_an_index_signature_so_it_must_be_accessed_with_0, &[&text]);
             }
+            if info.declaration.is_some() && self.is_deprecated_declaration(info.declaration) {
+                let text = self.text_u16(right).to_vec();
+                self.add_deprecated_suggestion(right, &[info.declaration], &text);
+            }
             property_type = value_type;
         } else {
+            let target = self.resolve_alias_with_deprecation_check(property, right);
+            let text = self.text_u16(right).to_vec();
+            self.check_deprecated_mention(target, node, right, &text);
             self.check_property_not_used_before_declaration(property, node, right);
             self.mark_property_as_referenced(property, node, left, parent_symbol);
             self.node_links_mut(node).resolved_symbol = Some(property);

@@ -49,6 +49,7 @@ impl<'p> Checker<'p> {
         if signature == self.resolving_signature {
             return self.intrinsics.silent_never;
         }
+        self.check_deprecated_signature(signature, node);
         let expression = self.expression(node);
         if self.kind(expression) == k::SUPER_KEYWORD {
             return self.intrinsics.void;

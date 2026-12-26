@@ -1,6 +1,7 @@
 //! The checker's diagnostics: like the parser's, with a file, message chains and tags.
 
 use rustaco_ts_syntax::diagnostic::{format_message, Message};
+use rustaco_ts_syntax::diagnostics::{REPORTS_DEPRECATED, REPORTS_UNNECESSARY};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MessageChain {
@@ -47,7 +48,9 @@ pub struct Diagnostic {
 
 impl Diagnostic {
     pub fn new(file: Option<usize>, start: u32, length: u32, message: MessageChain) -> Self {
-        Diagnostic { file, start, length, message, related: Vec::new(), reports_unnecessary: false, reports_deprecated: false, detached: false }
+        let reports_unnecessary = REPORTS_UNNECESSARY.contains(&message.code);
+        let reports_deprecated = REPORTS_DEPRECATED.contains(&message.code);
+        Diagnostic { file, start, length, message, related: Vec::new(), reports_unnecessary, reports_deprecated, detached: false }
     }
 
     pub fn code(&self) -> u32 {

@@ -59,10 +59,11 @@ function service(ts, c) {
   });
 }
 
-// `[code, category, start, length, message, related, file]`.
+// `[code, category, start, length, message, related, file, unnecessary, deprecated]`.
 function diagnostic(ts, d) {
   return [d.code, d.category, d.start ?? null, d.length ?? null, ts.flattenDiagnosticMessageText(d.messageText, '\n'),
-    (d.relatedInformation ?? []).map((r) => diagnostic(ts, r)), d.file?.fileName ?? null];
+    (d.relatedInformation ?? []).map((r) => diagnostic(ts, r)), d.file?.fileName ?? null,
+    d.reportsUnnecessary ? 1 : 0, d.reportsDeprecated ? 1 : 0];
 }
 
 const FEATURES = {
@@ -71,6 +72,13 @@ const FEATURES = {
     expected: (ts, c) => {
       const s = service(ts, c);
       return JSON.stringify(c.files.map(([name]) => s.getSemanticDiagnostics(name).map((d) => diagnostic(ts, d))));
+    },
+  },
+  suggestions: {
+    cases: () => [...cases(), ...require('./ts-check-snippets.cjs')(), ...require('./ts-check-stress.cjs')()],
+    expected: (ts, c) => {
+      const s = service(ts, c);
+      return JSON.stringify(c.files.map(([name]) => s.getSuggestionDiagnostics(name).map((d) => diagnostic(ts, d))));
     },
   },
   files: {

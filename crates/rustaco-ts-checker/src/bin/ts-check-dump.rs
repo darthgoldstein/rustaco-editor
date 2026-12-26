@@ -128,7 +128,8 @@ fn json_string(units: &[u16], out: &mut String) {
     out.push('"');
 }
 
-/// `[code, category, start, length, message, related, file]`, as the runner writes TypeScript's.
+/// `[code, category, start, length, message, related, file, unnecessary, deprecated]`, as the
+/// runner writes TypeScript's.
 fn diagnostic(program: &Program, d: &Diagnostic, out: &mut String) {
     let (start, length) = match d.file {
         Some(_) => (d.start.to_string(), d.length.to_string()),
@@ -148,11 +149,12 @@ fn diagnostic(program: &Program, d: &Diagnostic, out: &mut String) {
         Some(f) => json_string(&program.files[f].file_name.encode_utf16().collect::<Vec<_>>(), out),
         None => out.push_str("null"),
     }
-    out.push(']');
+    // The tags the editor fades or strikes a marker through for.
+    out.push_str(&format!(",{},{}]", u8::from(d.reports_unnecessary), u8::from(d.reports_deprecated)));
 }
 
-/// The semantic diagnostics of each root file.
-fn diagnostics(program: &Program, roots: &[String]) -> String {
+/// The semantic or suggestion diagnostics of each root file.
+fn diagnostics(program: &Program, roots: &[String], suggestions: bool) -> String {
     let mut out = String::from("[");
     for (i, root) in roots.iter().enumerate() {
         if i > 0 {
@@ -161,7 +163,12 @@ fn diagnostics(program: &Program, roots: &[String]) -> String {
         out.push('[');
         if let Some(file) = program.file_index(root) {
             let mut checker = Checker::new(program);
-            for (j, d) in checker.semantic_diagnostics(file).iter().enumerate() {
+            let list = if suggestions {
+                checker.suggestion_diagnostics_of(file)
+            } else {
+                checker.semantic_diagnostics(file)
+            };
+            for (j, d) in list.iter().enumerate() {
                 if j > 0 {
                     out.push(',');
                 }
@@ -193,7 +200,8 @@ fn main() {
         let result = match feature {
             "files" => program.files.iter().map(|f| f.file_name.as_str()).collect::<Vec<_>>().join(" "),
             "globals" => globals(&Checker::new(&program)),
-            "diagnostics" => diagnostics(&program, &root_names),
+            "diagnostics" => diagnostics(&program, &root_names, false),
+            "suggestions" => diagnostics(&program, &root_names, true),
             other => panic!("unknown feature {other}"),
         };
         writeln!(out, "{result}").expect("write");

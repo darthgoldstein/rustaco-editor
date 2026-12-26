@@ -2124,3 +2124,7 @@ pub const Default_imports_are_not_allowed_in_a_deferred_import: Message = Messag
 pub const Named_imports_are_not_allowed_in_a_deferred_import: Message = Message { code: 18059, category: 1, text: "Named imports are not allowed in a deferred import." };
 pub const Deferred_imports_are_only_supported_when_the_module_flag_is_set_to_esnext_or_preserve: Message = Message { code: 18060, category: 1, text: "Deferred imports are only supported when the '--module' flag is set to 'esnext' or 'preserve'." };
 pub const _0_is_not_a_valid_meta_property_for_keyword_import_Did_you_mean_meta_or_defer: Message = Message { code: 18061, category: 1, text: "'{0}' is not a valid meta-property for keyword 'import'. Did you mean 'meta' or 'defer'?" };
+
+pub const REPORTS_UNNECESSARY: [u32; 9] = [2695, 6133, 6138, 6192, 6196, 6198, 6199, 7027, 7028];
+
+pub const REPORTS_DEPRECATED: [u32; 3] = [1540, 6385, 6387];

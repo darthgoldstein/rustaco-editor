@@ -373,6 +373,23 @@ impl<'p> Checker<'p> {
             }
             let property = self.get_property_of_type(object, name);
             if property != 0 {
+                if flags & access::REPORT_DEPRECATED != 0
+                    && node.is_some()
+                    && !self.symbol(property).declarations.is_empty()
+                    && self.is_deprecated_symbol(property)
+                    && self.is_uncalled_function_reference(node, property)
+                {
+                    let at = if expression.is_some() {
+                        self.child(expression, F::ArgumentExpression)
+                    } else if self.kind(node) == k::INDEXED_ACCESS_TYPE {
+                        self.child(node, F::IndexType)
+                    } else {
+                        node
+                    };
+                    let declarations = self.symbol(property).declarations.clone();
+                    let text = self.atoms.get(name).to_vec();
+                    self.add_deprecated_suggestion(at, &declarations, &text);
+                }
                 if expression.is_some() {
                     let left = self.expression(expression);
                     let object_symbol = self.ty(object).symbol;

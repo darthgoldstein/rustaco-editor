@@ -38,6 +38,7 @@ impl<'p> Checker<'p> {
     fn check_decorator(&mut self, node: Node) {
         self.check_grammar_decorator(node);
         let signature = self.get_resolved_signature(node);
+        self.check_deprecated_signature(signature, node);
         let return_type = self.get_return_type_of_signature(signature);
         if self.flags(return_type) & tf::ANY != 0 {
             return;

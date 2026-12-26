@@ -1100,6 +1100,19 @@ impl<'p> Checker<'p> {
                     if let Some(all) = all {
                         self.table_set(all, name, symbol);
                     }
+                    if let Some(contextual) = contextual {
+                        let property = self.get_property_of_type(contextual, name);
+                        let written = self.name(attribute);
+                        if property != 0
+                            && !self.symbol(property).declarations.is_empty()
+                            && self.is_deprecated_symbol(property)
+                            && self.kind(written) == k::IDENTIFIER
+                        {
+                            let declarations = self.symbol(property).declarations.clone();
+                            let text = self.text_u16(written).to_vec();
+                            self.add_deprecated_suggestion(written, &declarations, &text);
+                        }
+                    }
                     let attribute_name = self.name(attribute);
                     let text = self.jsx_name_text(attribute_name);
                     if children_name.is_some_and(|c| self.atoms.get(c) == &text[..]) {

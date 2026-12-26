@@ -193,6 +193,15 @@ impl<'p> Checker<'p> {
         target
     }
 
+    /// The symbol an alias names, which may be another alias.
+    pub(crate) fn get_immediate_aliased_symbol(&mut self, symbol: SymbolId) -> SymbolId {
+        let declaration = self.get_declaration_of_alias_symbol(symbol);
+        if declaration.is_none() {
+            return 0;
+        }
+        self.get_target_of_alias_declaration(declaration, true)
+    }
+
     fn get_target_of_alias_declaration_worker(&mut self, node: Node, dont_resolve_alias: bool) -> SymbolId {
         match self.kind(node) {
             k::IMPORT_EQUALS_DECLARATION | k::VARIABLE_DECLARATION => self.get_target_of_import_equals_declaration(node, dont_resolve_alias),
@@ -887,6 +896,16 @@ impl<'p> Checker<'p> {
         }
         if self.kind(name) == k::IDENTIFIER {
             self.check_collisions_for_declaration_name(node, name);
+            if self.node_flags(node) & (node_flags::NAMESPACE | node_flags::GLOBAL_AUGMENTATION) == 0 {
+                // At the `module` keyword, after the modifiers.
+                let after = self.elements(node, F::Modifiers).last().map_or(self.pos(node), |&m| self.end(m));
+                let start = rustaco_ts_syntax::chars::skip_trivia(self.source(node), after as usize) as u32;
+                let chain = crate::diagnostics::MessageChain::new(
+                    d::A_namespace_declaration_should_not_be_declared_using_the_module_keyword_Please_use_the_namespace_keyword_instead,
+                    &[],
+                );
+                self.add_suggestion(crate::diagnostics::Diagnostic::new(Some(node.file as usize), start, 6, chain));
+            }
         }
         self.check_exports_on_merged_declarations(node);
         let symbol = self.get_symbol_of_declaration(node);
@@ -1104,6 +1123,17 @@ impl<'p> Checker<'p> {
         }
         if self.program.options.emit_module_kind() == 200 && self.kind(node) != k::IMPORT_EQUALS_DECLARATION {
             self.unported("preserve module kind alias checks");
+        }
+        if self.kind(node) == k::IMPORT_SPECIFIER {
+            let aliased = self.get_symbol_of_declaration(node);
+            let found = self.resolve_alias_with_deprecation_check(aliased, node);
+            if self.is_deprecated_symbol(found) {
+                let declarations = self.symbol(found).declarations.clone();
+                if !declarations.is_empty() {
+                    let name = self.atoms.get(self.symbol(found).name).to_vec();
+                    self.add_deprecated_suggestion(node, &declarations, &name);
+                }
+            }
         }
     }
 

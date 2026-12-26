@@ -52,6 +52,7 @@ mod this;
 mod tuples;
 mod type_nodes;
 mod union_members;
+mod suggestions;
 mod unused;
 mod widening;
 mod types;
@@ -166,6 +167,8 @@ pub struct Checker<'p> {
     /// Flow nodes made while checking; their ids start at `flow_types::SYNTHETIC_FLOW`.
     pub(crate) synthetic_flows: Vec<rustaco_ts_binder::FlowNode>,
     pub(crate) synthetic_accesses: Vec<SyntheticAccess>,
+    pub(crate) suggestion_diagnostics: Vec<Diagnostic>,
+    pub(crate) nested_convertible_functions: HashSet<Node>,
     /// The parameter whose variance annotation is being checked, which names the marker types.
     pub(crate) variance_type_parameter: TypeId,
     /// `simplifiedForReading` and `simplifiedForWriting`, by (type, writing).
@@ -330,6 +333,8 @@ impl<'p> Checker<'p> {
             iteration_types_cache: HashMap::new(),
             synthetic_flows: Vec::new(),
             synthetic_accesses: Vec::new(),
+            suggestion_diagnostics: Vec::new(),
+            nested_convertible_functions: Default::default(),
             variance_type_parameter: 0,
             simplified_types: HashMap::new(),
             instantiation_expression_types: HashMap::new(),

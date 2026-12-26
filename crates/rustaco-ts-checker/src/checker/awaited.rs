@@ -335,13 +335,16 @@ impl<'p> Checker<'p> {
         self.check_await_grammar(node);
         let expression = self.expression(node);
         let operand = self.check_expression(expression, 0);
-        // TypeScript suggests removing an `await` with no effect; suggestions are not collected yet.
-        self.check_awaited_type(
+        let awaited = self.check_awaited_type(
             operand,
             true,
             node,
             d::Type_of_await_operand_must_either_be_a_valid_promise_or_must_not_contain_a_callable_then_member,
-        )
+        );
+        if awaited == operand && !self.is_error_type(awaited) && self.flags(operand) & tf::ANY_OR_UNKNOWN == 0 {
+            self.suggestion(node, d::await_has_no_effect_on_the_type_of_this_expression, &[]);
+        }
+        awaited
     }
 
     pub(crate) fn check_await_grammar(&mut self, node: Node) -> bool {

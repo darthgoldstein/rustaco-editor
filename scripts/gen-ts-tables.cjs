@@ -31,6 +31,11 @@ async function main() {
   for (const [name, message] of Object.entries(ts.Diagnostics)) {
     out += `pub const ${name}: Message = Message { code: ${message.code}, category: ${message.category}, text: ${escape(message.message)} };\n`;
   }
+  // The codes whose diagnostics the editor fades out or strikes through.
+  for (const [constant, tag] of [['REPORTS_UNNECESSARY', 'reportsUnnecessary'], ['REPORTS_DEPRECATED', 'reportsDeprecated']]) {
+    const codes = Object.values(ts.Diagnostics).filter((m) => m[tag]).map((m) => m.code);
+    out += `\npub const ${constant}: [u32; ${codes.length}] = [${codes.join(', ')}];\n`;
+  }
   fs.writeFileSync(path.join(OUT, 'diagnostics.rs'), out);
 
   out = HEAD;
