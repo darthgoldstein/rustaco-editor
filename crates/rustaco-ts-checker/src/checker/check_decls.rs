@@ -1862,24 +1862,6 @@ impl<'p> Checker<'p> {
         self.register_for_unused_identifiers_check(node);
     }
 
-    pub(crate) fn check_mapped_type(&mut self, node: Node) {
-        if let Some(&first) = self.members_of(node).first() {
-            self.grammar_error_on_node(first, d::A_mapped_type_may_not_declare_properties_or_methods, &[]);
-        }
-        let type_parameter = self.child(node, F::TypeParameter);
-        self.check_source_element(type_parameter);
-        let name_type = self.child(node, F::NameType);
-        self.check_source_element(name_type);
-        let type_node = self.type_node(node);
-        self.check_source_element(type_node);
-        if type_node.is_none() {
-            let any = self.intrinsics.any;
-            self.report_implicit_any(node, any, None);
-        }
-        self.get_type_from_type_node(node);
-        self.unported("mapped type constraints");
-    }
-
     pub(crate) fn check_enum_member(&mut self, node: Node) {
         if self.kind(self.name(node)) == k::PRIVATE_IDENTIFIER {
             self.error(node, d::An_enum_member_cannot_be_named_with_a_private_identifier, &[]);

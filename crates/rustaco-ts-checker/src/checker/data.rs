@@ -88,6 +88,8 @@ pub struct SymbolLinks {
     pub constraint_type: Option<TypeId>,
     pub property_type: Option<TypeId>,
     pub key_type: Option<TypeId>,
+    /// The mapped type that a mapped property belongs to.
+    pub mapped_type: TypeId,
     pub left_spread: SymbolId,
     pub right_spread: SymbolId,
     pub syntheticness: Option<bool>,

@@ -896,7 +896,7 @@ impl<'p> Checker<'p> {
             } else if object_flags_ & of::ANONYMOUS != 0 {
                 self.resolve_anonymous_type_members(t);
             } else if object_flags_ & of::MAPPED != 0 {
-                self.unported("resolveMappedTypeMembers");
+                self.resolve_mapped_type_members(t);
             } else {
                 self.unported("resolveStructuredTypeMembers of an unhandled object type");
             }
@@ -1371,7 +1371,7 @@ impl<'p> Checker<'p> {
         let object_flags_ = self.object_flags(base);
         let flags = self.flags(base);
         if object_flags_ & of::MAPPED != 0 {
-            self.unported("getApparentTypeOfMappedType")
+            self.get_apparent_type_of_mapped_type(base)
         } else if object_flags_ & of::REFERENCE != 0 && base != t {
             self.get_type_with_this_argument(base, t, false)
         } else if flags & tf::INTERSECTION != 0 {

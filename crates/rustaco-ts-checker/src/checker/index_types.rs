@@ -53,7 +53,7 @@ impl<'p> Checker<'p> {
             return self.get_union_type(&parts);
         }
         if self.object_flags(t) & of::MAPPED != 0 {
-            self.unported("keyof a mapped type");
+            return self.get_index_type_for_mapped_type(t, flags);
         }
         if t == self.intrinsics.wildcard {
             return t;
@@ -74,8 +74,11 @@ impl<'p> Checker<'p> {
         if type_flags & tf::INSTANTIABLE_NON_PRIMITIVE != 0 || self.is_generic_tuple_type(t) {
             return true;
         }
-        if self.is_generic_mapped_type(t) {
-            self.unported("keyof a generic mapped type");
+        if self.is_generic_mapped_type(t)
+            && (!self.has_distributive_name_type(t)
+                || self.get_mapped_type_name_type_kind(t) == super::mapped::NAME_TYPE_REMAPPING)
+        {
+            return true;
         }
         if type_flags & tf::UNION != 0 && flags & 4 == 0 && self.is_generic_reducible_type(t) {
             return true;
@@ -110,7 +113,7 @@ impl<'p> Checker<'p> {
         self.get_reduced_type(filled) != filled
     }
 
-    fn get_index_type_for_generic_type(&mut self, t: TypeId, flags: u32) -> TypeId {
+    pub(crate) fn get_index_type_for_generic_type(&mut self, t: TypeId, flags: u32) -> TypeId {
         let strings_only = flags & index_flags::STRINGS_ONLY != 0;
         let cached = match &self.ty(t).data {
             TypeData::Union(u) => if strings_only { u.resolved_string_index_type } else { u.resolved_index_type },

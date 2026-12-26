@@ -642,9 +642,6 @@ impl<'p> Checker<'p> {
         t
     }
 
-    fn get_type_of_mapped_symbol(&mut self, _symbol: SymbolId) -> TypeId {
-        self.unported("getTypeOfMappedSymbol")
-    }
 
     fn get_type_of_reverse_mapped_symbol(&mut self, _symbol: SymbolId) -> TypeId {
         self.unported("getTypeOfReverseMappedSymbol")

@@ -50,6 +50,10 @@ impl<'p> Checker<'p> {
         self.conditional(t).check_type
     }
 
+    pub(crate) fn conditional_mapper(&self, t: TypeId) -> MapperId {
+        self.conditional(t).mapper
+    }
+
     pub(crate) fn conditional_extends_type(&self, t: TypeId) -> TypeId {
         self.conditional(t).extends_type
     }

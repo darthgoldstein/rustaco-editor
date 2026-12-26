@@ -556,7 +556,7 @@ impl<'p> Checker<'p> {
         }
     }
 
-    fn append_index_info(&mut self, infos: &mut Vec<IndexInfoId>, new: IndexInfoId, union: bool) {
+    pub(crate) fn append_index_info(&mut self, infos: &mut Vec<IndexInfoId>, new: IndexInfoId, union: bool) {
         let new_info = self.index_infos[new as usize].clone();
         for i in 0..infos.len() {
             let info = self.index_infos[infos[i] as usize].clone();

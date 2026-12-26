@@ -1085,9 +1085,7 @@ pub(crate) fn is_numeric_literal_name(name: &[u16]) -> bool {
 
 impl<'p> Checker<'p> {
     pub(crate) fn is_partial_mapped_type(&mut self, t: TypeId) -> bool {
-        if self.object_flags(t) & crate::generated::flags::object_flags::MAPPED != 0 {
-            self.unported("partial mapped types");
-        }
-        false
+        self.object_flags(t) & crate::generated::flags::object_flags::MAPPED != 0
+            && self.get_mapped_type_modifiers(t) & super::mapped::modifiers::INCLUDE_OPTIONAL != 0
     }
 }

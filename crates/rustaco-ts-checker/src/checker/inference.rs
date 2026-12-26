@@ -1405,7 +1405,7 @@ impl<'p> Checker<'p> {
         }
     }
 
-    fn remove_missing_or_undefined_type(&mut self, t: TypeId) -> TypeId {
+    pub(crate) fn remove_missing_or_undefined_type(&mut self, t: TypeId) -> TypeId {
         if self.program.options.exact_optional_property_types {
             let missing = self.intrinsics.missing;
             self.remove_type(t, missing)

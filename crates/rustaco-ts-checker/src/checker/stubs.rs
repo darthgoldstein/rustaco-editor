@@ -22,9 +22,6 @@ macro_rules! stubs {
 
 stubs! {
     get_constraint_of_indexed_access(TypeId) -> TypeId;
-    substitute_indexed_mapped_type(TypeId, TypeId) -> TypeId;
-    is_mapped_type_generic_indexed_access(TypeId) -> bool;
-    get_modifiers_type_from_mapped_type(TypeId) -> TypeId;
     type_predicate_to_string(&TypePredicate) -> Vec<u16>;
     get_type_predicate_from_body(Node) -> Option<std::rc::Rc<TypePredicate>>;
     get_widened_type_for_assignment_declaration(SymbolId, TypeId) -> TypeId;
@@ -34,7 +31,6 @@ stubs! {
     get_no_infer_type(TypeId) -> TypeId;
     is_global_symbol_constructor(Node) -> bool;
     get_type_from_template_type_node(Node) -> TypeId;
-    get_type_from_mapped_type_node(Node) -> TypeId;
     get_template_literal_type(&[Atom], &[TypeId]) -> TypeId;
     get_global_es_symbol_type() -> TypeId;
     get_global_big_int_type() -> TypeId;

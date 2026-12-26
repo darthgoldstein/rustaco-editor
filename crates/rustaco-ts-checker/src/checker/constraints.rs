@@ -418,8 +418,9 @@ impl<'p> Checker<'p> {
                 return element;
             }
         }
-        if self.is_generic_mapped_type(object) {
-            self.unported("indexed access of a generic mapped type");
+        if self.is_generic_mapped_type(object) && self.get_mapped_type_name_type_kind(object) != super::mapped::NAME_TYPE_REMAPPING {
+            let substituted = self.substitute_indexed_mapped_type(object, index_type);
+            return self.map_type(substituted, |c, part| c.get_simplified_type(part, writing));
         }
         t
     }
@@ -479,13 +480,6 @@ impl<'p> Checker<'p> {
             0
         };
         object | index
-    }
-
-    pub(crate) fn is_generic_mapped_type(&mut self, t: TypeId) -> bool {
-        if self.object_flags(t) & of::MAPPED != 0 {
-            self.unported("generic mapped types");
-        }
-        false
     }
 
     pub(crate) fn is_generic_string_like_type(&mut self, t: TypeId) -> bool {

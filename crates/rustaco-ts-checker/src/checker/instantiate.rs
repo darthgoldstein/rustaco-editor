@@ -567,7 +567,7 @@ impl<'p> Checker<'p> {
         let result = if target_flags & of::REFERENCE != 0 {
             self.unported("instantiating a deferred type reference")
         } else if target_flags & of::MAPPED != 0 {
-            self.unported("instantiateMappedType")
+            self.instantiate_mapped_type(target, new_mapper, new_alias, new_alias_arguments)
         } else {
             self.instantiate_anonymous_type(target, new_mapper, new_alias, new_alias_arguments)
         };
@@ -598,8 +598,17 @@ impl<'p> Checker<'p> {
         let symbol = self.ty(t).symbol;
         let flags = object_flags_ & !(of::COULD_CONTAIN_TYPE_VARIABLES_COMPUTED | of::COULD_CONTAIN_TYPE_VARIABLES) | of::INSTANTIATED;
         let result = self.create_object_type(flags, symbol);
+        let mut mapper = mapper;
         if object_flags_ & of::MAPPED != 0 {
-            self.unported("instantiating a mapped type");
+            let declaration = self.object(t).declaration;
+            let original = self.get_type_parameter_from_mapped_type(t);
+            let fresh = self.clone_type_parameter(original);
+            let unary = self.create_unary_mapper(original, fresh);
+            mapper = self.combine_type_mappers(unary, mapper);
+            self.type_parameter_mut(fresh).mapper = mapper;
+            let o = self.object_mut(result);
+            o.declaration = declaration;
+            o.type_parameter = fresh;
         }
         let o = self.object_mut(result);
         o.target = t;

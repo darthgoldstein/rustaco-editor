@@ -32,6 +32,7 @@ mod modules;
 mod statements;
 mod late;
 mod literals;
+mod mapped;
 mod nodes;
 mod print;
 mod properties;
