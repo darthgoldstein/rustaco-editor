@@ -1359,6 +1359,25 @@ impl<'p> Checker<'p> {
         t
     }
 
+    fn has_contextual_type_with_no_generic_types(&mut self, node: Node, check_mode: u32) -> bool {
+        if !matches!(self.kind(node), k::IDENTIFIER | k::PROPERTY_ACCESS_EXPRESSION | k::ELEMENT_ACCESS_EXPRESSION) {
+            return false;
+        }
+        let parent = self.parent(node);
+        if matches!(self.kind(parent), k::JSX_OPENING_ELEMENT | k::JSX_SELF_CLOSING_ELEMENT) && self.child(parent, F::TagName) == node {
+            return false;
+        }
+        let flags = if check_mode & crate::generated::flags::check_mode::REST_BINDING_ELEMENT != 0 {
+            super::contextual::context_flags::SKIP_BINDING_PATTERNS
+        } else {
+            0
+        };
+        match self.get_contextual_type(node, flags) {
+            Some(contextual) => !self.is_generic_type(contextual),
+            None => false,
+        }
+    }
+
     fn is_generic_type_with_union_constraint(&mut self, t: TypeId) -> bool {
         if self.flags(t) & tf::INTERSECTION != 0 {
             return self.types_of(t).into_iter().any(|c| self.is_generic_type_with_union_constraint(c));

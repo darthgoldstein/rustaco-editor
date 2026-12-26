@@ -1885,8 +1885,8 @@ impl<'p> Checker<'p> {
         self.check_source_element(object);
         let index = self.child(node, F::IndexType);
         self.check_source_element(index);
-        self.get_type_from_type_node(node);
-        self.unported("checkIndexedAccessIndexType");
+        let t = self.get_type_from_type_node(node);
+        self.check_indexed_access_index_type(t, node);
     }
 
     pub(crate) fn check_conditional_type(&mut self, node: Node) {

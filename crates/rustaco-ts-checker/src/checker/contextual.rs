@@ -60,7 +60,13 @@ impl<'p> Checker<'p> {
                 self.unported("contextual type of a yield operand");
             }
             k::AWAIT_EXPRESSION => {
-                self.unported("contextual type of an await operand");
+                let contextual = self.get_contextual_type(parent, flags)?;
+                let awaited = self.awaited_type_no_alias(contextual, None);
+                if awaited == 0 {
+                    return None;
+                }
+                let like = self.create_promise_like_type(awaited);
+                Some(self.get_union_type(&[awaited, like]))
             }
             k::CALL_EXPRESSION | k::NEW_EXPRESSION => self.get_contextual_type_for_argument(parent, node),
             k::DECORATOR => self.unported("contextual type of a decorator"),

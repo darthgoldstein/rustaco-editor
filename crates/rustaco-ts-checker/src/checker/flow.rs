@@ -11,7 +11,7 @@ use rustaco_ts_syntax::utilities as u;
 
 use super::data::*;
 use super::Checker;
-use crate::generated::flags::{symbol_flags as sf, type_flags as tf};
+use crate::generated::flags::{symbol_flags as sf, type_facts as facts, type_flags as tf};
 
 /// What reachability has worked out.
 #[derive(Default)]
@@ -336,6 +336,33 @@ impl<'p> Checker<'p> {
             }
         }
         None
+    }
+
+    fn compute_exhaustive_switch_statement(&mut self, node: Node) -> bool {
+        let expression = self.expression(node);
+        if self.kind(expression) == k::TYPE_OF_EXPRESSION {
+            let Some(witnesses) = self.get_switch_clause_type_of_witnesses(node) else { return false };
+            let operand = self.expression(expression);
+            let checked = self.check_expression_cached(operand, 0);
+            let constraint = self.get_base_constraint_or_type(checked);
+            let wanted = self.not_equal_facts_from_typeof_switch(0, 0, &witnesses);
+            if self.flags(constraint) & tf::ANY_OR_UNKNOWN != 0 {
+                return facts::ALL_TYPEOF_NE & wanted == facts::ALL_TYPEOF_NE;
+            }
+            return !self.some_type(constraint, |c, t| c.get_type_facts(t, wanted) == wanted);
+        }
+        let checked = self.check_expression_cached(expression, 0);
+        let t = self.get_base_constraint_or_type(checked);
+        if !self.is_literal_type(t) {
+            return false;
+        }
+        let switch_types = self.get_switch_clause_types(node);
+        if switch_types.is_empty() || switch_types.iter().any(|&s| self.flags(s) & (tf::UNIT | tf::NEVER) == 0) {
+            return false;
+        }
+        let mapped = self.map_type(t, |c, part| c.get_regular_type_of_literal_type(part));
+        let parts = if self.flags(mapped) & tf::UNION != 0 { self.types_of(mapped) } else { vec![mapped] };
+        parts.iter().all(|part| switch_types.contains(part))
     }
 
     pub(crate) fn is_exhaustive_switch_statement(&mut self, node: Node) -> bool {

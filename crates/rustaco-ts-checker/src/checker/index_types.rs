@@ -204,6 +204,10 @@ impl<'p> Checker<'p> {
         self.get_indexed_access_type_full(object, index, flags, Node::NONE, 0, None)
     }
 
+    pub(crate) fn get_indexed_access_type_at(&mut self, object: TypeId, index: TypeId, flags: u32, node: Node) -> Option<TypeId> {
+        self.get_indexed_access_type_full(object, index, flags, node, 0, None)
+    }
+
     fn get_indexed_access_type_full(
         &mut self,
         object: TypeId,

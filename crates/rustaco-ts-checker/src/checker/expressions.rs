@@ -9,6 +9,7 @@ use rustaco_ts_syntax::schema::F;
 use rustaco_ts_syntax::utilities as u;
 
 use super::data::*;
+use super::index_types::access;
 use super::declared::utf16;
 use super::Checker;
 use crate::diagnostics::{Diagnostic, MessageChain};
@@ -1005,6 +1006,200 @@ impl<'p> Checker<'p> {
             && !self.has_modifier(node, mf::ABSTRACT)
             && self.child(node, F::ExclamationToken).is_none()
             && self.initializer(node).is_none()
+    }
+
+    // ---- optional chains and element access ----------------------------------------------
+
+    pub(crate) fn add_optional_type_marker(&mut self, t: TypeId) -> TypeId {
+        if self.strict_null_checks() {
+            let optional = self.intrinsics.optional;
+            self.get_union_type(&[t, optional])
+        } else {
+            t
+        }
+    }
+
+    pub(crate) fn remove_optional_type_marker(&mut self, t: TypeId) -> TypeId {
+        if self.strict_null_checks() {
+            let optional = self.intrinsics.optional;
+            self.remove_type(t, optional)
+        } else {
+            t
+        }
+    }
+
+    pub(crate) fn propagate_optional_type_marker(&mut self, t: TypeId, node: Node, was_optional: bool) -> TypeId {
+        if !was_optional {
+            t
+        } else if u::is_outermost_optional_chain(self.tree(node), node.id) {
+            self.get_optional_type(t, false)
+        } else {
+            self.add_optional_type_marker(t)
+        }
+    }
+
+    pub(crate) fn get_optional_expression_type(&mut self, t: TypeId, expression: Node) -> TypeId {
+        let parent = self.parent(expression);
+        if u::is_optional_chain_root(self.tree(parent), parent.id) && self.expression(parent) == expression {
+            self.get_non_nullable_type(t)
+        } else if u::is_optional_chain(self.tree(expression), expression.id) {
+            self.remove_optional_type_marker(t)
+        } else {
+            t
+        }
+    }
+
+    pub(crate) fn check_property_access_chain(&mut self, node: Node, mode: u32) -> TypeId {
+        let expression = self.expression(node);
+        let left_type = self.check_expression(expression, 0);
+        let non_optional = self.get_optional_expression_type(left_type, expression);
+        let non_null = self.check_non_null_type(non_optional, expression);
+        let right = self.name(node);
+        let t = self.check_property_access_expression_or_qualified_name(node, expression, non_null, right, mode, false);
+        self.propagate_optional_type_marker(t, node, non_optional != left_type)
+    }
+
+    pub(crate) fn check_non_null_chain(&mut self, node: Node) -> TypeId {
+        let expression = self.expression(node);
+        let left_type = self.check_expression(expression, 0);
+        let non_optional = self.get_optional_expression_type(left_type, expression);
+        let t = self.get_non_nullable_type(non_optional);
+        self.propagate_optional_type_marker(t, node, non_optional != left_type)
+    }
+
+    pub(crate) fn check_indexed_access(&mut self, node: Node, mode: u32) -> TypeId {
+        let expression = self.expression(node);
+        if self.node_flags(node) & node_flags::OPTIONAL_CHAIN != 0 {
+            let expression_type = self.check_expression(expression, 0);
+            let non_optional = self.get_optional_expression_type(expression_type, expression);
+            let non_null = self.check_non_null_type(non_optional, expression);
+            let t = self.check_element_access_expression(node, non_null, mode);
+            self.propagate_optional_type_marker(t, node, non_optional != expression_type)
+        } else {
+            let expression_type = self.check_non_null_expression(expression);
+            self.check_element_access_expression(node, expression_type, mode)
+        }
+    }
+
+    fn check_element_access_expression(&mut self, node: Node, expression_type: TypeId, mode: u32) -> TypeId {
+        let assignment = self.assignment_target_kind(node);
+        let object = if assignment != 0 || self.is_method_access_for_call(node) {
+            self.get_widened_type(expression_type)
+        } else {
+            expression_type
+        };
+        let index_expression = self.child(node, F::ArgumentExpression);
+        let index_type = self.check_expression(index_expression, 0);
+        if self.is_error_type(object) || object == self.intrinsics.silent_never {
+            return object;
+        }
+        if self.is_const_enum_object_type(object)
+            && !matches!(self.kind(index_expression), k::STRING_LITERAL | k::NO_SUBSTITUTION_TEMPLATE_LITERAL)
+        {
+            self.error(index_expression, d::A_const_enum_member_can_only_be_accessed_using_a_string_literal, &[]);
+            return self.intrinsics.error;
+        }
+        let effective = if self.is_for_in_variable_for_numeric_property_names(index_expression) {
+            self.intrinsics.number
+        } else {
+            index_type
+        };
+        let flags = if assignment == 0 {
+            access::EXPRESSION_POSITION
+        } else {
+            let mut flags = access::WRITING;
+            if self.is_generic_object_type(object) && !self.is_this_type_parameter(object) {
+                flags |= access::NO_INDEX_SIGNATURES;
+            }
+            if assignment == 2 {
+                flags |= access::EXPRESSION_POSITION;
+            }
+            flags
+        };
+        let indexed = self.get_indexed_access_type_at(object, effective, flags, node).unwrap_or(self.intrinsics.error);
+        let property = self.node_links(node).resolved_symbol.unwrap_or(0);
+        let flow = self.get_flow_type_of_access_expression(node, property, indexed, index_expression, mode);
+        self.check_indexed_access_index_type(flow, node)
+    }
+
+    fn is_for_in_variable_for_numeric_property_names(&mut self, expression: Node) -> bool {
+        let inner = self.skip_parentheses(expression);
+        if self.kind(inner) != k::IDENTIFIER {
+            return false;
+        }
+        let symbol = self.get_resolved_symbol(inner);
+        if self.symbol(symbol).flags & sf::VARIABLE == 0 {
+            return false;
+        }
+        let mut child = expression;
+        let mut node = self.parent(expression);
+        while node.is_some() {
+            if self.kind(node) == k::FOR_IN_STATEMENT && child == self.child(node, F::Statement) {
+                let initializer = self.initializer(node);
+                let variable = if self.kind(initializer) == k::VARIABLE_DECLARATION_LIST {
+                    match self.elements(initializer, F::Declarations).first().copied() {
+                        Some(declaration) if !matches!(self.kind(self.name(declaration)), k::OBJECT_BINDING_PATTERN | k::ARRAY_BINDING_PATTERN) => {
+                            self.get_symbol_of_declaration(declaration)
+                        }
+                        _ => 0,
+                    }
+                } else if self.kind(initializer) == k::IDENTIFIER {
+                    self.get_resolved_symbol(initializer)
+                } else {
+                    0
+                };
+                if variable == symbol {
+                    let right = self.expression(node);
+                    let t = self.get_type_of_expression(right);
+                    let number = self.intrinsics.number;
+                    if self.get_index_infos_of_type(t).len() == 1 && self.get_index_info_of_type(t, number).is_some() {
+                        return true;
+                    }
+                }
+            }
+            child = node;
+            node = self.parent(node);
+        }
+        false
+    }
+
+    pub(crate) fn check_indexed_access_index_type(&mut self, t: TypeId, access_node: Node) -> TypeId {
+        let TypeData::IndexedAccess { object_type: object, index_type: index, .. } = self.ty(t).data else {
+            return t;
+        };
+        if self.is_generic_mapped_type(object) {
+            self.unported("indexed access of a generic mapped type");
+        }
+        let object_index_type = self.get_index_type_ex(object, crate::generated::flags::index_flags::NO_INDEX_SIGNATURES);
+        let number = self.intrinsics.number;
+        let has_number_index = self.get_index_info_of_type(object, number).is_some();
+        if self.every_type(index, |c, t| {
+            c.is_type_assignable_to(t, object_index_type) || has_number_index && c.is_applicable_index_type(t, number)
+        }) {
+            return t;
+        }
+        if self.is_generic_object_type(object) {
+            if let Some(name) = self.get_property_name_from_index(index) {
+                let apparent = self.get_apparent_type(object);
+                let parts = if self.flags(apparent) & tf::UNION != 0 { self.types_of(apparent) } else { vec![apparent] };
+                let mut property = 0;
+                for part in parts {
+                    property = self.get_property_of_type(part, name);
+                    if property != 0 {
+                        break;
+                    }
+                }
+                if property != 0 && self.get_declaration_modifier_flags_from_symbol(property, false) & (mf::PRIVATE | mf::PROTECTED) != 0 {
+                    let text = self.atoms.get(name).to_vec();
+                    self.error(access_node, d::Private_or_protected_member_0_cannot_be_accessed_on_a_type_parameter, &[&text]);
+                    return self.intrinsics.error;
+                }
+            }
+        }
+        let index_text = self.type_to_string(index);
+        let object_text = self.type_to_string(object);
+        self.error(access_node, d::Type_0_cannot_be_used_to_index_type_1, &[&index_text, &object_text]);
+        self.intrinsics.error
     }
 
     // ---- unary and conditional --------------------------------------------------------------

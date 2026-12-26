@@ -49,7 +49,6 @@ stubs! {
     get_builtin_iterator_return_type() -> TypeId;
     check_jsx_attribute(Node, u32) -> TypeId;
     check_expression_with_type_arguments(Node) -> TypeId;
-    add_optional_type_marker(TypeId) -> TypeId;
     check_jsx_self_closing_element_deferred(Node);
     check_jsx_element_deferred(Node);
     check_import_type(Node);
@@ -64,16 +63,13 @@ stubs! {
     check_assertion(Node, u32) -> TypeId;
     check_grammar_regular_expression_literal(Node);
     check_import_call_expression(Node) -> TypeId;
-    check_indexed_access(Node, u32) -> TypeId;
     check_jsx_attributes(Node, u32) -> TypeId;
     check_jsx_element(Node) -> TypeId;
     check_jsx_expression(Node, u32) -> TypeId;
     check_jsx_fragment(Node) -> TypeId;
     check_jsx_self_closing_element(Node) -> TypeId;
     check_meta_property(Node) -> TypeId;
-    check_non_null_chain(Node) -> TypeId;
     check_private_identifier_expression(Node) -> TypeId;
-    check_property_access_chain(Node, u32) -> TypeId;
     check_satisfies_expression(Node) -> TypeId;
     check_spread_expression(Node, u32) -> TypeId;
     check_synthetic_expression(Node) -> TypeId;
@@ -91,11 +87,9 @@ stubs! {
     is_template_literal_context(Node) -> bool;
     is_template_literal_contextual_type(TypeId) -> bool;
     no_infer_base_type(TypeId) -> TypeId;
-    has_contextual_type_with_no_generic_types(Node, u32) -> bool;
     get_symbol_has_instance_method_of_object_type(TypeId) -> Option<TypeId>;
     get_explicit_this_type(Node) -> Option<TypeId>;
     check_super_expression(Node) -> TypeId;
-    compute_exhaustive_switch_statement(Node) -> bool;
 }
 
 stubs! {

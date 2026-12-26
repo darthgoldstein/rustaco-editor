@@ -203,8 +203,17 @@ impl<'p> Checker<'p> {
             return self.untyped_call(node);
         }
         let mut func_type = self.check_expression(expression, 0);
+        let mut chain_flags = 0;
         if u::is_optional_chain(self.tree(node), node.id) {
-            self.unported("optional call chains");
+            let non_optional = self.get_optional_expression_type(func_type, expression);
+            if non_optional != func_type {
+                chain_flags = if u::is_outermost_optional_chain(self.tree(node), node.id) {
+                    sg::IS_OUTER_CALL_CHAIN
+                } else {
+                    sg::IS_INNER_CALL_CHAIN
+                };
+            }
+            func_type = non_optional;
         }
         func_type = self.check_non_null_type_with_reporter(func_type, expression, true);
         if func_type == self.intrinsics.silent_never {
@@ -252,7 +261,7 @@ impl<'p> Checker<'p> {
             self.unported("skipped generic functions");
         }
         let calls = calls.to_vec();
-        self.resolve_call(node, calls, mode, 0, None)
+        self.resolve_call(node, calls, mode, chain_flags, None)
     }
 
     fn is_untyped_function_call(&mut self, func_type: TypeId, apparent: TypeId, calls: usize, constructs: usize) -> bool {
@@ -505,6 +514,27 @@ impl<'p> Checker<'p> {
 
     // Candidates.
 
+    fn get_optional_call_signature(&mut self, signature: SignatureId, chain_flags: u32) -> SignatureId {
+        let flags = self.signatures[signature as usize].flags;
+        if flags & (sg::IS_INNER_CALL_CHAIN | sg::IS_OUTER_CALL_CHAIN) == chain_flags {
+            return signature;
+        }
+        let (inner, outer) = self.signatures[signature as usize].optional_call_signature_cache;
+        let cached = if chain_flags == sg::IS_INNER_CALL_CHAIN { inner } else { outer };
+        if cached != 0 {
+            return cached;
+        }
+        let result = self.clone_signature(signature);
+        self.signatures[result as usize].flags |= chain_flags;
+        let cache = &mut self.signatures[signature as usize].optional_call_signature_cache;
+        if chain_flags == sg::IS_INNER_CALL_CHAIN {
+            cache.0 = result;
+        } else {
+            cache.1 = result;
+        }
+        result
+    }
+
     fn reorder_candidates(&mut self, signatures: &[SignatureId], chain_flags: u32) -> Vec<SignatureId> {
         let mut result: Vec<SignatureId> = Vec::new();
         let mut last_parent: Option<Node> = None;
@@ -536,9 +566,7 @@ impl<'p> Checker<'p> {
             } else {
                 index
             };
-            if chain_flags != 0 {
-                self.unported("optional call chains");
-            }
+            let signature = if chain_flags != 0 { self.get_optional_call_signature(signature, chain_flags) } else { signature };
             result.insert(at.min(result.len()), signature);
         }
         result

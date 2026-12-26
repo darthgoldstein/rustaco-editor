@@ -297,6 +297,20 @@ impl<'p> Checker<'p> {
         self.create_type_reference(promise, Some(vec![argument].into()))
     }
 
+    pub(crate) fn create_promise_like_type(&mut self, promised: TypeId) -> TypeId {
+        let mut promise_like = self.get_global_type_or_zero("PromiseLike", 1);
+        if promise_like == 0 {
+            promise_like = self.get_global_type("PromiseLike", 1, true);
+            if promise_like == self.intrinsics.empty_generic || promise_like == 0 {
+                return self.intrinsics.unknown;
+            }
+        }
+        let unwrapped = self.unwrap_awaited_type(promised);
+        let awaited = self.awaited_type_no_alias(unwrapped, None);
+        let argument = if awaited != 0 { awaited } else { self.intrinsics.unknown };
+        self.create_type_reference(promise_like, Some(vec![argument].into()))
+    }
+
     pub(crate) fn create_promise_return_type(&mut self, func: Node, promised: TypeId) -> TypeId {
         let promise = self.create_promise_type(promised);
         if promise == self.intrinsics.unknown {
