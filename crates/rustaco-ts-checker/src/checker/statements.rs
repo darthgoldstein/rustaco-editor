@@ -445,7 +445,7 @@ impl<'p> Checker<'p> {
         }
     }
 
-    fn is_type_equality_comparable_to(&mut self, source: TypeId, target: TypeId) -> bool {
+    pub(crate) fn is_type_equality_comparable_to(&mut self, source: TypeId, target: TypeId) -> bool {
         self.flags(target) & tf::NULLABLE != 0 || self.is_type_comparable_to(source, target)
     }
 

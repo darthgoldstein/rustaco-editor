@@ -81,7 +81,6 @@ stubs! {
     should_report_errors_from_widening_with_contextual_signature(Node, u32) -> bool;
     check_assertion(Node, u32) -> TypeId;
     check_await_expression(Node) -> TypeId;
-    check_binary_expression(Node, u32) -> TypeId;
     check_call_expression(Node, u32) -> TypeId;
     check_function_expression_or_object_literal_method(Node, u32) -> TypeId;
     check_grammar_regular_expression_literal(Node);
@@ -118,7 +117,6 @@ stubs! {
     is_symbol_or_symbol_for_call(Node) -> bool;
     is_template_literal_context(Node) -> bool;
     is_template_literal_contextual_type(TypeId) -> bool;
-    is_this_property_access_in_constructor(Node, SymbolId) -> bool;
     is_this_type_parameter(TypeId) -> bool;
     report_nonexistent_property(Node, TypeId);
     no_infer_base_type(TypeId) -> TypeId;
@@ -140,4 +138,8 @@ stubs! {
 
 stubs! {
     get_awaited_type_of_promise(TypeId) -> Option<TypeId>;
+}
+
+stubs! {
+    check_destructuring_assignment(Node, TypeId, u32, bool) -> TypeId;
 }

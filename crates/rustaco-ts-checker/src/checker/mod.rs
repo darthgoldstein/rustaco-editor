@@ -4,6 +4,7 @@
 
 pub mod data;
 mod access;
+mod binary;
 mod check;
 mod check_decls;
 mod classes;

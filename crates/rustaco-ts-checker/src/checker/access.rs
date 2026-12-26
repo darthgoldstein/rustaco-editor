@@ -336,3 +336,39 @@ impl<'p> Checker<'p> {
         self.get_type_of_property_of_type(base, name)
     }
 }
+
+impl<'p> Checker<'p> {
+    pub(crate) fn is_this_property_access_in_constructor(&mut self, node: Node, property: SymbolId) -> bool {
+        let declaration = self.symbol(property).value_declaration;
+        if declaration.is_some() && self.kind(declaration) == k::BINARY_EXPRESSION {
+            self.unported("constructor declared properties");
+        }
+        let this_access = matches!(self.kind(node), k::PROPERTY_ACCESS_EXPRESSION | k::ELEMENT_ACCESS_EXPRESSION)
+            && self.kind(self.expression(node)) == k::THIS_KEYWORD;
+        if !this_access || !self.is_auto_typed_property(property) {
+            return false;
+        }
+        let container = u::this_container(self.tree(node), node.id, true, false);
+        self.at(node, container) == self.get_declaring_constructor(property)
+    }
+
+    fn is_auto_typed_property(&mut self, property: SymbolId) -> bool {
+        let declaration = self.symbol(property).value_declaration;
+        declaration.is_some()
+            && self.kind(declaration) == k::PROPERTY_DECLARATION
+            && self.get_effective_type_annotation_node(declaration).is_none()
+            && self.initializer(declaration).is_none()
+            && (self.program.options.no_implicit_any() || self.is_in_js_file(declaration))
+    }
+
+    fn get_declaring_constructor(&mut self, property: SymbolId) -> Node {
+        for declaration in self.symbol(property).declarations.clone() {
+            let container = u::this_container(self.tree(declaration), declaration.id, false, false);
+            let container = self.at(declaration, container);
+            if container.is_some() && self.kind(container) == k::CONSTRUCTOR {
+                return container;
+            }
+        }
+        Node::NONE
+    }
+}

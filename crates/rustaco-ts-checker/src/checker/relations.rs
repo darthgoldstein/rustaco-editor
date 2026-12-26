@@ -896,7 +896,7 @@ impl<'p> Checker<'p> {
         best
     }
 
-    fn get_type_names_for_error_display(&mut self, left: TypeId, right: TypeId) -> (Vec<u16>, Vec<u16>) {
+    pub(crate) fn get_type_names_for_error_display(&mut self, left: TypeId, right: TypeId) -> (Vec<u16>, Vec<u16>) {
         let mut l = self.type_name_for_symbol_context(left);
         let mut rr = self.type_name_for_symbol_context(right);
         if l == rr {
