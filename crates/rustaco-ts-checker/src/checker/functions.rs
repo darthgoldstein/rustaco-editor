@@ -6,6 +6,7 @@ use rustaco_ts_syntax::kind as k;
 use rustaco_ts_syntax::schema::F;
 
 use super::data::*;
+use super::iteration::IterationKind;
 use super::relations::Relation;
 use super::Checker;
 use crate::generated::flags::{
@@ -296,10 +297,10 @@ impl<'p> Checker<'p> {
         }
         let flags = self.function_flags(func);
         let is_async = flags & ASYNC != 0;
-        if flags & GENERATOR != 0 {
-            self.unported("generator return types");
-        }
-        let fallback = self.intrinsics.void;
+        let is_generator = flags & GENERATOR != 0;
+        let mut fallback = self.intrinsics.void;
+        let mut yield_type = 0;
+        let mut next_type = 0;
         let return_type = if self.kind(body) != k::BLOCK {
             let t = self.check_expression_cached(body, mode & !check_mode::SKIP_GENERIC_FUNCTIONS);
             if is_async {
@@ -313,6 +314,24 @@ impl<'p> Checker<'p> {
             } else {
                 t
             }
+        } else if is_generator {
+            let types = self.check_and_aggregate_return_expression_types(func, mode);
+            let returned = match types {
+                None => {
+                    fallback = self.intrinsics.never;
+                    0
+                }
+                Some(types) if !types.is_empty() => self.get_union_type_ex(&types, union_reduction::SUBTYPE, 0, None, 0),
+                Some(_) => 0,
+            };
+            let (yields, nexts) = self.check_and_aggregate_yield_operand_types(func, mode);
+            if !yields.is_empty() {
+                yield_type = self.get_union_type_ex(&yields, union_reduction::SUBTYPE, 0, None, 0);
+            }
+            if !nexts.is_empty() {
+                next_type = self.get_intersection_type(&nexts);
+            }
+            returned
         } else {
             let Some(types) = self.check_and_aggregate_return_expression_types(func, mode) else {
                 let never = self.intrinsics.never;
@@ -331,29 +350,61 @@ impl<'p> Checker<'p> {
             self.get_union_type_ex(&types, union_reduction::SUBTYPE, 0, None, 0)
         };
         let mut return_type = return_type;
-        if return_type != 0 {
-            self.report_errors_from_widening_kind(func, return_type, Some(1));
-            if self.flags(return_type) & tf::UNIT != 0 {
-                let signature = self.get_contextual_signature_for_function_like_declaration(func);
-                let contextual = signature.map(|signature| {
-                    if signature == self.get_signature_from_declaration(func) {
-                        return_type
-                    } else {
-                        let returned = self.get_return_type_of_signature(signature);
-                        self.instantiate_contextual_type(Some(returned), func, 0).unwrap_or(returned)
-                    }
-                });
-                let contextual = if is_async {
-                    contextual.and_then(|t| self.get_promised_type_of_promise(t, Node::NONE))
-                } else {
-                    contextual
-                };
-                return_type = self.get_widened_literal_like_type_for_contextual_type(return_type, contextual);
+        if return_type != 0 || yield_type != 0 || next_type != 0 {
+            if yield_type != 0 {
+                self.report_errors_from_widening_kind(func, yield_type, Some(3));
             }
-            return_type = self.get_widened_type(return_type);
+            if return_type != 0 {
+                self.report_errors_from_widening_kind(func, return_type, Some(1));
+            }
+            if next_type != 0 {
+                self.report_errors_from_widening_kind(func, next_type, Some(2));
+            }
+            if [return_type, yield_type, next_type].iter().any(|&t| t != 0 && self.flags(t) & tf::UNIT != 0) {
+                let signature = self.get_contextual_signature_for_function_like_declaration(func);
+                let contextual = match signature {
+                    Some(signature) if signature == self.get_signature_from_declaration(func) => {
+                        (!is_generator && return_type != 0).then_some(return_type)
+                    }
+                    Some(signature) => {
+                        let returned = self.get_return_type_of_signature(signature);
+                        Some(self.instantiate_contextual_type(Some(returned), func, 0).unwrap_or(returned))
+                    }
+                    None => None,
+                };
+                if is_generator {
+                    yield_type = self.widen_literal_for_contextual_iteration(yield_type, contextual, IterationKind::Yield, is_async);
+                    return_type = self.widen_literal_for_contextual_iteration(return_type, contextual, IterationKind::Return, is_async);
+                    next_type = self.widen_literal_for_contextual_iteration(next_type, contextual, IterationKind::Next, is_async);
+                } else {
+                    let contextual = if is_async {
+                        contextual.and_then(|t| self.get_promised_type_of_promise(t, Node::NONE))
+                    } else {
+                        contextual
+                    };
+                    return_type = self.get_widened_literal_like_type_for_contextual_type(return_type, contextual);
+                }
+            }
+            if yield_type != 0 {
+                yield_type = self.get_widened_type(yield_type);
+            }
+            if return_type != 0 {
+                return_type = self.get_widened_type(return_type);
+            }
+            if next_type != 0 {
+                next_type = self.get_widened_type(next_type);
+            }
         }
         let result = if return_type != 0 { return_type } else { fallback };
-        if is_async {
+        if is_generator {
+            let never = self.intrinsics.never;
+            if next_type == 0 {
+                next_type = self
+                    .get_contextual_iteration_type(IterationKind::Next, func)
+                    .unwrap_or(self.intrinsics.unknown);
+            }
+            self.create_generator_type(if yield_type != 0 { yield_type } else { never }, result, next_type, is_async)
+        } else if is_async {
             self.create_promise_type(result)
         } else {
             result
@@ -383,20 +434,30 @@ impl<'p> Checker<'p> {
         };
         let return_type = self.get_return_type_of_signature(signature);
         let flags = self.function_flags(declaration);
-        if widening_kind != 1 || flags & GENERATOR != 0 {
-            self.unported("widening errors in async functions and generators");
-        }
-        let return_type = if flags & ASYNC != 0 {
-            let awaited = self.awaited_type_no_alias(return_type, None);
-            if awaited != 0 {
-                awaited
-            } else {
-                return_type
+        let is_async = flags & ASYNC != 0;
+        match widening_kind {
+            1 => {
+                let mut returned = return_type;
+                if flags & GENERATOR != 0 {
+                    returned = self
+                        .get_iteration_type_of_generator_function_return_type(IterationKind::Return, returned, is_async)
+                        .unwrap_or(returned);
+                } else if is_async {
+                    let awaited = self.awaited_type_no_alias(returned, None);
+                    if awaited != 0 {
+                        returned = awaited;
+                    }
+                }
+                self.is_generic_type(returned)
             }
-        } else {
-            return_type
-        };
-        self.is_generic_type(return_type)
+            3 => self
+                .get_iteration_type_of_generator_function_return_type(IterationKind::Yield, return_type, is_async)
+                .is_some_and(|t| self.is_generic_type(t)),
+            2 => self
+                .get_iteration_type_of_generator_function_return_type(IterationKind::Next, return_type, is_async)
+                .is_some_and(|t| self.is_generic_type(t)),
+            _ => false,
+        }
     }
 
     pub(crate) fn instantiate_contextual_generic_function(&mut self, node: Node, t: TypeId, mode: u32) -> TypeId {
@@ -472,6 +533,95 @@ impl<'p> Checker<'p> {
     }
 
     /// `None` where the function never returns.
+    fn widen_literal_for_contextual_iteration(
+        &mut self,
+        t: TypeId,
+        contextual_return: Option<TypeId>,
+        kind: IterationKind,
+        is_async: bool,
+    ) -> TypeId {
+        if t == 0 || self.flags(t) & tf::UNIT == 0 {
+            return t;
+        }
+        let contextual =
+            contextual_return.and_then(|c| self.get_iteration_type_of_generator_function_return_type(kind, c, is_async));
+        self.get_widened_literal_like_type_for_contextual_type(t, contextual)
+    }
+
+    /// The function's `yield` expressions, in the order they are checked in.
+    fn yield_expressions(&self, body: Node) -> Vec<Node> {
+        let mut result = Vec::new();
+        let mut stack = vec![body];
+        while let Some(node) = stack.pop() {
+            let kind = self.kind(node);
+            if kind == k::YIELD_EXPRESSION {
+                result.push(node);
+                let operand = self.expression(node);
+                if operand.is_some() {
+                    stack.push(operand);
+                }
+                continue;
+            }
+            if matches!(
+                kind,
+                k::ENUM_DECLARATION | k::INTERFACE_DECLARATION | k::MODULE_DECLARATION | k::TYPE_ALIAS_DECLARATION
+            ) {
+                continue;
+            }
+            if rustaco_ts_syntax::utilities::is_function_like_declaration_kind(kind) {
+                let name = self.name(node);
+                if name.is_some() && self.kind(name) == k::COMPUTED_PROPERTY_NAME {
+                    stack.push(self.expression(name));
+                }
+                continue;
+            }
+            if rustaco_ts_syntax::utilities::is_part_of_type_node(self.tree(node), node.id) {
+                continue;
+            }
+            let mut children = Vec::new();
+            self.tree(node).for_each_child(node.id, &mut |c| {
+                children.push(c);
+                false
+            });
+            for child in children.into_iter().rev() {
+                stack.push(self.at(node, child));
+            }
+        }
+        result
+    }
+
+    fn check_and_aggregate_yield_operand_types(&mut self, func: Node, mode: u32) -> (Vec<TypeId>, Vec<TypeId>) {
+        let is_async = self.function_flags(func) & ASYNC != 0;
+        let mut yields: Vec<TypeId> = Vec::new();
+        let mut nexts: Vec<TypeId> = Vec::new();
+        let body = self.child(func, F::Body);
+        for node in self.yield_expressions(body) {
+            let operand = self.expression(node);
+            let operand_type = if operand.is_some() {
+                self.check_expression(operand, mode)
+            } else {
+                self.intrinsics.undefined_widening
+            };
+            let any = self.intrinsics.any;
+            let yielded = self.get_yielded_type_of_yield_expression(node, operand_type, any, is_async);
+            if yielded != 0 && !yields.contains(&yielded) {
+                yields.push(yielded);
+            }
+            let next = if self.child(node, F::AsteriskToken).is_some() {
+                let use_ = if is_async { 19 } else { 17 };
+                self.get_iteration_types_of_iterable(operand_type, use_, operand).map(|t| t.next_type)
+            } else {
+                self.get_contextual_type(node, 0)
+            };
+            if let Some(next) = next {
+                if !nexts.contains(&next) {
+                    nexts.push(next);
+                }
+            }
+        }
+        (yields, nexts)
+    }
+
     fn check_and_aggregate_return_expression_types(&mut self, func: Node, mode: u32) -> Option<Vec<TypeId>> {
         let flags = self.function_flags(func);
         let mut types: Vec<TypeId> = Vec::new();

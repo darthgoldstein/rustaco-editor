@@ -8,6 +8,7 @@ use rustaco_ts_syntax::utilities as u;
 use rustaco_ts_syntax::ast::Atom;
 
 use super::data::*;
+use super::iteration::IterationKind;
 use super::Checker;
 use crate::generated::flags::check_mode;
 use crate::generated::flags::object_flags as of;
@@ -56,9 +57,7 @@ impl<'p> Checker<'p> {
                 self.get_contextual_type_for_initializer_expression(node, flags)
             }
             k::ARROW_FUNCTION | k::RETURN_STATEMENT => self.get_contextual_type_for_return_expression(node, flags),
-            k::YIELD_EXPRESSION => {
-                self.unported("contextual type of a yield operand");
-            }
+            k::YIELD_EXPRESSION => self.get_contextual_type_for_yield_operand(parent, flags),
             k::AWAIT_EXPRESSION => {
                 let contextual = self.get_contextual_type(parent, flags)?;
                 let awaited = self.awaited_type_no_alias(contextual, None);
@@ -221,12 +220,26 @@ impl<'p> Checker<'p> {
             return None;
         }
         let func = self.at(node, func);
-        let return_type = self.get_contextual_return_type(func, flags)?;
+        let mut contextual = self.get_contextual_return_type(func, flags)?;
         let function_flags = self.function_flags(func);
-        if function_flags & 3 != 0 {
-            self.unported("contextual return types of generators and async functions");
+        let is_async = function_flags & 2 != 0;
+        if function_flags & 1 != 0 {
+            if self.flags(contextual) & tf::UNION != 0 {
+                contextual = self.filter_type(contextual, |c, t| {
+                    c.get_iteration_type_of_generator_function_return_type(IterationKind::Return, t, is_async).is_some()
+                });
+            }
+            contextual = self.get_iteration_type_of_generator_function_return_type(IterationKind::Return, contextual, is_async)?;
         }
-        Some(return_type)
+        if is_async {
+            let awaited = self.map_type(contextual, |c, t| c.awaited_type_no_alias(t, None));
+            if awaited == 0 {
+                return None;
+            }
+            let like = self.create_promise_like_type(awaited);
+            return Some(self.get_union_type(&[awaited, like]));
+        }
+        Some(contextual)
     }
 
     pub(crate) fn get_contextual_return_type(&mut self, func: Node, flags: u32) -> Option<TypeId> {
@@ -244,8 +257,18 @@ impl<'p> Checker<'p> {
         if let Some(signature) = signature {
             if !self.is_resolving_return_type_of_signature(signature) {
                 let return_type = self.get_return_type_of_signature(signature);
-                if self.function_flags(func) & 3 != 0 {
-                    self.unported("contextual return types of generators and async functions");
+                let flags = self.function_flags(func);
+                if flags & 1 != 0 {
+                    return Some(self.filter_type(return_type, |c, t| {
+                        c.flags(t) & (tf::ANY_OR_UNKNOWN | tf::VOID | tf::INSTANTIABLE_NON_PRIMITIVE) != 0
+                            || c.check_generator_instantiation_assignability_to_return_type(t, flags, Node::NONE)
+                    }));
+                }
+                if flags & 2 != 0 {
+                    return Some(self.filter_type(return_type, |c, t| {
+                        c.flags(t) & (tf::ANY_OR_UNKNOWN | tf::VOID | tf::INSTANTIABLE_NON_PRIMITIVE) != 0
+                            || c.get_awaited_type_of_promise(t).is_some()
+                    }));
                 }
                 return Some(return_type);
             }

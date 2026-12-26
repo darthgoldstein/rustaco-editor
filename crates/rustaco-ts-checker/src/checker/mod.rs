@@ -22,6 +22,7 @@ mod functions;
 mod index_types;
 mod inference;
 mod intersections;
+mod iteration;
 mod flow_refs;
 mod flow_types;
 mod grammar;
@@ -152,6 +153,7 @@ pub struct Checker<'p> {
     pub(crate) computed_enum_types: HashMap<TypeId, (TypeId, TypeId)>,
     pub(crate) enum_member_origin: HashMap<Node, (bool, bool)>,
     pub(crate) assertion_expression_types: HashMap<Node, TypeId>,
+    pub(crate) iteration_types_cache: HashMap<(TypeId, iteration::IterationCache), Option<iteration::IterationTypes>>,
     /// Flow nodes made while checking; their ids start at `flow_types::SYNTHETIC_FLOW`.
     pub(crate) synthetic_flows: Vec<rustaco_ts_binder::FlowNode>,
     /// `simplifiedForReading` and `simplifiedForWriting`, by (type, writing).
@@ -289,6 +291,7 @@ impl<'p> Checker<'p> {
             computed_enum_types: HashMap::new(),
             enum_member_origin: HashMap::new(),
             assertion_expression_types: HashMap::new(),
+            iteration_types_cache: HashMap::new(),
             synthetic_flows: Vec::new(),
             simplified_types: HashMap::new(),
             instantiation_expression_types: HashMap::new(),

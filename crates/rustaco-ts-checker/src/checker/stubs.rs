@@ -40,7 +40,6 @@ stubs! {
     check_import_type(Node);
     resolve_js_doc_member_name(Node);
     check_unused_identifiers(u32);
-    check_right_hand_side_of_for_of(Node) -> TypeId;
     get_global_record_symbol() -> SymbolId;
     is_function_type(TypeId) -> bool;
     check_grammar_regular_expression_literal(Node);
@@ -56,7 +55,6 @@ stubs! {
     check_spread_expression(Node, u32) -> TypeId;
     check_synthetic_expression(Node) -> TypeId;
     check_tagged_template_expression(Node) -> TypeId;
-    check_yield_expression(Node) -> TypeId;
     get_flow_type_in_constructor(SymbolId, Node) -> TypeId;
     get_flow_type_in_static_blocks(SymbolId, Node) -> TypeId;
     get_flow_type_of_property(Node, SymbolId) -> TypeId;
@@ -74,8 +72,6 @@ stubs! {
 }
 
 stubs! {
-    get_iterated_type_or_element_type(u32, TypeId, TypeId, Node, bool) -> Option<TypeId>;
-    check_iterated_type_or_element_type(u32, TypeId, TypeId, Node) -> TypeId;
 }
 
 stubs! {
