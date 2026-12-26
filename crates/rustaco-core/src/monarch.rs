@@ -2407,6 +2407,22 @@ impl Registry {
         Some(Value::Object(result))
     }
 
+    /// The composed configuration's `wordPattern` as
+    /// `(source, flags)`, for the editor worker's word-based
+    /// suggestions (`getWordDefinition`).
+    pub fn word_pattern(&self, id: &str) -> Option<(String, String)> {
+        let conf = self.conf(id)?;
+        let pattern = conf.get("wordPattern")?;
+        Some((
+            pattern.get("$re")?.as_str()?.to_string(),
+            pattern
+                .get("flags")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+        ))
+    }
+
     fn insert_bundled_conf(&self, language_id: &str) {
         let Some(conf) = self.bundled_confs.get(language_id).cloned() else {
             return;

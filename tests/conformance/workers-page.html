@@ -52,6 +52,22 @@
       }
     };
 
+    // Worker getters reject before the language is encountered.
+    for (const [name, get] of [
+      ['json getWorker before encounter', () => api.languages.json.getWorker()],
+      ['typescript getWorker before encounter', () => api.languages.typescript.getTypeScriptWorker()],
+      ['javascript getWorker before encounter', () => api.languages.typescript.getJavaScriptWorker()],
+    ]) {
+      await attempt(name, async () => {
+        try {
+          await get();
+          return 'resolved';
+        } catch (e) {
+          return `rejected: ${e}`;
+        }
+      });
+    }
+
     // JSON worker: diagnostics through the pinned JSON worker.
     const jsonModel = api.editor.createModel('{"a": 1,}', 'json', api.Uri.parse('file:///test.json'));
     await attempt('json worker diagnostics', async () => {
@@ -137,6 +153,603 @@
 
     jsonModel.dispose();
     tsModel.dispose();
+
+    // -- Provider registration from the workers (milestone 9) --
+    // Each case opens an editor over a model in the language (the
+    // encounter that registers Monaco's providers), drives the
+    // feature the way a user does, and records the observable
+    // result: suggest/hover/outline/hints DOM text, the value
+    // after formatting or renaming, selections and decorations.
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const waitFor = async (fn, timeout = 12000) => {
+      const start = Date.now();
+      for (;;) {
+        const value = fn();
+        if (value) return value;
+        if (Date.now() - start > timeout) return null;
+        await sleep(100);
+      }
+    };
+    const norm = (text) => (text ?? '').replace(/\s+/g, ' ').trim();
+    const rowsText = (selector) => [...document.querySelectorAll(selector)]
+      .map((row) => norm(row.textContent)).filter(Boolean);
+    let uriPool = 0;
+    const withEditor = async (value, languageId, options, run) => {
+      const ext = { typescript: 'ts', javascript: 'js' }[languageId] ?? languageId;
+      const model = api.editor.createModel(
+        value, languageId, api.Uri.parse(`file:///case${++uriPool}.${ext}`));
+      const editor = api.editor.create(document.getElementById('editor'), {
+        model, automaticLayout: true, minimap: { enabled: false }, ...options,
+      });
+      editor.focus();
+      try {
+        return await run(editor, model);
+      } finally {
+        editor.dispose();
+        model.dispose();
+        document.getElementById('editor').innerHTML = '';
+      }
+    };
+    const suggestLabels = async (editor, position) => {
+      editor.setPosition(position);
+      editor.trigger('test', 'editor.action.triggerSuggest', {});
+      const rows = await waitFor(() => {
+        // The highlighted label only: resolved details appear
+        // asynchronously and would race the snapshot.
+        const found = rowsText(
+          '.suggest-widget .monaco-list-row .monaco-highlighted-label');
+        return found.length ? found : null;
+      });
+      editor.trigger('test', 'hideSuggestWidget', {});
+      return rows;
+    };
+    const hoverText = async (editor, position) => {
+      editor.setPosition(position);
+      editor.getAction('editor.action.showHover').run();
+      const text = await waitFor(() => {
+        const node = document.querySelector('.monaco-hover');
+        const value = node && norm(node.textContent);
+        return value ? value : null;
+      });
+      editor.getAction('editor.action.hideHover').run();
+      return text;
+    };
+    const outlineLabels = async (editor) => {
+      // Monaco loads the mode module asynchronously on first
+      // encounter, so the outline action may need a retry until
+      // its provider registers.
+      let rows = null;
+      for (let i = 0; i < 12 && !rows; i++) {
+        editor.getAction('editor.action.quickOutline').run();
+        rows = await waitFor(() => {
+          const found = rowsText('.quick-input-widget .monaco-list-row');
+          return found.length ? found : null;
+        }, 1000);
+      }
+      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true,
+      }));
+      await sleep(200);
+      return rows;
+    };
+    const formatValue = async (editor, model) => {
+      editor.getAction('editor.action.formatDocument').run();
+      await waitFor(() => model.getValue() !== formatValue.before, 10000);
+      await sleep(300);
+      return model.getValue();
+    };
+    const decorationRanges = (model, needle) => model.getAllDecorations()
+      .filter((d) => (d.options.className ?? '').includes(needle)
+        || (d.options.inlineClassName ?? '').includes(needle))
+      .map((d) => [d.range.startLineNumber, d.range.startColumn,
+        d.range.endLineNumber, d.range.endColumn, d.options.className ?? d.options.inlineClassName])
+      .sort();
+    const highlightsAt = async (editor, model, position) => {
+      editor.setPosition(position);
+      return waitFor(() => {
+        const found = decorationRanges(model, 'wordHighlight');
+        return found.length ? found : null;
+      });
+    };
+    const definitionAt = async (editor, position) => {
+      editor.setPosition(position);
+      editor.trigger('test', 'editor.action.revealDefinition', {});
+      await sleep(1500);
+      const selection = editor.getSelection();
+      return [selection.startLineNumber, selection.startColumn,
+        selection.endLineNumber, selection.endColumn];
+    };
+
+    await attempt('css completion', () => withEditor(
+      '.a {\n  col\n}', 'css', {}, async (editor) =>
+        (await suggestLabels(editor, { lineNumber: 2, column: 6 }))?.slice(0, 8)));
+    await attempt('css hover', () => withEditor(
+      '.a { color: red; }', 'css', {}, async (editor) =>
+        hoverText(editor, { lineNumber: 1, column: 7 })));
+    await attempt('css symbols', () => withEditor(
+      '.a { color: red; }\n#b { top: 0; }', 'css', {}, async (editor) =>
+        outlineLabels(editor)));
+    await attempt('css format', () => withEditor(
+      '.a{color:red}', 'css', {}, async (editor, model) => {
+        formatValue.before = model.getValue();
+        return formatValue(editor, model);
+      }));
+    await attempt('css definition', () => withEditor(
+      ':root { --x: red; }\n.a { color: var(--x); }', 'css', {},
+      async (editor) => definitionAt(editor, { lineNumber: 2, column: 20 })));
+    await attempt('css colors', () => withEditor(
+      '.a { color: #ff0000; background: rgb(0, 128, 255); }', 'css', {},
+      async (editor, model) => waitFor(() => {
+        const found = document.querySelectorAll('.colorpicker-color-decoration');
+        return found.length ? found.length : null;
+      })));
+    await attempt('css folding', () => withEditor(
+      '.a {\n  color: red;\n}\n.b {\n  top: 0;\n}', 'css', {},
+      async (editor) => {
+        const visible = () => editor.getVisibleRanges()
+          .map((r) => [r.startLineNumber, r.endLineNumber]);
+        await waitFor(() => {
+          editor.getAction('editor.foldAll').run();
+          return visible().length > 1 ? visible() : null;
+        }, 10000);
+        await sleep(300);
+        return visible();
+      }));
+    await attempt('css selection range', () => withEditor(
+      '.a { color: red; }', 'css', {}, async (editor) => {
+        editor.setPosition({ lineNumber: 1, column: 14 });
+        await sleep(1000);
+        editor.trigger('test', 'editor.action.smartSelect.expand', {});
+        await sleep(1000);
+        const s = editor.getSelection();
+        return [s.startLineNumber, s.startColumn, s.endLineNumber, s.endColumn];
+      }));
+    await attempt('css highlights', () => withEditor(
+      ':root { --x: red; }\n.a { color: var(--x); }', 'css', {},
+      async (editor, model) => highlightsAt(editor, model, { lineNumber: 2, column: 20 })));
+
+    await attempt('less completion', () => withEditor(
+      '.a {\n  col\n}', 'less', {}, async (editor) =>
+        (await suggestLabels(editor, { lineNumber: 2, column: 6 }))?.slice(0, 4)));
+    await attempt('scss completion', () => withEditor(
+      '.a {\n  col\n}', 'scss', {}, async (editor) =>
+        (await suggestLabels(editor, { lineNumber: 2, column: 6 }))?.slice(0, 4)));
+    await attempt('html completion', () => withEditor(
+      '<di', 'html', {}, async (editor) =>
+        (await suggestLabels(editor, { lineNumber: 1, column: 4 }))?.slice(0, 8)));
+    await attempt('html hover', () => withEditor(
+      '<div>hi</div>', 'html', {}, async (editor) =>
+        hoverText(editor, { lineNumber: 1, column: 3 })));
+    await attempt('html symbols', () => withEditor(
+      '<html><body><div id="a"></div></body></html>', 'html', {},
+      async (editor) => outlineLabels(editor)));
+    await attempt('html links', () => withEditor(
+      '<a href="https://example.com/x">x</a>', 'html', {},
+      async (editor, model) => waitFor(() => {
+        const found = decorationRanges(model, 'detected-link');
+        return found.length ? found : null;
+      })));
+    await attempt('html format', () => withEditor(
+      '<div><p>hi</p></div>', 'html', {}, async (editor, model) => {
+        formatValue.before = model.getValue();
+        return formatValue(editor, model);
+      }));
+    await attempt('html highlights', () => withEditor(
+      '<div>hi</div>', 'html', {}, async (editor, model) =>
+        highlightsAt(editor, model, { lineNumber: 1, column: 3 })));
+
+    await attempt('handlebars symbols', () => withEditor(
+      '<div>{{name}}</div>', 'handlebars', {}, async (editor) =>
+        outlineLabels(editor)));
+    await attempt('razor symbols', () => withEditor(
+      '<div>@name</div>', 'razor', {}, async (editor) =>
+        outlineLabels(editor)));
+    await attempt('json completion', () => withEditor(
+      '{\n  "name": "x",\n  \n}', 'json', {}, async (editor) =>
+        (await suggestLabels(editor, { lineNumber: 3, column: 3 }))?.slice(0, 8)));
+    await attempt('json symbols', () => withEditor(
+      '{"a": {"b": 1}, "c": [1, 2]}', 'json', {}, async (editor) =>
+        outlineLabels(editor)));
+    await attempt('json format', () => withEditor(
+      '{"a":1,"b":[1,2]}', 'json', {}, async (editor, model) => {
+        formatValue.before = model.getValue();
+        return formatValue(editor, model);
+      }));
+    await attempt('json colors', () => withEditor(
+      '{"a": "#ff0000"}', 'json', {}, async () => waitFor(() => {
+        const found = document.querySelectorAll('.colorpicker-color-decoration');
+        return found.length ? found.length : null;
+      })));
+    await attempt('json folding', () => withEditor(
+      '{\n  "a": {\n    "b": 1\n  }\n}', 'json', {}, async (editor) => {
+        const visible = () => editor.getVisibleRanges()
+          .map((r) => [r.startLineNumber, r.endLineNumber]);
+        await waitFor(() => {
+          editor.getAction('editor.foldAll').run();
+          return visible().length > 1 ? visible() : null;
+        }, 10000);
+        await sleep(300);
+        return visible();
+      }));
+
+    await attempt('typescript completion', () => withEditor(
+      'const obj = { alpha: 1, beta: 2 };\nobj.', 'typescript', {},
+      async (editor) =>
+        (await suggestLabels(editor, { lineNumber: 2, column: 5 }))?.slice(0, 8)));
+    await attempt('typescript hover', () => withEditor(
+      'const answer: number = 42;\nanswer;', 'typescript', {},
+      async (editor) => hoverText(editor, { lineNumber: 2, column: 3 })));
+    await attempt('typescript symbols', () => withEditor(
+      'class Foo {\n  bar() {}\n}\nfunction baz() {}', 'typescript', {},
+      async (editor) => outlineLabels(editor)));
+    await attempt('typescript definition', () => withEditor(
+      'const answer = 42;\nanswer + 1;', 'typescript', {},
+      async (editor) => definitionAt(editor, { lineNumber: 2, column: 3 })));
+    await attempt('typescript definition into lib', () => withEditor(
+      'console.log("hi");', 'typescript', {}, async (editor) => {
+        const selection = await definitionAt(editor, { lineNumber: 1, column: 10 });
+        return {
+          selection,
+          model: editor.getModel()?.uri.toString(),
+          line: editor.getModel()?.getLineContent(selection[0])?.trim().slice(0, 60),
+        };
+      }));
+    await attempt('typescript highlights', () => withEditor(
+      'const answer = 42;\nanswer + answer;', 'typescript', {},
+      async (editor, model) => highlightsAt(editor, model, { lineNumber: 2, column: 3 })));
+    await attempt('typescript signature help', () => withEditor(
+      'function f(a: number, b: string) {}\nf(', 'typescript', {},
+      async (editor) => {
+        editor.setPosition({ lineNumber: 2, column: 3 });
+        editor.trigger('test', 'editor.action.triggerParameterHints', {});
+        return waitFor(() => {
+          const node = document.querySelector('.parameter-hints-widget');
+          const value = node && norm(node.textContent);
+          return value ? value : null;
+        });
+      }));
+    await attempt('typescript format', () => withEditor(
+      'const x={a:1,b:2};', 'typescript', {}, async (editor, model) => {
+        formatValue.before = model.getValue();
+        return formatValue(editor, model);
+      }));
+    await attempt('typescript rename', () => withEditor(
+      'const answer = 42;\nanswer + 1;', 'typescript', {},
+      async (editor, model) => {
+        editor.setPosition({ lineNumber: 2, column: 3 });
+        editor.getAction('editor.action.rename').run();
+        const input = await waitFor(() =>
+          document.querySelector('.rename-box input, .rename-input'));
+        if (!input) return 'no rename input';
+        await waitFor(() => input.value === 'answer' ? true : null, 5000);
+        input.focus();
+        input.value = 'result';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new KeyboardEvent('keydown', {
+          key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true,
+        }));
+        await waitFor(() => model.getValue().includes('result'));
+        await sleep(300);
+        return model.getValue();
+      }));
+    await attempt('typescript code action', () => withEditor(
+      'const x: number = "s";', 'typescript', {}, async (editor, model) => {
+        await waitFor(() =>
+          api.editor.getModelMarkers({ resource: model.uri }).length);
+        editor.setPosition({ lineNumber: 1, column: 7 });
+        editor.trigger('test', 'editor.action.quickFix', {});
+        const rows = await waitFor(() => {
+          const found = rowsText(
+            '.context-view .monaco-list-row, .action-widget .monaco-list-row');
+          return found.length ? found : null;
+        });
+        document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', {
+          key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true,
+        }));
+        return rows;
+      }));
+    await attempt('typescript inlay hints', () => withEditor(
+      'function f(count: number) {}\nconst total = 1;\nf(total);',
+      'typescript', { inlayHints: { enabled: 'on' } }, async () => {
+        api.languages.typescript.typescriptDefaults.setInlayHintsOptions({
+          includeInlayParameterNameHints: 'all',
+          includeInlayVariableTypeHints: true,
+        });
+        const found = await waitFor(() => {
+          const hints = [...document.querySelectorAll('.inlay-hint, .inlay-hints-decoration')]
+            .map((n) => norm(n.textContent)).filter(Boolean);
+          return hints.length ? hints : null;
+        }, 10000);
+        api.languages.typescript.typescriptDefaults.setInlayHintsOptions({});
+        return found;
+      }));
+    await attempt('javascript completion', () => withEditor(
+      'const obj = { alpha: 1 };\nobj.', 'javascript', {},
+      async (editor) =>
+        (await suggestLabels(editor, { lineNumber: 2, column: 5 }))?.slice(0, 8)));
+    await attempt('javascript diagnostics markers', () => withEditor(
+      'const x = ;', 'javascript', {}, async (editor, model) => {
+        const markers = await waitFor(() => {
+          const found = api.editor.getModelMarkers({ resource: model.uri });
+          return found.length ? found : null;
+        });
+        return markers?.map((m) => [m.message, m.severity, m.owner]);
+      }));
+
+    // A user provider shares the score group with the mode's
+    // provider; an exclusive selector zeroes the mode's provider.
+    await attempt('css user provider ordering', () => withEditor(
+      '.a {\n  col\n}', 'css', {}, async (editor) => {
+        const registration = api.languages.registerCompletionItemProvider('css', {
+          provideCompletionItems: () => ({
+            suggestions: [{
+              label: 'zzz-user-item', kind: 18, insertText: 'zzz-user-item',
+              range: {
+                startLineNumber: 2, startColumn: 3,
+                endLineNumber: 2, endColumn: 6,
+              },
+            }],
+          }),
+        });
+        try {
+          const labels = await suggestLabels(editor, { lineNumber: 2, column: 6 });
+          return {
+            hasUser: labels?.some((l) => l.includes('zzz-user-item')),
+            hasColor: labels?.some((l) => l.startsWith('color')),
+            count: labels?.length,
+          };
+        } finally {
+          registration.dispose();
+        }
+      }));
+    await attempt('css exclusive provider', () => withEditor(
+      '.a {\n  col\n}', 'css', {}, async (editor) => {
+        const registration = api.languages.registerCompletionItemProvider(
+          { language: 'css', exclusive: true }, {
+            provideCompletionItems: () => ({
+              suggestions: [{
+                label: 'only-user-item', kind: 18, insertText: 'only-user-item',
+                range: {
+                  startLineNumber: 2, startColumn: 3,
+                  endLineNumber: 2, endColumn: 6,
+                },
+              }],
+            }),
+          });
+        try {
+          return suggestLabels(editor, { lineNumber: 2, column: 6 });
+        } finally {
+          registration.dispose();
+        }
+      }));
+
+    // Mode configuration: JSON re-registers its providers when the
+    // configuration changes; CSS does not (Monaco's mode files).
+    await attempt('json mode configuration toggle', () => withEditor(
+      '{"a": 1,}', 'json', {}, async (editor, model) => {
+        const defaults = api.languages.json.jsonDefaults;
+        const original = defaults.modeConfiguration;
+        await waitFor(() =>
+          api.editor.getModelMarkers({ resource: model.uri }).length);
+        defaults.setModeConfiguration({ ...original, diagnostics: false });
+        await sleep(1000);
+        const cleared = api.editor.getModelMarkers({ resource: model.uri }).length;
+        defaults.setModeConfiguration(original);
+        const restored = await waitFor(() =>
+          api.editor.getModelMarkers({ resource: model.uri }).length);
+        return { cleared, restored: !!restored };
+      }));
+    await attempt('css mode configuration not re-registered', () => withEditor(
+      '.a {\n  col\n}', 'css', {}, async (editor) => {
+        const defaults = api.languages.css.cssDefaults;
+        const original = defaults.modeConfiguration;
+        defaults.setModeConfiguration({ ...original, completionItems: false });
+        try {
+          const labels = await suggestLabels(editor, { lineNumber: 2, column: 6 });
+          return labels?.some((l) => l.startsWith('color'));
+        } finally {
+          defaults.setModeConfiguration(original);
+        }
+      }));
+
+    // -- Editor worker offload (milestone 9) --
+    await attempt('word based suggestions current document', () => withEditor(
+      'alpha alpine beta\nal', 'plaintext',
+      { wordBasedSuggestions: 'currentDocument' }, async (editor) =>
+        suggestLabels(editor, { lineNumber: 2, column: 3 })));
+    await attempt('word based suggestions matching documents', async () => {
+      const other = api.editor.createModel(
+        'gamma gasket', 'plaintext', api.Uri.parse('file:///other.txt'));
+      const otherLang = api.editor.createModel(
+        'gadget', 'css', api.Uri.parse('file:///other.css'));
+      try {
+        return await withEditor(
+          'ga', 'plaintext', { wordBasedSuggestions: 'matchingDocuments' },
+          async (editor) => suggestLabels(editor, { lineNumber: 1, column: 3 }));
+      } finally {
+        other.dispose();
+        otherLang.dispose();
+      }
+    });
+    await attempt('word based suggestions all documents', async () => {
+      const otherLang = api.editor.createModel(
+        'gadget', 'css', api.Uri.parse('file:///other2.css'));
+      try {
+        return await withEditor(
+          'ga', 'plaintext', { wordBasedSuggestions: 'allDocuments' },
+          async (editor) => suggestLabels(editor, { lineNumber: 1, column: 3 }));
+      } finally {
+        otherLang.dispose();
+      }
+    });
+    await attempt('word based suggestions off', () => withEditor(
+      'alpha alpine\nal', 'plaintext', { wordBasedSuggestions: 'off' },
+      async (editor) => {
+        editor.setPosition({ lineNumber: 2, column: 3 });
+        editor.trigger('test', 'editor.action.triggerSuggest', {});
+        await sleep(1500);
+        const rows = rowsText(
+          '.suggest-widget .monaco-list-row .monaco-highlighted-label');
+        editor.trigger('test', 'hideSuggestWidget', {});
+        return rows;
+      }));
+    await attempt('default links', () => withEditor(
+      'see https://example.com/path and www.example.org or mail a@b.com end',
+      'plaintext', {}, async (editor, model) => waitFor(() => {
+        const found = decorationRanges(model, 'detected-link');
+        return found.length ? found : null;
+      })));
+    await attempt('diff computation', async () => {
+      const original = api.editor.createModel(
+        'one\ntwo\nthree\nfour', 'plaintext', api.Uri.parse('file:///orig.txt'));
+      const modified = api.editor.createModel(
+        'one\n2\nthree\nfour\nfive', 'plaintext', api.Uri.parse('file:///mod.txt'));
+      const diff = api.editor.createDiffEditor(
+        document.getElementById('editor'), { automaticLayout: true });
+      try {
+        diff.setModel({ original, modified });
+        const changes = await waitFor(() => {
+          const found = diff.getLineChanges();
+          return found?.length ? found : null;
+        });
+        return changes?.map((c) => [
+          c.originalStartLineNumber, c.originalEndLineNumber,
+          c.modifiedStartLineNumber, c.modifiedEndLineNumber,
+          c.innerChanges?.map((i) => [
+            i.originalRange.startLineNumber, i.originalRange.startColumn,
+            i.originalRange.endLineNumber, i.originalRange.endColumn,
+            i.modifiedRange.startLineNumber, i.modifiedRange.startColumn,
+            i.modifiedRange.endLineNumber, i.modifiedRange.endColumn,
+          ]),
+        ]);
+      } finally {
+        diff.dispose();
+        original.dispose();
+        modified.dispose();
+        document.getElementById('editor').innerHTML = '';
+      }
+    });
+    await attempt('format minimal edits', () => withEditor(
+      'const x = 1;\nconst y = 2;', 'plaintext', {}, async (editor, model) => {
+        const registration = api.languages.registerDocumentFormattingEditProvider(
+          'plaintext', {
+            provideDocumentFormattingEdits: (m) => [{
+              range: m.getFullModelRange(),
+              text: 'const x = 1;\nconst y = 3;',
+            }],
+          });
+        try {
+          const decorationIds = model.deltaDecorations([], [{
+            range: {
+              startLineNumber: 1, startColumn: 7,
+              endLineNumber: 1, endColumn: 8,
+            },
+            options: { inlineClassName: 'minimal-edit-probe' },
+          }]);
+          formatValue.before = model.getValue();
+          const value = await formatValue(editor, model);
+          const range = model.getDecorationRange(decorationIds[0]);
+          return {
+            value,
+            decoration: range && [range.startLineNumber, range.startColumn,
+              range.endLineNumber, range.endColumn],
+          };
+        } finally {
+          registration.dispose();
+        }
+      }));
+
+    // -- dropOrPasteInto (milestone 9) --
+    const pasteInto = async (editor, model, data) => {
+      editor.focus();
+      editor.setPosition({ lineNumber: 1, column: 1 });
+      const transfer = new DataTransfer();
+      for (const [type, value] of Object.entries(data)) {
+        transfer.setData(type, value);
+      }
+      document.activeElement.dispatchEvent(new ClipboardEvent('paste', {
+        clipboardData: transfer, bubbles: true, cancelable: true,
+      }));
+      await sleep(600);
+      return {
+        value: model.getValue(),
+        widget: !!document.querySelector('.post-edit-widget'),
+        position: editor.getPosition(),
+      };
+    };
+    await attempt('paste text and html', () => withEditor(
+      '', 'plaintext', {}, (editor, model) => pasteInto(editor, model, {
+        'text/plain': 'plain', 'text/html': '<b>bold</b>',
+      })));
+    await attempt('paste uri list path', () => withEditor(
+      '', 'plaintext', {}, (editor, model) => pasteInto(editor, model, {
+        'text/plain': 'file:///tmp/a.txt',
+        'text/uri-list': 'file:///tmp/a.txt',
+      })));
+    await attempt('paste uri list https', () => withEditor(
+      '', 'plaintext', {}, (editor, model) => pasteInto(editor, model, {
+        'text/plain': 'https://example.com/x',
+        'text/uri-list': 'https://example.com/x',
+      })));
+    await attempt('paste uri list pasteAs disabled', () => withEditor(
+      '', 'plaintext', { pasteAs: { enabled: false } },
+      (editor, model) => pasteInto(editor, model, {
+        'text/plain': 'file:///tmp/a.txt',
+        'text/uri-list': 'file:///tmp/a.txt',
+      })));
+    await attempt('paste html only', () => withEditor(
+      'x', 'plaintext', {}, (editor, model) => pasteInto(editor, model, {
+        'text/html': '<b>bold</b>',
+      })));
+    await attempt('pasteAs action reads text', () => withEditor(
+      '', 'plaintext', {}, async (editor, model) => {
+        await navigator.clipboard.writeText('from clipboard');
+        editor.focus();
+        await editor.getAction('editor.action.pasteAs').run({ kind: 'html' });
+        await sleep(600);
+        return {
+          value: model.getValue(),
+          pick: !!document.querySelector('.quick-input-widget'),
+        };
+      }));
+    await attempt('pasteAsText action', () => withEditor(
+      '', 'plaintext', {}, async (editor, model) => {
+        await navigator.clipboard.writeText('as text');
+        editor.focus();
+        await editor.getAction('editor.action.pasteAsText').run();
+        await sleep(600);
+        return model.getValue();
+      }));
+    const dropInto = async (editor, model, data) => {
+      editor.focus();
+      await sleep(400);
+      const rect = document.getElementById('editor').getBoundingClientRect();
+      const transfer = new DataTransfer();
+      for (const [type, value] of Object.entries(data)) {
+        transfer.setData(type, value);
+      }
+      const target = document.querySelector('.monaco-editor .view-lines')
+        ?? document.getElementById('editor');
+      target.dispatchEvent(new DragEvent('drop', {
+        dataTransfer: transfer, bubbles: true, cancelable: true,
+        clientX: rect.left + 80, clientY: rect.top + 10,
+      }));
+      await sleep(600);
+      return {
+        value: model.getValue(),
+        widget: !!document.querySelector('.post-edit-widget'),
+      };
+    };
+    await attempt('drop text', () => withEditor(
+      'hello world', 'plaintext', {},
+      (editor, model) => dropInto(editor, model, { 'text/plain': 'X' })));
+    await attempt('drop uri list path', () => withEditor(
+      'hello world', 'plaintext', {},
+      (editor, model) => dropInto(editor, model, {
+        'text/plain': 'file:///tmp/b.txt',
+        'text/uri-list': 'file:///tmp/b.txt',
+      })));
+
     return results;
   };
 </script>

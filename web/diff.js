@@ -1,48 +1,74 @@
 // The diff editor (`createDiffEditor`, `createMultiFileDiffEditor`),
 // Monaco 0.58.0's `DiffEditorWidget` and friends ported to plain JS
-// glue around two Rustaco editors. The diff computation itself is the
-// pinned Monaco code vendored unchanged in `web/pinned/` (legacy,
-// default, and the external `@vscode/diff` engine), loaded lazily on
-// first use the way Monaco loads it in the editor worker; everything
+// glue around two Rustaco editors. The diff computation runs in
+// the pinned editor worker (web/editor-worker.js), as Monaco's
+// does; everything
 // observable here — DOM structure and classes, layout arithmetic,
 // decorations, view zones, events — follows the Monaco sources
 // (`editor/browser/widget/diffEditor/*`).
 //
-// Recorded gaps (docs/PORT_PLAN.md): diff-editor breadcrumbs need the
-// document-symbol outline model, structural diff needs its provider
-// registry, and the multi-file editor's model-setting API is an
-// extension (Monaco's standalone wrapper exposes none).
+// The hide-unchanged widget's breadcrumbs come from the document-
+// symbol outline model of the modified model
+// (`diffEditorBreadcrumbs`), injected by `web/rustaco.js`. The
+// multi-file editor matches Monaco's standalone wrapper exactly:
+// it exposes only `dispose` and renders the loading placeholder,
+// because the wrapper offers no way to set models.
 
 import { Emitter } from './events.js';
 import { Position, Range } from './types.js';
 import { applyThemeOptions, onDidChangeTheme, registerEditorContainer, themeColor } from './theme.js';
+import { computeDiffInWorker } from './editor-worker.js';
 
 // The inner-editor factory, injected by `web/rustaco.js` to avoid a
 // circular import: `(container, options) => StandaloneEditor`.
 let createInnerEditor = null;
-export function initDiffEditor(factory) {
+// The breadcrumbs outline source: `{ symbols(model), icon(kind),
+// onDidChange(listener) }`, injected by `web/rustaco.js` (which owns
+// the document-symbol provider registry).
+let outlineSource = null;
+export function initDiffEditor(factory, outline) {
   createInnerEditor = factory;
+  outlineSource = outline ?? null;
+}
+
+/**
+ * `DiffEditorBreadcrumbsSource.getBreadcrumbItems`: the symbols that
+ * start inside the hidden range and end outside it, largest span
+ * first.
+ */
+function breadcrumbItems(symbols, hiddenRange) {
+  const contains = (line) => line >= hiddenRange.startLineNumber
+    && line < hiddenRange.endLineNumberExclusive;
+  return symbols
+    .filter((symbol) => contains(symbol.range.startLineNumber)
+      && !contains(symbol.range.endLineNumber))
+    .sort((a, b) => (b.range.endLineNumber - b.range.startLineNumber)
+      - (a.range.endLineNumber - a.range.startLineNumber))
+    .map((symbol) => ({
+      name: symbol.name,
+      kind: symbol.kind,
+      startLineNumber: symbol.range.startLineNumber,
+    }));
 }
 
 // ---------------------------------------------------------------------
-// Pinned diff computation, loaded on first use.
+// The pinned diff result classes, loaded on first use; the
+// computation itself runs in the pinned editor worker.
 
 let pinnedPromise = null;
 let pinned = null;
 function loadPinned() {
   pinnedPromise ??= Promise.all([
-    import('./pinned/vs/editor/common/diff/linesDiffComputers.js'),
-    import('./pinned/vs/editor/common/diff/linesDiffWithFallback.js'),
     import('./pinned/vs/editor/common/diff/rangeMapping.js'),
+    import('./pinned/vs/editor/common/diff/linesDiffComputer.js'),
     import('./pinned/vs/editor/common/core/ranges/lineRange.js'),
     import('./pinned/vs/editor/common/core/range.js'),
-  ]).then(([computers, fallback, rangeMapping, lineRange, range]) => {
+  ]).then(([rangeMapping, linesDiffComputer, lineRange, range]) => {
     pinned = {
-      computers: computers.linesDiffComputers,
-      resolveWithFallback: fallback.resolveLinesDiffComputerWithFallback,
       DetailedLineRangeMapping: rangeMapping.DetailedLineRangeMapping,
       LineRangeMapping: rangeMapping.LineRangeMapping,
       RangeMapping: rangeMapping.RangeMapping,
+      MovedText: linesDiffComputer.MovedText,
       LineRange: lineRange.LineRange,
       LineRangeSet: lineRange.LineRangeSet,
       PinnedRange: range.Range,
@@ -50,16 +76,6 @@ function loadPinned() {
     return pinned;
   });
   return pinnedPromise;
-}
-
-function resolveComputer(algorithm) {
-  const c = pinned.computers;
-  switch (algorithm) {
-    case 'legacy': return c.getLegacy();
-    case 'advanced-external': return c.getAdvancedExternal();
-    case 'advanced-wasm': return c.getAdvancedWasm();
-    default: return c.getDefault();
-  }
 }
 
 // ---------------------------------------------------------------------
@@ -645,6 +661,8 @@ class DiffEditorViewModel {
   dispose() {
     this._disposed = true;
     clearTimeout(this._debounceTimer);
+    clearTimeout(this._breadcrumbTimer);
+    this._breadcrumbContentListener?.dispose();
     for (const listener of this._listeners) listener.dispose();
     if (!this.model.original.isDisposed()) {
       this.model.original.deltaDecorations(this._originalDecorationIds, []);
@@ -657,10 +675,11 @@ class DiffEditorViewModel {
   }
 }
 
+const diffCache = new Map();
+
 /**
  * Monaco's document diff provider: the empty-original special case,
- * then the pinned computer for the algorithm (with the pinned
- * fallback wrapper for the external engine).
+ * then the pinned editor worker's `$computeDiff` for the algorithm.
  */
 async function computeDocumentDiff(original, modified, options) {
   const { DetailedLineRangeMapping, LineRange, RangeMapping, PinnedRange } = pinned;
@@ -680,26 +699,27 @@ async function computeDocumentDiff(original, modified, options) {
       quitEarly: false,
     };
   }
-  const compute = await pinned.resolveWithFallback(
-    options.diffAlgorithm, (algorithm) => resolveComputer(algorithm));
-  const originalLines = original.getLinesContent();
-  const modifiedLines = modified.getLinesContent();
-  const { result } = compute(originalLines, modifiedLines, {
+  // Monaco's worker-based provider caches by model pair, ids,
+  // alternative version ids and options (at most ten entries).
+  const uriKey = JSON.stringify([original.uri.toString(), modified.uri.toString()]);
+  const context = JSON.stringify([
+    original.id, modified.id,
+    original.getAlternativeVersionId(), modified.getAlternativeVersionId(),
+    JSON.stringify(options),
+  ]);
+  const cached = diffCache.get(uriKey);
+  if (cached && cached.context === context) return cached.result;
+  const result = await computeDiffInWorker(original, modified, {
     ignoreTrimWhitespace: options.ignoreTrimWhitespace,
     maxComputationTimeMs: options.maxComputationTimeMs,
     computeMoves: options.computeMoves,
-  }, false);
-  let identical = false;
-  if (result.changes.length === 0) {
-    identical = originalLines.length === modifiedLines.length
-      && originalLines.every((line, i) => line === modifiedLines[i]);
+  }, options.diffAlgorithm, false, pinned);
+  if (!result) throw new Error('no diff result available');
+  if (diffCache.size > 10) {
+    diffCache.delete(diffCache.keys().next().value);
   }
-  return {
-    changes: result.changes,
-    moves: result.movedTexts || [],
-    identical,
-    quitEarly: result.hitTimeout,
-  };
+  diffCache.set(uriKey, { result, context });
+  return result;
 }
 
 function normalizeDocumentDiff(diff, original, modified) {
@@ -1469,18 +1489,18 @@ class DiffOverviewRuler {
 }
 
 // ---------------------------------------------------------------------
-// Hide unchanged regions widget (`CollapsedCodeOverlayWidget`).
-// Breadcrumbs need the document-symbol outline model, which is not
-// ported; the widget shows the hidden-lines label only (recorded gap).
+// Hide unchanged regions widget (`CollapsedCodeOverlayWidget`),
+// with the outline breadcrumbs after the hidden-lines label.
 
 class CollapsedCodeWidget {
-  constructor(editor, region, range, hide, options, onRevealLine) {
+  constructor(editor, region, range, hide, options, onRevealLine, symbols) {
     this._editor = editor;
     this._region = region;
     this._range = range;
     this._hide = hide;
     this._options = options;
     this._onRevealLine = onRevealLine;
+    this._symbols = symbols ?? [];
     const root = document.createElement('div');
     root.className = 'diff-hidden-lines-widget';
     root.style.position = 'absolute';
@@ -1618,16 +1638,48 @@ class CollapsedCodeWidget {
     }
     if (!this._hide) {
       this._first.style.width = `${this._editor.getLayoutInfo().contentLeft}px`;
-      const lineCount = region.getHiddenModifiedRange().length;
+      const hiddenRange = region.getHiddenModifiedRange();
+      const lineCount = hiddenRange.length;
       const span = document.createElement('span');
       span.title = 'Double click to unfold';
+      const fullyRevealed = region.visibleLineCountTop
+        + region.visibleLineCountBottom === region.lineCount;
       span.textContent = `${lineCount} hidden lines`;
       span.addEventListener('dblclick', (e) => {
         if (e.button !== 0) return;
         e.preventDefault();
         region.showAll();
       });
-      this._others.replaceChildren(span);
+      const children = [span];
+      const items = fullyRevealed
+        ? [] : breadcrumbItems(this._symbols, hiddenRange);
+      if (items.length > 0) {
+        const separator = document.createElement('span');
+        separator.textContent = '\u00a0\u00a0|\u00a0\u00a0';
+        children.push(separator);
+        items.forEach((item, index) => {
+          const divItem = document.createElement('div');
+          divItem.className = 'breadcrumb-item';
+          divItem.style.cssText = 'display:flex;align-items:center;';
+          const icon = document.createElement('span');
+          icon.className = `codicon codicon-${outlineSource?.icon(item.kind) ?? 'symbol-property'}`;
+          const label = document.createElement('span');
+          label.className = 'breadcrumb-label';
+          label.textContent = item.name;
+          divItem.append(icon, document.createTextNode('\u00a0'), label);
+          if (index !== items.length - 1) {
+            const chevron = document.createElement('span');
+            chevron.className = 'codicon codicon-chevron-right';
+            divItem.append(chevron);
+          }
+          divItem.addEventListener('click', (event) => {
+            event.stopPropagation();
+            this._onRevealLine(item.startLineNumber);
+          });
+          children.push(divItem);
+        });
+      }
+      this._others.replaceChildren(...children);
     } else {
       this._others.replaceChildren();
     }
@@ -2137,8 +2189,8 @@ const diffEditorAdded = new Emitter();
 export function getDiffEditors() {
   return [...diffEditors];
 }
-export function onDidCreateDiffEditor(listener, thisArgs, disposables) {
-  return diffEditorAdded.event(listener, thisArgs, disposables);
+export function onDidCreateDiffEditor(listener) {
+  return diffEditorAdded.event(listener, arguments[1], arguments[2]);
 }
 
 class DiffEditorWidget {
@@ -2197,6 +2249,9 @@ class DiffEditorWidget {
     this._movedLines = null;
     this._zoneIds = { original: [], modified: [] };
     this._hideWidgets = [];
+    this._breadcrumbSymbols = [];
+    this._breadcrumbModel = null;
+    this._breadcrumbTimer = 0;
     this._revertButtons = [];
     this._ignoreScrollSync = false;
     this._layingOut = false;
@@ -2224,6 +2279,10 @@ class DiffEditorWidget {
     this._syncFeatures();
     this._movedLines = new MovedBlocksLines(root, this);
     this._bindEditorEvents();
+    if (outlineSource?.onDidChange) {
+      this._listeners.push(outlineSource.onDidChange(
+        () => this._refreshBreadcrumbs()));
+    }
     this._setupSmoothResize();
     this._setupAutomaticLayout();
     this._layout();
@@ -2603,6 +2662,7 @@ class DiffEditorWidget {
     this._original.setModel(viewModel ? viewModel.model.original : null);
     this._modified.setModel(viewModel ? viewModel.model.modified : null);
     this._bindModelDispose(viewModel);
+    this._refreshBreadcrumbs();
     if (!viewModel) {
       // Monaco fires onDidUpdateDiff before onDidChangeModel here.
       this._renderAll();
@@ -2617,6 +2677,38 @@ class DiffEditorWidget {
       setTimeout(() => previous.dispose(), 0);
     }
     this._layout();
+  }
+
+  /**
+   * The breadcrumbs source (`DiffEditorBreadcrumbsSource`): the
+   * outline model of the modified model, refreshed when the model
+   * or the document-symbol providers change and, debounced by
+   * 100ms, when its content changes.
+   */
+  _refreshBreadcrumbs() {
+    const model = this._viewModel?.model.modified ?? null;
+    if (model !== this._breadcrumbModel) {
+      this._breadcrumbModel = model;
+      this._breadcrumbSymbols = [];
+      this._breadcrumbContentListener?.dispose();
+      this._breadcrumbContentListener = model?.onDidChangeContent(() => {
+        clearTimeout(this._breadcrumbTimer);
+        this._breadcrumbTimer = setTimeout(
+          () => this._refreshBreadcrumbs(), 100);
+      });
+    }
+    if (!model || !outlineSource || this._disposed) return;
+    const generation = (this._breadcrumbGeneration ?? 0) + 1;
+    this._breadcrumbGeneration = generation;
+    outlineSource.symbols(model).then((symbols) => {
+      if (this._disposed || generation !== this._breadcrumbGeneration
+        || this._breadcrumbModel !== model) return;
+      this._breadcrumbSymbols = symbols ?? [];
+      for (const widget of this._hideWidgets) {
+        widget._symbols = this._breadcrumbSymbols;
+        widget.update();
+      }
+    }, () => {});
   }
 
   _bindModelDispose(viewModel) {
@@ -2838,7 +2930,8 @@ class DiffEditorWidget {
             ? new CompactCollapsedWidget(editor, region, side === 'original' && !sideBySide)
             : new CollapsedCodeWidget(
               editor, region, range, side === 'original' && !sideBySide, this._options,
-              (line) => viewModel.ensureModifiedLineIsVisible(line, 2));
+              (line) => viewModel.ensureModifiedLineIsVisible(line, 2),
+              this._breadcrumbSymbols);
           this._hideWidgets.push(widget);
           const overlay = editor.getDomNode().querySelector('.overlayWidgets')
             || editor.getDomNode();
@@ -3295,6 +3388,8 @@ class DiffEditorWidget {
     this._disposed = true;
     diffEditors.delete(this);
     this._resizeObserver?.disconnect();
+    clearTimeout(this._breadcrumbTimer);
+    this._breadcrumbContentListener?.dispose();
     for (const listener of this._listeners) listener.dispose();
     for (const listener of this._modelDisposeListeners || []) listener.dispose();
     if (this._viewModel && this._viewModelOwned) this._viewModel.dispose();
@@ -3345,20 +3440,18 @@ export function createDiffEditor(domElement, options, override) {
 
 // ---------------------------------------------------------------------
 // Multi-file diff editor (`MultiDiffEditorWidget`, variant
-// `noCardsNonCompact`). Monaco's standalone wrapper exposes no way to
-// set models — it renders the loading placeholder forever — so the
-// initial DOM matches Monaco and `setViewModel`/`setModel` are a
-// Rustaco extension rendering one diff editor per file entry.
+// `noCardsNonCompact`). Monaco's standalone wrapper returns the raw
+// widget, whose only public method is `dispose`: there is no way to
+// set models, so it renders the loading placeholder forever. The
+// virtualised scrolling, header actions and binary-file handling of
+// the full widget are therefore not reachable standalone, and
+// Rustaco matches the wrapper exactly rather than inventing a
+// content API.
 
 class MultiFileDiffEditor {
-  constructor(container, options = {}) {
-    this._container = container;
-    this._options = options;
+  constructor(container) {
     this._disposed = false;
-    this._entries = [];
-    this._viewModel = undefined;
     this._themeRegistration = registerEditorContainer(container);
-    applyThemeOptions(options);
     const root = document.createElement('div');
     root.className = 'monaco-component multiDiffEditor multiDiffEditor-standard';
     this._root = root;
@@ -3367,172 +3460,49 @@ class MultiFileDiffEditor {
     scrollable.setAttribute('class', 'monaco-scrollable-element ');
     scrollable.setAttribute('role', 'presentation');
     scrollable.style.cssText = 'position:relative;overflow:hidden;';
-    this._scrollContent = document.createElement('div');
-    this._scrollContent.className = 'scrollContent';
+    const scrollContent = document.createElement('div');
+    scrollContent.className = 'scrollContent';
+    const width = container.clientWidth || 0;
     const height = container.clientHeight || 400;
-    this._scrollContent.style.cssText = `overflow:hidden;height:${height}px;overflow-y:auto;`;
+    scrollContent.style.cssText = `overflow:hidden;height:${height}px;`;
     const spacer = document.createElement('div');
     spacer.style.cssText = 'overflow:hidden;position:relative;height:0px;transform:translateY(0px);';
     const editorPlaceholder = document.createElement('div');
     editorPlaceholder.className = 'monaco-editor';
-    this._entriesElement = document.createElement('div');
-    this._scrollContent.append(spacer, editorPlaceholder);
-    scrollable.append(this._scrollContent);
-    for (const orientation of ['horizontal', 'vertical']) {
-      const scrollbar = document.createElement('div');
-      scrollbar.setAttribute('role', 'presentation');
-      scrollbar.setAttribute('aria-hidden', 'true');
-      scrollbar.className = `invisible scrollbar ${orientation}`;
-      scrollbar.style.cssText = orientation === 'horizontal'
-        ? 'position:absolute;width:100%;height:10px;left:0px;bottom:0px;'
-        : 'position:absolute;width:14px;height:100%;right:0px;top:0px;';
-      const slider = document.createElement('div');
-      slider.className = 'slider';
-      slider.style.cssText = orientation === 'horizontal'
-        ? 'position:absolute;top:0px;left:0px;height:10px;transform:translate3d(0px, 0px, 0px);'
-        : 'position:absolute;top:0px;left:0px;width:14px;transform:translate3d(0px, 0px, 0px);';
-      scrollbar.append(slider);
-      scrollable.append(scrollbar);
-    }
+    scrollContent.append(spacer, editorPlaceholder);
+    scrollable.append(scrollContent);
+    // The scrollbars of the compressed virtualised scroll view:
+    // 10px, the horizontal one leaving room for the vertical.
+    const horizontal = document.createElement('div');
+    horizontal.setAttribute('role', 'presentation');
+    horizontal.setAttribute('aria-hidden', 'true');
+    horizontal.className = 'invisible scrollbar horizontal';
+    horizontal.style.cssText = `position:absolute;width:${Math.max(0, width - 10)}px;height:10px;left:0px;bottom:0px;`;
+    const horizontalSlider = document.createElement('div');
+    horizontalSlider.className = 'slider';
+    horizontalSlider.style.cssText = `position:absolute;top:0px;left:0px;height:10px;transform:translate3d(0px, 0px, 0px);contain:strict;width:${Math.max(0, width - 10)}px;`;
+    horizontal.append(horizontalSlider);
+    const vertical = document.createElement('div');
+    vertical.setAttribute('role', 'presentation');
+    vertical.setAttribute('aria-hidden', 'true');
+    vertical.className = 'invisible scrollbar vertical';
+    vertical.style.cssText = `position:absolute;width:10px;height:${height}px;right:0px;top:0px;`;
+    const verticalSlider = document.createElement('div');
+    verticalSlider.className = 'slider';
+    verticalSlider.style.cssText = `position:absolute;top:0px;left:0px;width:10px;transform:translate3d(0px, 0px, 0px);contain:strict;height:${height}px;`;
+    vertical.append(verticalSlider);
+    scrollable.append(horizontal, vertical);
     scrollWrapper.append(scrollable);
-    this._placeholder = document.createElement('div');
-    this._placeholder.className = 'placeholder visible';
-    this._placeholder.textContent = 'Loading...';
-    root.append(scrollWrapper, this._placeholder);
+    const placeholder = document.createElement('div');
+    placeholder.className = 'placeholder visible';
+    placeholder.textContent = 'Loading...';
+    root.append(scrollWrapper, placeholder);
     container.append(root);
-  }
-
-  getContainerDomNode() { return this._container; }
-  getViewModel() { return this._viewModel; }
-  getDiffEditors() { return this._entries.map((entry) => entry.diffEditor); }
-  get activeControl() { return this._entries[0]?.diffEditor; }
-
-  /**
-   * Extension API: `items` is an array of
-   * `{ original, modified, originalUri?, modifiedUri?, label?,
-   *    collapsed?, diffEditorOptions? }` (text models), or
-   * `{ model: { original, modified }, ... }`.
-   */
-  setViewModel(viewModel) {
-    this._viewModel = viewModel;
-    const items = Array.isArray(viewModel) ? viewModel : viewModel?.items || [];
-    this._setItems(items);
-  }
-  setModel(model) {
-    this.setViewModel(model);
-  }
-
-  _setItems(items) {
-    for (const entry of this._entries) entry.diffEditor.dispose();
-    this._entries = [];
-    if (!this._entriesElement.parentElement) {
-      this._scrollContent.append(this._entriesElement);
-    }
-    this._entriesElement.replaceChildren();
-    this._placeholder.classList.toggle('visible', items.length === 0);
-    this._placeholder.textContent = items.length === 0 ? 'Loading...' : '';
-    const width = this._container.clientWidth || 1000;
-    for (const item of items) {
-      const model = item.model || item;
-      const originalUri = item.originalUri || model.original?.uri;
-      const modifiedUri = item.modifiedUri || model.modified?.uri;
-      const label = item.label
-        || modifiedUri?.path?.split('/').pop()
-        || originalUri?.path?.split('/').pop()
-        || '';
-      const entryElement = document.createElement('div');
-      entryElement.className = 'multiDiffEntry';
-      const header = document.createElement('div');
-      header.className = 'header';
-      header.style.height = '40px';
-      const headerContent = document.createElement('div');
-      headerContent.className = 'header-content';
-      const collapseButton = document.createElement('div');
-      collapseButton.className = 'collapse-button';
-      const collapseIcon = document.createElement('span');
-      collapseIcon.className = `codicon codicon-${item.collapsed ? 'chevron-right' : 'chevron-down'}`;
-      collapseButton.append(collapseIcon);
-      const filePath = document.createElement('div');
-      filePath.className = 'file-path';
-      const modifiedTitle = document.createElement('div');
-      modifiedTitle.className = 'title modified show-file-icons';
-      modifiedTitle.textContent = label;
-      const status = document.createElement('div');
-      const statusLetter = !model.original ? 'A' : !model.modified ? 'D' : 'M';
-      status.className = `status ${statusLetter === 'A' ? 'added' : statusLetter === 'D' ? 'deleted' : 'modified'}`;
-      status.textContent = statusLetter;
-      const originalTitle = document.createElement('div');
-      originalTitle.className = 'title original show-file-icons';
-      const originalLabel = originalUri?.path?.split('/').pop() || '';
-      if (originalLabel && originalLabel !== label) originalTitle.textContent = originalLabel;
-      filePath.append(modifiedTitle, status, originalTitle);
-      const actions = document.createElement('div');
-      actions.className = 'actions';
-      headerContent.append(collapseButton, filePath, actions);
-      header.append(headerContent);
-      const editorParent = document.createElement('div');
-      editorParent.className = 'editorParent';
-      const editorContainer = document.createElement('div');
-      editorContainer.className = 'editorContainer';
-      const lineCount = Math.max(
-        model.original?.getLineCount() || 0, model.modified?.getLineCount() || 0);
-      const editorHeight = Math.min(400, Math.max(100, lineCount * 20 + 40));
-      editorContainer.style.cssText = `width:${Math.max(0, width - 18)}px;height:${editorHeight}px;`;
-      const binaryPlaceholder = document.createElement('div');
-      binaryPlaceholder.className = 'binary-file-placeholder';
-      binaryPlaceholder.setAttribute('role', 'group');
-      binaryPlaceholder.setAttribute('aria-label', 'Binary file changed');
-      binaryPlaceholder.style.display = 'none';
-      const binaryContent = document.createElement('span');
-      binaryContent.textContent = 'Binary file changed';
-      const binaryActions = document.createElement('div');
-      binaryActions.className = 'actions';
-      binaryPlaceholder.append(binaryContent, binaryActions);
-      editorParent.append(editorContainer, binaryPlaceholder);
-      entryElement.append(header, editorParent);
-      this._entriesElement.append(entryElement);
-      const diffEditor = createDiffEditor(editorContainer, {
-        ...this._options,
-        ...(item.diffEditorOptions || {}),
-        dimension: { width: Math.max(0, width - 18), height: editorHeight },
-      });
-      if (model.original && model.modified) {
-        diffEditor.setModel({ original: model.original, modified: model.modified });
-      }
-      const entry = { item, diffEditor, element: entryElement, editorContainer, collapsed: !!item.collapsed };
-      if (entry.collapsed) editorParent.style.display = 'none';
-      collapseButton.addEventListener('click', () => {
-        entry.collapsed = !entry.collapsed;
-        editorParent.style.display = entry.collapsed ? 'none' : '';
-        collapseIcon.className = `codicon codicon-${entry.collapsed ? 'chevron-right' : 'chevron-down'}`;
-        if (!entry.collapsed) diffEditor.layout();
-      });
-      this._entries.push(entry);
-    }
-  }
-
-  layout(dimension) {
-    const width = dimension?.width ?? this._container.clientWidth;
-    const height = dimension?.height ?? this._container.clientHeight;
-    if (height) this._scrollContent.style.height = `${height}px`;
-    for (const entry of this._entries) {
-      const editorHeight = entry.editorContainer.clientHeight;
-      entry.editorContainer.style.width = `${Math.max(0, width - 18)}px`;
-      entry.diffEditor.layout({ width: Math.max(0, width - 18), height: editorHeight });
-    }
-  }
-
-  updateOptions(options) {
-    this._options = { ...this._options, ...options };
-    applyThemeOptions(options);
-    for (const entry of this._entries) entry.diffEditor.updateOptions(options);
   }
 
   dispose() {
     if (this._disposed) return;
     this._disposed = true;
-    for (const entry of this._entries) entry.diffEditor.dispose();
-    this._entries = [];
     this._themeRegistration?.dispose();
     this._root.remove();
   }
@@ -3540,5 +3510,5 @@ class MultiFileDiffEditor {
 
 export function createMultiFileDiffEditor(domElement, override) {
   void override;
-  return new MultiFileDiffEditor(domElement, {});
+  return new MultiFileDiffEditor(domElement);
 }

@@ -323,6 +323,26 @@ export function resolveKeybinding(keybinding) {
   return resolved;
 }
 
+// -- Service overrides (`IEditorOverrideServices`) --------------------------
+//
+// Monaco's `StandaloneServices.initialize(overrides)` runs once:
+// the first create (or other API call that touches the services)
+// fixes the overrides, later ones are ignored. Each override
+// replaces the standalone service of that id where Rustaco has a
+// service to replace (dialog, notification); unknown ids are
+// accepted and ignored, as Monaco accepts them.
+
+let serviceOverrides = null;
+
+export function initializeServices(overrides) {
+  if (serviceOverrides) return;
+  serviceOverrides = { ...(overrides ?? {}) };
+}
+
+export function getServiceOverride(id) {
+  return serviceOverrides?.[id];
+}
+
 // -- Notification and dialog (standalone semantics) -------------------------
 
 const NO_OP_NOTIFICATION = {
@@ -334,7 +354,7 @@ const NO_OP_NOTIFICATION = {
   onDidClose: () => ({ dispose() {} }),
 };
 
-export const notificationService = {
+const standaloneNotificationService = {
   info(message) {
     return this.notify({ severity: 2, message });
   },
@@ -376,7 +396,7 @@ function confirmText(message, detail) {
   return window.confirm(text);
 }
 
-export const dialogService = {
+const standaloneDialogService = {
   async confirm(confirmation) {
     return {
       confirmed: confirmText(confirmation.message, confirmation.detail),
@@ -399,3 +419,14 @@ export const dialogService = {
     await this.prompt({ type: 8, message, detail });
   },
 };
+
+/** The notification service, honouring an override. */
+export function getNotificationService() {
+  return getServiceOverride('notificationService')
+    ?? standaloneNotificationService;
+}
+
+/** The dialog service, honouring an override. */
+export function getDialogService() {
+  return getServiceOverride('dialogService') ?? standaloneDialogService;
+}

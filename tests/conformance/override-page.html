@@ -1,0 +1,68 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Service override conformance page</title>
+<div id="editor" style="width:700px;height:400px"></div>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script type="module">
+  // `IEditorOverrideServices`: the first create fixes the
+  // overrides; the dialog service is honoured for the unusual
+  // line terminators confirmation, and a later create's override
+  // is ignored. This page must not touch the editor API before
+  // the first create.
+  const side = new URLSearchParams(location.search).get('side');
+  let api;
+  if (side === 'monaco') {
+    api = await new Promise((resolve) => {
+      require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+      require(['vs/editor/editor.main'], () => resolve(window.monaco));
+    });
+  } else {
+    const rustaco = await import('../../web/rustaco.js');
+    await rustaco.ready();
+    api = rustaco.monaco;
+  }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  window.run = async () => {
+    const calls = [];
+    const calls2 = [];
+    const dialog = {
+      confirm: async (confirmation) => {
+        calls.push(confirmation);
+        return { confirmed: true, checkboxChecked: false };
+      },
+    };
+    const dialog2 = {
+      confirm: async (confirmation) => {
+        calls2.push(confirmation);
+        return { confirmed: false, checkboxChecked: false };
+      },
+    };
+    const extra = side === 'monaco'
+      ? { editContext: false, pasteAs: { enabled: false } } : {};
+    const editor = api.editor.create(document.getElementById('editor'), {
+      value: 'a\u2028b\n', language: 'plaintext',
+      automaticLayout: false, ...extra,
+    }, { dialogService: dialog, unknownService: { x: 1 } });
+    editor.focus();
+    editor.layout();
+    await sleep(800);
+    const host2 = document.createElement('div');
+    host2.style.cssText = 'width:600px;height:300px';
+    document.body.append(host2);
+    const editor2 = api.editor.create(host2, {
+      value: 'c\u2028d\n', language: 'plaintext',
+      automaticLayout: false, ...extra,
+    }, { dialogService: dialog2 });
+    editor2.focus();
+    editor2.layout();
+    await sleep(800);
+    const result = {
+      calls, calls2,
+      value: editor.getModel().getValue(),
+      value2: editor2.getModel().getValue(),
+    };
+    editor.dispose();
+    editor2.dispose();
+    return [['service overrides', result]];
+  };
+</script>

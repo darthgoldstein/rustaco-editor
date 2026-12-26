@@ -968,6 +968,12 @@ impl TextModel {
         Ok(self.tokens.current(line - 1))
     }
 
+    /// The tokens of a line as they are now, without forcing them:
+    /// what `currentEncodedLineTokens` reads.
+    pub(crate) fn current_token_list(&self, line: usize) -> Option<Rc<LineTokenList>> {
+        self.tokens.current(line - 1)
+    }
+
     /// Takes the background tokenization as finished until the next edit.
     pub(crate) fn assume_background_complete(&mut self) {
         if self.tokens.live {

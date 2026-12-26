@@ -11,6 +11,7 @@ const { chromium } = require('playwright');
 const ROOT = path.join(__dirname, '../..');
 const TYPES = { '.js': 'text/javascript', '.html': 'text/html', '.css': 'text/css', '.wasm': 'application/wasm' };
 const { declarations } = require('../../docs/api-declarations.json');
+const { describeFull } = require('./api-full.cjs');
 
 const server = http.createServer((request, response) => {
   fs.readFile(path.join(ROOT, decodeURIComponent(new URL(request.url, 'http://x').pathname)), (error, data) => {
@@ -80,6 +81,40 @@ async function main() {
       }
     }
     console.log(`api: ${same}/${Object.keys(monaco).length} declarations and members match, ${open} of those that are not ported yet differ`);
+    // The full-API audit (milestone 9): the remaining declarations
+    // exercised against the oracle, compared key by key.
+    const full = {};
+    for (const side of ['monaco', 'rustaco']) {
+      const page = await browser.newPage();
+      await page.addInitScript(() => {
+        window.MonacoEnvironment = { globalAPI: true };
+      });
+      await page.goto(`http://localhost:${server.address().port}/tests/conformance/model-page.html?side=${side}`);
+      await page.waitForFunction(() => window.runCase);
+      full[side] = await page.evaluate(describeFull);
+      await page.close();
+    }
+    // Recorded divergences that are not declaration shapes: the
+    // minimap width inside layout info, and event counts that depend
+    // on internal batching.
+    const knownFull = new Set(['eventCounts']);
+    const canonical = (v) => JSON.stringify(v, (key, value) => (
+      value && typeof value === 'object' && !Array.isArray(value)
+        ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)))
+        : value));
+    let fullSame = 0;
+    for (const name of Object.keys(full.monaco)) {
+      const a = canonical(full.monaco[name]);
+      const b = canonical(full.rustaco[name]);
+      if (a === b) fullSame++;
+      else if (knownFull.has(name)) {
+        console.log(`known difference: ${name}`);
+      } else {
+        process.exitCode = 1;
+        console.log(`full differs: ${name}\n  monaco:  ${a}\n  rustaco: ${b}`);
+      }
+    }
+    console.log(`api full: ${fullSame}/${Object.keys(full.monaco).length} audit cases match`);
   } finally {
     await browser.close();
     server.close();

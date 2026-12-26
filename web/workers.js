@@ -11,15 +11,22 @@
 // Rustaco's, as with the rest of the shell.
 
 import { modelService } from './model.js';
+import { createTrustedTypesPolicy } from './trusted-types.js';
 
 let workerIdPool = 0;
 
 const PINNED = {
   editor: './pinned/vs/editor/editor.worker.js',
+  editorWorkerService: './pinned/vs/editor/editor.worker.js',
   css: './pinned/vs/languages/features/css/css.worker.js',
+  less: './pinned/vs/languages/features/css/css.worker.js',
+  scss: './pinned/vs/languages/features/css/css.worker.js',
   html: './pinned/vs/languages/features/html/html.worker.js',
+  handlebars: './pinned/vs/languages/features/html/html.worker.js',
+  razor: './pinned/vs/languages/features/html/html.worker.js',
   json: './pinned/vs/languages/features/json/json.worker.js',
   typescript: './pinned/vs/languages/features/typescript/ts.worker.js',
+  javascript: './pinned/vs/languages/features/typescript/ts.worker.js',
 };
 
 /** The pinned worker module URL for a bundled label, if any. */
@@ -54,7 +61,11 @@ function createRawWorker(label) {
     `globalThis.postMessage({ type: 'vscode-worker-ready' });`,
   ], { type: 'application/javascript' });
   const blobUrl = URL.createObjectURL(blob);
-  const worker = new Worker(blobUrl, { name: label, type: 'module' });
+  const ttPolicy = createTrustedTypesPolicy(
+    'defaultWorkerFactory', { createScriptURL: (value) => value });
+  const worker = new Worker(
+    ttPolicy?.createScriptURL ? ttPolicy.createScriptURL(blobUrl) : blobUrl,
+    { name: label, type: 'module' });
   return new Promise((resolve, reject) => {
     worker.onmessage = (e) => {
       if (e.data && e.data.type === 'vscode-worker-ready') {
@@ -336,10 +347,10 @@ export class MonacoWebWorker {
   }
 
   /** Sync resources and answer the raw proxy (language workers). */
-  async _withSyncedRaw(resources) {
+  async _withSyncedRaw(resources, forceLargeModels = false) {
     const proxy = await this._getProxy();
     this._modelSync ??= new ModelSync(proxy, this._keepIdleModels);
-    this._modelSync.ensureSyncedResources(resources);
+    this._modelSync.ensureSyncedResources(resources, forceLargeModels);
     return proxy;
   }
 
@@ -353,35 +364,4 @@ export class MonacoWebWorker {
 /** Monaco's `editor.createWebWorker(opts)`. */
 export function createWebWorker(opts) {
   return new MonacoWebWorker(opts);
-}
-
-/**
- * A bundled language worker (css/html/json/typescript): created lazily
- * on first use, recreated after idle disposal like Monaco's worker
- * managers. `getWorker` answers a function taking model URIs and
- * resolving to the worker's foreign proxy with those models synced.
- */
-export function languageWorker(label, createData) {
-  let worker = null;
-  let idleTimer = null;
-  const get = async (...resources) => {
-    if (!worker) {
-      worker = new MonacoWebWorker({ label, createData: createData() });
-    }
-    if (idleTimer) clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => {
-      worker?.dispose();
-      worker = null;
-    }, 2 * 60 * 1000);
-    const proxy = await worker.withSyncedResources(resources.flat());
-    return proxy;
-  };
-  return {
-    getWorker: () => Promise.resolve(get),
-    dispose() {
-      if (idleTimer) clearTimeout(idleTimer);
-      worker?.dispose();
-      worker = null;
-    },
-  };
 }

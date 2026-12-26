@@ -761,7 +761,11 @@ pub fn block_comment(input: &Value) -> Value {
 // -- bracket matching ----------------------------------------------------------
 
 fn bracket_pairs(input: &Value) -> Vec<(String, String)> {
-    conf(input)
+    bracket_pairs_of(conf(input))
+}
+
+fn bracket_pairs_of(conf: Option<Value>) -> Vec<(String, String)> {
+    conf
         .as_ref()
         .and_then(|c| c.get("brackets"))
         .and_then(Value::as_array)
@@ -805,16 +809,11 @@ fn skip_ranges(input: &Value) -> std::collections::HashMap<i64, Vec<(i64, i64)>>
     map
 }
 
-fn scan_brackets(
-    lines: &[String],
+fn scan_brackets<S: AsRef<str>>(
+    lines: &[S],
     pairs: &[(String, String)],
-    skip: &std::collections::HashMap<i64, Vec<(i64, i64)>>,
+    skipped: &dyn Fn(i64, i64) -> bool,
 ) -> Vec<Bracket> {
-    let skipped = |line: i64, col: i64| {
-        skip.get(&line).map_or(false, |ranges| {
-            ranges.iter().any(|(start, end)| col >= *start && col < *end)
-        })
-    };
     // Fast path: every bracket is a single ASCII byte (the bundled
     // configurations), so one table lookup per byte replaces the
     // per-character `starts_with` over every pair. This runs over
@@ -840,7 +839,7 @@ fn scan_brackets(
         let mut out = Vec::new();
         for (li, line) in lines.iter().enumerate() {
             let mut units = 0i64;
-            for &byte in line.as_bytes() {
+            for &byte in line.as_ref().as_bytes() {
                 if byte < 128 {
                     if let Some((pi, open)) = table[byte as usize] {
                         if skipped(li as i64 + 1, units + 1) {
@@ -868,7 +867,7 @@ fn scan_brackets(
     let mut out = Vec::new();
     for (li, line) in lines.iter().enumerate() {
         let mut units = 0i64;
-        let mut rest = line.as_str();
+        let mut rest = line.as_ref();
         while !rest.is_empty() {
             let mut matched: Option<(usize, bool, usize)> = None;
             for (pi, (open, close)) in pairs.iter().enumerate() {
@@ -943,10 +942,164 @@ fn bracket_range(b: &Bracket) -> Value {
 pub fn bracket_info(input: &Value) -> Value {
     let lines = lines_of(input);
     let pairs = bracket_pairs(input);
-    let brackets = scan_brackets(&lines, &pairs, &skip_ranges(input));
+    let skip = skip_ranges(input);
+    bracket_info_scan(
+        &lines,
+        &pairs,
+        &|line, col| {
+            skip.get(&line).map_or(false, |ranges| {
+                ranges.iter().any(|(start, end)| col >= *start && col < *end)
+            })
+        },
+        num(input, "lineNumber"),
+        num(input, "column"),
+    )
+}
+
+/// Bracket scan over UTF-16 line slices for single-ASCII-byte pairs,
+/// the bundled configurations: the model's text as units, with no
+/// decode to `String`. Columns are unit indices, as in `scan_brackets`.
+fn scan_brackets_units(
+    lines: &[&[u16]],
+    pairs: &[(String, String)],
+    skipped: &dyn Fn(i64, i64) -> bool,
+) -> Vec<Bracket> {
+    let mut table: [Option<(usize, bool)>; 128] = [None; 128];
+    for (pi, (open, close)) in pairs.iter().enumerate() {
+        for (text, is_open) in [(open, true), (close, false)] {
+            let byte = text.as_bytes()[0] as usize;
+            if table[byte].is_none() {
+                table[byte] = Some((pi, is_open));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (li, line) in lines.iter().enumerate() {
+        for (index, &unit) in line.iter().enumerate() {
+            if unit < 128 {
+                if let Some((pi, open)) = table[unit as usize] {
+                    let col = index as i64 + 1;
+                    if !skipped(li as i64 + 1, col) {
+                        out.push(Bracket {
+                            line: li as i64 + 1,
+                            col,
+                            len: 1,
+                            open,
+                            pair: pi,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `bracket_info` on a model in place: the lines and the comment/string
+/// token ranges come from the model, so a bracket-match update on a
+/// large file does not send the whole text and every skip range
+/// through JSON from the shell. The skip ranges are the shell's:
+/// lines containing a bracket character, tokens whose standard type
+/// is comment (1) or string (2) in the current encoded tokens.
+pub fn bracket_info_model(
+    model: &mut crate::TextModel,
+    reg: &crate::monarch::Registry,
+    pos_line: i64,
+    pos_col: i64,
+) -> Value {
+    let language = model.language_id().to_string();
+    bundled_registry().request_basic_language(&language);
+    let pairs = bracket_pairs_of(bundled_registry().conf(&language));
+    let units = model.value_units();
+    let lines: Vec<&[u16]> = units
+        .split(|&unit| unit == u16::from(b'\n'))
+        .map(|line| line.strip_suffix(&[u16::from(b'\r')]).unwrap_or(line))
+        .collect();
+    let mut skip: Vec<Vec<(i64, i64)>> = vec![Vec::new(); lines.len() + 1];
+    let semantic = model.has_some_semantic_tokens();
+    let mut kinds: std::collections::HashMap<String, u32> = Default::default();
+    let theme = crate::token_theme::current_token_theme();
+    for (index, text) in lines.iter().enumerate() {
+        if !text.iter().any(|&u| matches!(u, 0x28 | 0x29 | 0x5b | 0x5d | 0x7b | 0x7d | 0x3c | 0x3e)) {
+            continue;
+        }
+        let line = index + 1;
+        let mut ranges = Vec::new();
+        if semantic {
+            let raw = model.current_encoded_line_tokens(reg, line, &theme);
+            let mut start = 0i64;
+            for pair in raw.raw().chunks_exact(2) {
+                let end = pair[0] as i64;
+                let kind = (pair[1] >> 8) & 3;
+                if kind == 1 || kind == 2 {
+                    ranges.push((start + 1, end + 1));
+                }
+                start = end;
+            }
+        } else if let Some(list) = model.current_token_list(line) {
+            for (i, token) in list.tokens.iter().enumerate() {
+                // The standard type only: `token.meta()` would match
+                // the theme for every token of the file. Distinct
+                // token types are few, so cache by type.
+                let kind = match token.metadata {
+                    Some(metadata) => (metadata >> 8) & 3,
+                    None => match kinds.get(&token.token_type) {
+                        Some(kind) => *kind,
+                        None => {
+                            let kind = u32::from(crate::token_theme::standard_token_type(
+                                &token.token_type,
+                            ));
+                            kinds.insert(token.token_type.clone(), kind);
+                            kind
+                        }
+                    },
+                };
+                if kind == 1 || kind == 2 {
+                    let end = list
+                        .tokens
+                        .get(i + 1)
+                        .map_or(list.len, |next| next.offset);
+                    ranges.push((token.offset as i64 + 1, end as i64 + 1));
+                }
+            }
+        }
+        skip[line] = ranges;
+    }
+    let skipped = |line: i64, col: i64| {
+        skip.get(line as usize).map_or(false, |ranges| {
+            ranges.iter().any(|(start, end)| col >= *start && col < *end)
+        })
+    };
+    let ascii = !pairs.is_empty()
+        && pairs.iter().all(|(open, close)| {
+            open.len() == 1 && close.len() == 1 && open.is_ascii() && close.is_ascii()
+        });
+    if ascii {
+        bracket_info_brackets(scan_brackets_units(&lines, &pairs, &skipped), pos_line, pos_col)
+    } else {
+        // A language whose brackets are not single ASCII bytes: the
+        // string scan, on the decoded lines.
+        let text = model.value();
+        let lines: Vec<&str> = text
+            .split('\n')
+            .map(|line| line.strip_suffix('\r').unwrap_or(line))
+            .collect();
+        bracket_info_scan(&lines, &pairs, &skipped, pos_line, pos_col)
+    }
+}
+
+fn bracket_info_scan<S: AsRef<str>>(
+    lines: &[S],
+    pairs: &[(String, String)],
+    skipped: &dyn Fn(i64, i64) -> bool,
+    pos_line: i64,
+    pos_col: i64,
+) -> Value {
+    bracket_info_brackets(scan_brackets(lines, pairs, skipped), pos_line, pos_col)
+}
+
+fn bracket_info_brackets(brackets: Vec<Bracket>, pos_line: i64, pos_col: i64) -> Value {
     let matched = matches(&brackets);
-    let pos_line = num(input, "lineNumber");
-    let pos_col = num(input, "column");
     let pair_json = |a: usize, b: usize| {
         let (open, close) = if brackets[a].open { (a, b) } else { (b, a) };
         json!([bracket_range(&brackets[open]), bracket_range(&brackets[close])])
@@ -1130,7 +1283,12 @@ pub fn word_distances(input: &Value) -> Value {
         })
         .unwrap_or_default();
     let pairs = bracket_pairs(input);
-    let brackets = scan_brackets(&lines, &pairs, &skip_ranges(input));
+    let skip = skip_ranges(input);
+    let brackets = scan_brackets(&lines, &pairs, &|line, col| {
+        skip.get(&line).map_or(false, |ranges| {
+            ranges.iter().any(|(start, end)| col >= *start && col < *end)
+        })
+    });
     let matched = matches(&brackets);
     let ranges = bracket_selection_ranges(&lines, &brackets, &matched, line, col);
     if ranges.is_empty() {
@@ -1261,7 +1419,12 @@ pub fn selection_ranges(input: &Value) -> Value {
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let pairs = bracket_pairs(input);
-    let brackets = scan_brackets(&lines, &pairs, &skip_ranges(input));
+    let skip = skip_ranges(input);
+    let brackets = scan_brackets(&lines, &pairs, &|line, col| {
+        skip.get(&line).map_or(false, |ranges| {
+            ranges.iter().any(|(start, end)| col >= *start && col < *end)
+        })
+    });
     let matched = matches(&brackets);
     let full: Rng = (
         1,

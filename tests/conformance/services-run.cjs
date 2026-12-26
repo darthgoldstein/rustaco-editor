@@ -31,6 +31,16 @@ async function main() {
       pages[side] = await page.evaluate(() => window.run());
       await page.close();
     }
+    // The override page gets a fresh page per side: the first
+    // create fixes the service overrides.
+    for (const side of ['monaco', 'rustaco']) {
+      const page = await browser.newPage();
+      page.on('pageerror', (e) => console.error(`${side} page error:`, e.message));
+      await page.goto(`http://localhost:${PORT}/tests/conformance/override-page.html?side=${side}`);
+      await page.waitForFunction(() => window.run, null, { timeout: 30000 });
+      pages[side] = pages[side].concat(await page.evaluate(() => window.run()));
+      await page.close();
+    }
     const rustaco = new Map(pages.rustaco);
     for (const [name, expected] of pages.monaco) {
       compared++;

@@ -3078,8 +3078,15 @@ struct ThemeInfoDto {
     id: String,
     base: String,
     scheme: &'static str,
-    /// Colour id and CSS value, for the colours the theme defines.
+    /// Colour id and CSS value, for every registered colour resolved
+    /// for the theme (defined colours plus registered defaults).
     colors: Vec<(String, String)>,
+    /// The colour ids the theme itself defines (`theme.defines`).
+    defined_colors: Vec<String>,
+    /// The same colours as RGBA components, for the theming
+    /// participants (whose alpha arithmetic needs Monaco's
+    /// three-decimal alpha, not the two-decimal CSS form).
+    color_rgba: Vec<(String, u8, u8, u8, f64)>,
     /// The colour map by id, CSS values with `null` at 0.
     color_map: Vec<Option<String>>,
     token_css: String,
@@ -3098,10 +3105,14 @@ fn theme_info(changed: bool) -> Result<JsValue, JsValue> {
             .effective_color_map()
             .map_err(|e| JsValue::from_str(&e))?;
         let current = themes.current().clone();
-        let colors = current
-            .colors(themes.builtin())
-            .into_iter()
-            .map(|(id, color)| (id, color.css()))
+        let resolved = current.colors(themes.builtin());
+        let colors = resolved
+            .iter()
+            .map(|(id, color)| (id.clone(), color.css()))
+            .collect();
+        let color_rgba = resolved
+            .iter()
+            .map(|(id, color)| (id.clone(), color.r, color.g, color.b, color.a))
             .collect();
         to_js_nulls(&ThemeInfoDto {
             changed,
@@ -3110,6 +3121,8 @@ fn theme_info(changed: bool) -> Result<JsValue, JsValue> {
             base: current.base().to_string(),
             scheme: current.scheme(),
             colors,
+            defined_colors: current.defined_color_ids(themes.builtin()),
+            color_rgba,
             color_map: color_map
                 .iter()
                 .map(|color| color.map(|c| c.css()))

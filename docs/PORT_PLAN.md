@@ -1,6 +1,6 @@
 # Port plan: Monaco to Rust/WebAssembly, one-to-one
 
-Status: milestones 0 to 5 are done; milestone 6 (view and input) is implemented with the recorded gaps in its entry (section 7) and section 10; milestone 7's contrib scope is complete except the explicitly ruled milestone 8/9 items; milestone 8's pinned components are wired in with the recorded gaps in its entry (section 7) and section 10. This document
+Status: milestones 0 to 5 are done; milestone 6 (view and input) is implemented with the recorded gaps in its entry (section 7) and section 10; milestone 7's contrib scope is complete except the explicitly ruled milestone 8/9 items; milestone 8's pinned components are wired in with the recorded gaps in its entry (section 7) and section 10; milestone 9 (full API) is closed at 445 of 465 declarations ported, the pixel gate enforced at 11 of 11, and the remaining 20 declarations evidence-noted and ruled below (section 10). Next is milestone 10 (VS Code-only platform code), then milestone 11 (a Rust TypeScript language service replacing the pinned one). This document
 defines what "one-to-one" means, which parts are ported and which are reused unchanged, and what gates each milestone.
 Anything that would be an approximation is either a gate that must
 close or a named decision for the owner.
@@ -90,7 +90,8 @@ The DOM renderer must produce the same observable output as Monaco:
 
 Virtualisation changes the DOM, so it is only acceptable if the observable output stays the same. That
 gate is part of milestone 6 and is implemented as `tests/conformance/view-run.cjs` (DOM snapshot, pixel
-screenshot and event trace against the Monaco 0.58.0 oracle on one page). What is pinned there: the
+screenshot and event trace against the Monaco 0.58.0 oracle, each side on its own page: both inject
+`.monaco-colors` variables, so a shared page contaminates the theme comparison). What is pinned there: the
 `monaco-editor` package at 0.58.0, a 600x300 editor, font `monospace` 14px with line height 20px, device
 scale factor 1 (`--force-device-scale-factor=1`), and the Playwright Chromium installed in the test
 environment. What is not pinned: the Chromium build is not version-locked in the repository (Playwright
@@ -98,10 +99,30 @@ is an environment tool, not a devDependency), and the generic `monospace` family
 font the host provides. The snapshot compares the observable structure of the visible lines (root
 theme/focus classes and role, line text and token span classes with adjacent equal-class spans merged
 and NBSP/tab rendering normalised, margin line numbers, cursor and selection counts, textarea
-aria-label, focus, value, selections and the editor event trace); screenshots are compared byte-wise
-and the pixel-exact count is reported. As of milestone 6 the snapshot and event-trace cases match
-(12 of 12) and no case is pixel-exact yet, so the pixel gate is reported, not yet enforced; closing it
-is recorded as a milestone 6 gap below rather than hidden.
+aria-label, focus, value, selections and the editor event trace); screenshots are compared pixel by
+pixel with the differing-pixel count reported per case. As of milestone 9 slice 4 all 11 screenshot
+cases are pixel-exact and enforced (`PIXEL_EXACT_CASES` in the runner; a differing pixel fails the
+gate). The screenshot is taken at a settled phase — scrollbars finished fading, cursor at the start
+of its visible blink phase — because both sides blink and fade on timers and comparing mid-phase
+would measure the clock, not the painting. Differing pixels before slice 4 (of 180,000) and after:
+basic rust 10,932 to 0, selection 2,340 to 0, multi cursor 12,998 to 0, line numbers off 11,780 to
+0, relative line numbers 148,975 to 0, scrolled 18,768 to 0, word wrap 22,268 to 0, light theme
+180,000 to 0, decorations 180,000 to 0, empty 326 to 0, tabs 10,140 to 0. The light-theme and
+decorations counts were the shared-page `.monaco-colors` contamination above; the rest were
+painting: decoration `className` now renders as Monaco's `cdr` overlay boxes over the decoration
+range (deduplicated at render, as Monaco renders one box for its duplicate word-highlight
+decorations) instead of a whole-line class, current-line margin/content classes follow
+`renderLineHighlight` and selection emptiness per cursor, the overview ruler uses Monaco's lane
+geometry, y/height scaling, same-lane colour merging, cursor markers for every cursor and
+two-decimal-alpha border colour, selection boxes use rounded integral geometry with Monaco's
+rounded-corner cut-outs and focused overlay classes, cursor geometry and blinking match, the
+scrollbar and overview ruler stay fixed to the viewport inside the native scroller with integral
+slider geometry and Monaco's show/fade timing, the scroll decoration shadow is rendered, relative
+line numbers wrap the current number in `relative-current-line-number`, only the primary cursor's
+line number is active, the active indent guide follows the primary cursor, and wrapped lines count
+toward content height. Antialiasing and platform did not prevent exactness in this environment;
+the unpinned Chromium build and generic `monospace` font above remain the caveat, so exactness is
+claimed for the pinned corpus in this environment, not for every host.
 
 ## 5. Divergence register
 
@@ -116,8 +137,12 @@ Current entries: **none open**. An open entry is a failing conformance case.
 | D-5 | Undo and redo | Monaco stores each undo entry as UTF-16 and reads it back with a `TextDecoder`, so a redo of a lone surrogate applies U+FFFD. | **Matched.** `history_text` in `model.rs` reproduces it (BOM-led texts keep their units, as `decodeUTF16LE` does). Stored changes stay exact. Found by the harness. |
 
 The register also holds every API declaration and feature that is not yet implemented. Those are recorded
-as **missing**, not as divergences, and each one blocks the milestone that owns it. The register must be
-empty at the end of milestone 7 for the one-to-one claim to hold.
+as **missing**, not as divergences, and each one blocks the milestone that owns it. At the milestone 9
+close the register has no open divergence entries; 20 of 465 declarations remain `not ported` in
+`docs/api-declarations.json`, each with an evidence `note` (no standalone runtime surface, accepted but
+not rendered by Monaco standalone itself, or ruled to milestone 10), as summarised in section 10. That is
+short of the milestone 9 gate as worded ("every declaration covered"), and is recorded as such rather
+than claimed as met.
 
 ## 6. Conformance suite
 
@@ -154,16 +179,21 @@ seed and count (see the head of each file).
 | `inline-run.cjs` | inline completions: ghost text, accept/partial accept, toolbar, suggest augmentation and provider/event trace after scripted steps | 26 of 26 cases |
 | `misc-run.cjs` | comment, bracket matching, smart select, marker navigation and the other small contribs, compared after scripted steps | 14 of 14 cases |
 | `contrib2-run.cjs` | remaining contribs: floating menu, middle scroll, symbol icons, unusual line terminators, section headers, inline progress, view zones/ZoneWidget, sticky scroll, compared after scripted steps | 15 of 15 cases |
-| `diff-run.cjs` | diff editor: DOM structure/classes/geometry, line changes, decorations, view zones, gutter/overview/sash, hide-unchanged regions, accessible diff viewer, events and view state in separate Monaco/Rustaco pages, plus one Rustaco-only multi-file content case (Monaco's standalone wrapper cannot set models) | 27 of 27 cases |
+| `diff-run.cjs` | diff editor: DOM structure/classes/geometry, line changes, decorations, view zones, gutter/overview/sash, hide-unchanged regions with outline breadcrumbs, structural-diff command, accessible diff viewer, events and view state in separate Monaco/Rustaco pages, plus the multi-file wrapper surface (Monaco's standalone wrapper cannot set models) | 28 of 28 cases |
 | `gaps-run.cjs` | workspace edits, EditDeltaInfo, doc comments, language defaults and the other remaining-gap surfaces, compared by trace | 20 of 20 cases |
 | `languages-run.cjs` | language registration/configuration, selector scoring, custom tokens providers and factories, compared by trace | 16 of 16 cases |
-| `view-run.cjs` | view: DOM snapshot, pixel screenshot and event trace against the Monaco oracle | 12 of 12 snapshot/event-trace cases, pixel-exact 0 of 11 |
+| `view-run.cjs` | view: DOM snapshot, pixel screenshot and event trace against the Monaco oracle, plus JavaScript code-action supported state/order and aggregate/locale entry points | 14 of 14 cases, pixel-exact 11 of 11 (enforced) |
 | `snapshot-run.cjs` | snapshots and `getNearestChunk` | 614 of 614 steps |
 | `tokens-run.cjs` | `monaco.editor.tokenize` | 2024 of 2024 tokenizations |
 | `model-tokens-run.cjs` | the tokens of a model through edits | 29 of 29 steps |
-| `theme-run.cjs` | `defineTheme`, `setTheme`, `colorize`, `colorizeModelLine`, `colorizeElement`, encoded line tokens, token CSS, drawn token spans | 57 of 57 cases |
+| `theme-run.cjs` | `defineTheme`, `setTheme`, `colorize`, `colorizeModelLine`, `colorizeElement`, encoded line tokens, token CSS, drawn token spans | 66 of 66 cases |
 | `model-run.cjs` | models shared by two editors: the API of the models, every event in order, bracket colours, background tokenization, scrolling | 88 of 88 cases, and 840 more random cases (seeds 540 to 1019 and 50000 to 50359, less those not compared) |
-| `api-run.cjs` | the declarations of milestones 1 and 4: that they exist, enum values, numbers of arguments, members | 203 of 203 |
+| `api-run.cjs` | the declarations of milestones 1 and 4: that they exist, enum values, numbers of arguments, members; plus the milestone 9 full-API audit cases | 203 of 203, audit 49 of 49 |
+| `codicon-run.cjs` | codicon glyphs | 1 of 1 cases, 823 icons |
+| `markdown-run.cjs` | pinned markdown renderer and sanitiser | 16 of 16 cases |
+| `minimap-run.cjs` | minimap and overview-ruler rendering | 10 of 10 cases |
+| `services-run.cjs` | standalone command/keybinding/notification/dialog services and service overrides | 12 of 12 cases |
+| `workers-run.cjs` | pinned language workers, provider registration, diagnostics, editor-worker offload, drop/paste controllers | 67 of 67 cases |
 
 Cursor cases (`cursor-cases.cjs`, `cursor-page.html`, `cursor-side.cjs`) use a real `monaco.editor` instance as
 the oracle. Each step runs `editor.trigger` with a Monaco command id, or `setSelections`, and the recorded
@@ -1218,6 +1248,115 @@ divergences.
    extra CSS rules, pixel-exact minimap/overview/scrollbar painting, and the
    remaining API declarations (316 of 465 ported).
 9. **Full API.** Every declaration in `editor.api.d.ts` covered; divergence register empty.
+   Slice 1 (declaration audit, branch `muse/milestone-9-api`): all 149
+   declarations that were not ported (316 of 465 ported) were audited
+   against Monaco's runtime behaviour — exports, keys, arities and
+   prototypes enumerated on both sides, and each interface/type
+   exercised where the editor accepts, honours or produces its shape.
+   Missing runtime surface was implemented: the `FontInfo` and
+   `BareFontInfo` classes and the real `EditorZoom` const (its
+   `onDidChangeZoomLevel` is an `IEvent` that fires; editors
+   subscribe), `applyFontInfo(target)`, platform font defaults and
+   golden line-height ratio, Monaco's `EditorOptions` registry shape
+   (generated from Monaco's editorOptions module) with
+   `ApplyUpdateResult`/`ConfigurationChangedEvent` fields, computed
+   option values for all 180 `EditorOption` ids through
+   `getOption(id)`/`getOptions()`, raw options with Monaco's injected
+   `ariaLabel`/`markdownImages`, the full
+   `EditorLayoutInfo`/`EditorMinimapLayoutInfo` shape, the missing
+   `ICodeEditor` methods (`onKeyDown`/`onKeyUp` with
+   `StandardKeyboardEvent`, `onMouseLeave`, `onDidLayoutChange`,
+   `onBeginUpdate`/`onEndUpdate`, `inComposition`,
+   `hasPendingScrollAnimation`, `handleInitialized`, `renderAsync`,
+   `revealAllCursors`, `getVisibleColumnFromPosition`,
+   `getTopForPosition`, `getLineHeightForPosition`,
+   `getFontSizeAtPosition`, `getOffsetForColumn`, `getWidthOfLine`,
+   `setBanner`, `executeCommand`/`executeCommands` over `ICommand`),
+   `EditorMouseEvent` payloads and mouse targets with
+   element/mouseColumn/detail, scroll/content-size event shapes,
+   `MonacoEnvironment.globalAPI` and `createTrustedTypesPolicy`
+   routing, and Monaco's function arities. The audit cases are
+   `tests/conformance/api-full.cjs`, run by `api-run.cjs`: 46 of 46
+   match Monaco, beside the existing 203 of 203. 122 declarations
+   flipped to `ported` (milestone 9: 19, milestone 6: 101,
+   milestone 5: 2), for 438 of 465. The 27 that stay not ported each
+   carry a `note` in `docs/api-declarations.json` (preserved by
+   `scripts/api-declarations.cjs` on regeneration): the 12 milestone
+   7 types-only/no-standalone-surface declarations, `ThemeIcon` and
+   `IconPath` (accepted as a warning icon, id/color not rendered),
+   `IGlyphMarginLanesModel` (internal), `IEditorOverrideServices`
+   (third `create` argument accepted, overrides not honoured),
+   `ICommandMetadata`/`ILocalizedString` (no standalone registration
+   accepts metadata), four pure mapped/conditional option types, and
+   six mouse-target variants Monaco does not produce through the
+   standalone public surface (`UNKNOWN`, `TEXTAREA`,
+   `CONTENT_WIDGET`, `OVERLAY_WIDGET`, `OVERVIEW_RULER`,
+   `OUTSIDE_EDITOR`; `getTargetAtClientPoint` answers null there,
+   matching Monaco). The `worker` namespace flips on the same
+   evidence: Monaco exports no `worker` object at runtime (types
+   only), and neither does Rustaco. Recorded gaps from the audit:
+   minimap width inside layout info still differs from Monaco's,
+   `setBanner` reserves no layout height in rendering, and service
+   overrides remain unhonoured.
+   Slice 2, language providers: Monaco's mode setup for
+   css/less/scss, html/handlebars/razor, json and
+   typescript/javascript is ported as shell glue
+   (`web/language-providers.js`) over the pinned workers:
+   providers register on first language encounter with the
+   language id as selector in Monaco's registration order
+   (completion, hover, highlights, definition, references,
+   symbols, rename, colours, folding, selection ranges,
+   formatting, links, signature help, on-type formatting, code
+   actions and inlay hints as each mode registers them), the
+   LSP and TypeScript adapters convert worker results exactly
+   as Monaco's do, worker managers stop on defaults change and
+   after two idle minutes (TypeScript keeps idle models, honours
+   eager sync and pushes extra-lib changes), diagnostics follow
+   Monaco's adapters (including suggestion diagnostics,
+   `onlyVisible`, ignored codes, tags and related information;
+   HTML registers no diagnostics adapter in Monaco, so neither
+   does Rustaco), and the worker getters reject until the
+   language is encountered. JSON's rich edit configuration is
+   installed on setup; its tokenization is the core's ported
+   tokenizer, so `modeConfiguration.tokens` toggling off is the
+   recorded remainder. `workers-run.cjs` covers 51 cases.
+   Slice 2, worker offload: Monaco's editor worker service is
+   ported as shell glue (`web/editor-worker.js`) over the pinned
+   editor worker: word-based suggestions (`$textualSuggest`, with
+   Monaco's model selection, too-large-for-syncing guard and the
+   core's composed word pattern), the default link provider
+   (`$computeLinks`), diff computation (`$computeDiff`, with the
+   empty-original special case and Monaco's ten-entry cache) and
+   minimal format edits (`$computeMoreMinimalEdits`, racing
+   Monaco's 1000ms timeout back to the raw edits) all run in the
+   worker, which stops after five idle minutes or when no models
+   remain. Monaco's editor worker has no tokenization method —
+   tokenization is main-thread in Monaco too, so the earlier
+   record that Monaco tokenizes in its worker was wrong and
+   there is nothing to offload; likewise `maxFileSize` is never
+   enforced by Monaco's diff provider. The remaining worker
+   computations (default colours, section headers, unicode
+   highlights, value-set navigation, word ranges) still run in
+   the core. First word-based suggest, worker startup included,
+   measured ~450ms in the conformance page; repeat ~20ms.
+   Slice 2, drop/paste: the `dropOrPasteInto` controllers are
+   ported over the default providers (plain text, absolute path,
+   relative path, HTML): a real paste runs the providers (a
+   uri-list paste inserts paths, text+HTML pastes plain text
+   because the HTML provider only runs for paste-as and yields
+   to text), drop inserts text or paths at the drop position,
+   copy writes `application/vnd.code.copymetadata`, the
+   post-edit widget and its selector, change/hide commands and
+   context keys are Monaco's, and both controllers trigger the
+   inline-progress manager while providers run. On the web,
+   paste-as reads clipboard text only and triggers the paste
+   handler directly, so no pick shows, matching Monaco. With
+   only the default providers standalone (no public provider
+   registration exists) no paste or drop yields more than one
+   edit — relative paths need a workspace folder — so the
+   post-edit widget, its selector and the resolve-edit progress
+   are not reachable through the public API; that is recorded
+   evidence, not a fake. `workers-run.cjs` covers 67 cases.
 10. **VS Code-only platform code.** The `base` and `platform` services and utilities that only the full VS
     Code app uses (for example Electron and native-platform services) and that the editor never reaches. Ported
     last, once everything the editor needs is done. Gates: the file list recorded in milestone 0 is empty, and
@@ -1440,3 +1579,170 @@ view 12/12 (pixel-exact 0/11, recorded), api 203/203; suggest 46/47 with
 the same Monaco-side null-widget flake recorded at the milestone 7 close.
 316 of 465 API declarations are ported. The gaps ruled to milestone 9 are
 named in the milestone 8 entry; next is milestone 9, the full API.
+
+Milestone 9 slice 1 (branch `muse/milestone-9-api`) audited all 149
+remaining declarations against the Monaco oracle, implemented the
+missing runtime surface named in the milestone 9 entry, and flipped
+122 declarations to `ported` (438 of 465) with 46 of 46 new audit
+conformance cases matching Monaco beside api 203 of 203. The 27
+declarations that stay not ported carry their reasons as `note`
+fields in `docs/api-declarations.json` and in the milestone 9 entry.
+Slice 2 then wired language provider registration from the pinned
+workers, moved word suggestions, links, diff and minimal format
+edits into the pinned editor worker, and ported the drop/paste
+controllers with the post-edit widget and inline-progress
+trigger (see the milestone 9 entry): workers conformance grew
+from 7 to 67 cases, all matching Monaco.
+
+Slice 3 closed the remaining recorded gaps. The hide-unchanged
+widget now shows outline breadcrumbs from the modified model's
+document-symbol outline (`diffEditorBreadcrumbs`); the internal
+`_executeStructuralDiffProvider` command is registered with
+Monaco's argument checks (no public provider registration exists
+standalone, so two model URIs answer undefined); and
+`createMultiFileDiffEditor` matches Monaco's standalone wrapper
+exactly — only `dispose`, the loading placeholder, no content API
+(the Rustaco extension was removed). All fourteen theming
+participants' CSS rules are ported in registration order, so
+`.monaco-colors` matches Monaco rule for rule in every built-in
+theme and in a custom theme defining the conditional colours
+(theme 66 of 66). Layout info is Monaco's
+`EditorLayoutInfoComputer` ported whole, minimap fill/fit/sampling
+included, and the view places margin, content and minimap by it;
+`setBanner` prepends to the container and reserves its height;
+the glyph-margin lane model feeds layout, widget/decoration
+placement and mouse-target lanes; content/overlay widget and
+foreign-element mouse targets are produced as Monaco produces
+them; built-in actions carry Monaco's registered
+`ICommandMetadata`; and service overrides are honoured with
+first-create semantics (dialog/notification). Seven more
+declarations flipped to `ported` (445 of 465); the 20 that stay
+not ported are the four pure mapped/conditional option types,
+`ThemeIcon`/`IconPath` (Monaco standalone itself does not render
+the supplied icon), the TEXTAREA/OVERVIEW_RULER/OUTSIDE_EDITOR
+mouse-target variants Monaco standalone does not produce through
+the public surface, and the milestone 7 types-only declarations,
+each with its evidence as a `note` in
+`docs/api-declarations.json`. Conformance: diff 28 of 28, theme
+66 of 66, api 203 of 203 with 48 of 48 audit cases, services 12
+of 12, minimap 10 of 10, view 12 of 12 (pixel-exact 0/11,
+recorded), find 36 of 36, gaps 20 cases 0 failing.
+
+Slice 4 closed the pixel gate and the slice 3 noticed
+divergences, and landed the aggregate and locale assignments.
+Pixel-exact painting is section 4 above: 11 of 11 screenshot
+cases exact and enforced, with the before/after counts recorded
+there. `getActions()` and `getSupportedActions()` now return
+Monaco's registration order for the 167 built-in actions
+(measured from the oracle; user actions keep insertion order
+after them); `editor.action.refactor` and
+`editor.action.sourceAction` are supported whenever a
+code-action provider exists for the model, as in Monaco, while
+organizeImports/autoFix/fixAll follow the asynchronously
+refreshed supported-kind set; and the banner probe's
+first-line/margin geometry matches Monaco before, with and
+after a banner (the one remaining geometry difference is
+Monaco's internal `lines-content` size of 16777216x16777216,
+where Rustaco's native scroller carries the real content size).
+The aggregate entry points landed as `web/index.js` and
+`web/register.all.js` over the shell, which is the aggregate
+(language definitions, css/html/json/typescript features and
+contributions register there); the view gate compares their
+shape with Monaco's `vs/index.js` (minus the AMD-only `lsp`
+extra) and the registered language count. Locale data landed
+as data: the 13 `vs/nls/lang/*.js` tables are vendored
+byte-identically under `web/pinned/vs/nls/lang/` with manifest
+hashes, `web/nls.js` ports Monaco's `vs/nls.js` lookup,
+formatting and pseudo-localisation, and
+`scripts/gen-nls.cjs` generates the English message table
+(2,163 of 2,170 indices have an ESM call site) that
+`localizeString` uses to localize the shell's hardcoded
+strings; installing the German table localizes all 167
+built-in action labels, verified in the view gate. Remaining
+recorded evidence: JavaScript provider registration is
+synchronous in Rustaco where Monaco registers on language
+encounter/focus, so immediately after opening a JavaScript
+editor the supported-action set is ahead of Monaco's (it
+matches once Monaco's registration lands, which the view gate
+checks); cursor-layer blinking class state beyond the default
+blink mode is not oracle-verified; padding is not included in
+content height and public `getScrollHeight()` can return less
+than the viewport height; and the minimap-disabled element
+geometry differs (`display:none` against Monaco's zero-width
+element). Declarations stay 445 of 465. Conformance: view 14
+of 14 (pixel-exact 11/11), api 203 of 203 with 49 of 49 audit
+cases.
+
+Milestone 9 is closed. The final verification ran the whole suite
+sequentially: cargo workspace 213 passed, bindings 11 passed, the
+action suite 1881 of 1881 in 12 shards, and every conformance runner
+green — run 392/392, cursor 705/705, type 1264/1264, enter 332/332,
+input 19/19, search 1402/1402 operations, find 36/36, folding
+25/25, suggest 47/47, hover 35/35, codeaction 34/34, rename 43/43,
+format 61/61, goto 31/31, quickaccess 29/29, hints 21/21, links
+13/13, color 14/14, semantic 14/14, inline 26/26, misc 14/14,
+contrib2 15/15, diff 28/28, gaps 20/20, languages 16/16, view
+14/14 with pixel-exact 11/11 enforced, snapshot 614/614 steps,
+tokens 2024/2024, model-tokens 29/29, theme 66/66, model 88/88,
+api 203/203 with the full-API audit 49/49, codicon 1/1 (823 icons),
+markdown 16/16, minimap 10/10, services 12/12, workers 67/67. Two
+deterministic regressions were found and fixed on the way: the model
+suite (45/88 before the fix) needed the harness to disable
+language-service mode configuration on the Rustaco side as it already
+did on the Monaco side, glyph lanes to read margin decorations as
+Monaco does instead of requesting bracket decorations during render,
+and decoration reads during an edit to merge into the edit's deferred
+event; and the color suite (8/14) needed the caret box at a color
+decorator column to sit half a character into the decorator width as
+Monaco's does, instead of after the injected text.
+
+The benchmark spot-check (`tests/bench/RESULTS.md`, 50,000 lines, 3
+measured reps) first exposed two whole-document costs the language
+providers had made reachable: the sticky outline built a full outline
+model through core on every edit and discarded it (sticky scroll
+reads only the compact symbol rows), and bracket match sent the whole
+text and every comment/string skip range through JSON from the shell
+on each update. Both are fixed — sticky keeps the compact rows, and
+bracket match runs on the model in core over UTF-16 units
+(jump-to-bracket on the fixture: about 172 ms to about 41 ms). Final
+medians against Monaco: initial render 471.1 vs 200.9 ms, typing busy
+155.1 vs 16.3 ms per key, scroll frames over 33 ms 53 vs 38. Against
+the milestone 8 figures (initial 490.6 vs 215.7, typing busy 43.1 vs
+14.0, scroll frames over 33 ms 4 vs 41) initial render is comparable,
+but typing and scroll are worse than milestone 8 recorded; the
+milestone 8 run was a single rep and its typing settle raced the
+50 ms bracket-match/sticky timers that the milestone 9 providers now
+make expensive, so the milestone 9 numbers are the honest baseline.
+Remaining per-keystroke and per-scroll-step costs are diffuse render
+and provider work, recorded here as the performance gap; performance
+is measured, not part of the one-to-one definition.
+
+Declarations close at 445 of 465 ported. The 20 not ported, each with
+its evidence as a `note` in `docs/api-declarations.json`, are ruled
+as follows. Evidence-closed, no standalone runtime surface to port:
+the four pure mapped/conditional option types (`RequiredRecursive`,
+`FindEditorOptionsKeyById`, `ComputedEditorOptionValue`,
+`FindComputedEditorOptionValueById`), `MultiDocumentHighlight`
+(neither produced nor accepted standalone), and the TEXTAREA and
+OVERVIEW_RULER mouse-target variants (Monaco standalone's hit test
+answers content-text and SCROLLBAR there, and Rustaco matches).
+Accepted but not rendered by Monaco standalone itself, so rendering
+them would diverge: `ThemeIcon` and `IconPath`. Ruled to milestone
+10, the VS Code-only platform code where these surfaces exist:
+tree-sitter (`SyntaxNode`, `QueryCapture`), comment threads
+(`CommentThreadRevealOptions`, `CommentAuthorInformation`,
+`PendingCommentThread`, `PendingComment`), the inline-completion
+model/provider-option types consumed by the inline-edit gutter menu
+(`IInlineCompletionModelInfo`, `IInlineCompletionModel`,
+`IInlineCompletionProviderOption`,
+`IInlineCompletionProviderOptionValue`), and the OUTSIDE_EDITOR mouse
+target Monaco creates only for drag-selection events outside the
+editor. Milestone 11 replaces the pinned `typescriptServices.js` with
+a Rust TypeScript language service; no remaining declaration belongs
+to it directly, but provider behaviour must stay oracle-identical
+when the pinned worker is replaced. The other recorded gaps above
+(synchronous JavaScript provider registration, cursor-layer blinking
+beyond the default mode, padding outside content height,
+minimap-disabled geometry, editor-worker computations still in core,
+JSON `modeConfiguration.tokens` toggling, drop/paste post-edit
+surfaces unreachable standalone) carry forward as recorded.

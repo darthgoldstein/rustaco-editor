@@ -781,6 +781,15 @@ impl StandaloneTheme {
         }
     }
 
+    /// The colour ids the theme itself defines (its own colours plus
+    /// the base theme's it inherits): Monaco's `theme.defines(id)`.
+    pub fn defined_color_ids(&self, builtin: &[(String, ThemeData)]) -> Vec<String> {
+        self.defined_colors(builtin)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect()
+    }
+
     /// `getColors`: the theme's own colours, with the base theme's where
     /// it inherits and has none of its own.
     fn defined_colors(&self, builtin: &[(String, ThemeData)]) -> Vec<(String, Color)> {

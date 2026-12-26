@@ -62,6 +62,13 @@ const steps = async () => {
     await colorize(`colorize in ${theme}`, 'const x = 1; // hi\nlet s = "str";', 'javascript', {});
     record(`token css in ${theme}`, [...document.querySelectorAll('style.monaco-colors')]
       .flatMap((style) => style.textContent.split('\n').filter((line) => line.startsWith('.mtk'))));
+    // Theming participants' rules (milestone 9): every rule of the
+    // `.monaco-colors` sheet except the colour variables, the token
+    // classes and the codicon rules, in order.
+    record(`participant rules in ${theme}`, [...document.querySelectorAll('style.monaco-colors')]
+      .flatMap((style) => style.textContent.split('}').map((r) => r.trim())
+        .filter(Boolean).map((r) => `${r}}`)
+        .filter((r) => !/--vscode-/.test(r) && !/^\.mtk\d/.test(r) && !/codicon/.test(r))));
     // Registered colour defaults (milestone 8): every --vscode-*
     // variable the theme service writes, as a sorted map.
     record(`colour variables in ${theme}`, Object.fromEntries(
@@ -70,6 +77,29 @@ const steps = async () => {
           .map((m) => [m[1], m[2].trim()]).filter(([name]) => !name.startsWith('--vscode-icon-')))
         .sort(([a], [b]) => a.localeCompare(b))));
   }
+
+  // A custom theme defining every colour the conditional
+  // participants read, so their rules and order are compared too.
+  monaco.editor.defineTheme('probe-all', {
+    base: 'vs-dark', inherit: true, rules: [], colors: {
+      'editor.lineHighlightBackground': '#112233',
+      'editor.inactiveLineHighlightBackground': '#223344',
+      'editor.selectionForeground': '#aabbcc',
+      'editorBracketMatch.foreground': '#ddeeff',
+      'editor.findMatchHighlightBorder': '#101010',
+      'editor.findRangeHighlightBorder': '#202020',
+      contrastBorder: '#303030',
+      'editor.findMatchHighlightForeground': '#404040',
+      'editor.findMatchForeground': '#505050',
+      'editorLineNumber.dimmedForeground': '#606060',
+      'editorCursor.background': '#707070',
+    },
+  });
+  monaco.editor.setTheme('probe-all');
+  record('participant rules in probe-all', [...document.querySelectorAll('style.monaco-colors')]
+    .flatMap((style) => style.textContent.split('}').map((r) => r.trim())
+      .filter(Boolean).map((r) => `${r}}`)
+      .filter((r) => !/--vscode-/.test(r) && !/^\.mtk\d/.test(r) && !/codicon/.test(r))));
 
   monaco.editor.setTheme('no-such-theme');
   await colorize('colorize after unknown theme', 'const x = 1;', 'javascript', {});
