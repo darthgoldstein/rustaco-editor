@@ -38,7 +38,7 @@ impl<'p> Checker<'p> {
         t
     }
 
-    fn is_const_enum_object_type(&self, t: TypeId) -> bool {
+    pub(crate) fn is_const_enum_object_type(&self, t: TypeId) -> bool {
         let symbol = self.ty(t).symbol;
         self.object_flags(t) & of::ANONYMOUS != 0 && symbol != 0 && self.symbol(symbol).flags & sf::CONST_ENUM != 0
     }
@@ -891,7 +891,7 @@ impl<'p> Checker<'p> {
         self.get_flow_type_of_access_expression(node, property, property_type, right, mode)
     }
 
-    fn is_delete_target(&self, node: Node) -> bool {
+    pub(crate) fn is_delete_target(&self, node: Node) -> bool {
         if !u::is_access_expression(self.tree(node), node.id) {
             return false;
         }
@@ -902,7 +902,7 @@ impl<'p> Checker<'p> {
         self.kind(current) == k::DELETE_EXPRESSION
     }
 
-    fn is_assignment_to_readonly_entity(&mut self, expression: Node, symbol: SymbolId, assignment: u8) -> bool {
+    pub(crate) fn is_assignment_to_readonly_entity(&mut self, expression: Node, symbol: SymbolId, assignment: u8) -> bool {
         if assignment == 0 {
             return false;
         }

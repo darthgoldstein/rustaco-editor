@@ -72,6 +72,7 @@ pub struct Symbol {
 
 #[derive(Clone, Debug, Default)]
 pub struct SymbolLinks {
+    pub is_referenced: bool,
     pub exports_checked: bool,
     pub type_parameters_checked: bool,
     pub type_: Option<TypeId>,

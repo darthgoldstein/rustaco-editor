@@ -3,6 +3,7 @@
 //! parallel.
 
 pub mod data;
+mod access;
 mod check;
 mod check_decls;
 mod classes;
@@ -12,6 +13,7 @@ mod declaration_order;
 mod declared;
 mod expressions;
 mod flow;
+mod index_types;
 mod flow_refs;
 mod flow_types;
 mod grammar;
@@ -177,6 +179,8 @@ pub struct Checker<'p> {
     /// The destructuring patterns types were made from (`type.pattern`).
     pub(crate) binding_pattern_types: HashMap<TypeId, Node>,
     pub(crate) widening_contexts: Vec<widening::WideningContext>,
+    pub(crate) generic_index_types: HashMap<(TypeId, bool), TypeId>,
+    pub(crate) indexed_access_types: HashMap<String, TypeId>,
     pub(crate) undefined_properties: HashMap<rustaco_ts_syntax::ast::Atom, SymbolId>,
     pub(crate) array_literal_types: HashMap<TypeId, TypeId>,
     pub(crate) regular_object_literal_types: HashMap<TypeId, TypeId>,
@@ -285,6 +289,8 @@ impl<'p> Checker<'p> {
             discriminated_contextual_types: HashMap::new(),
             binding_pattern_types: HashMap::new(),
             widening_contexts: Vec::new(),
+            generic_index_types: HashMap::new(),
+            indexed_access_types: HashMap::new(),
             undefined_properties: HashMap::new(),
             array_literal_types: HashMap::new(),
             regular_object_literal_types: HashMap::new(),
@@ -505,6 +511,23 @@ impl<'p> Checker<'p> {
         } else {
             0
         }
+    }
+
+    pub(crate) fn get_global_type_alias_symbol(&mut self, name: &str, arity: usize) -> SymbolId {
+        let symbol = self.get_global_symbol(name, symbol_flags::TYPE_ALIAS, true);
+        if symbol == 0 {
+            return 0;
+        }
+        self.get_declared_type_of_symbol(symbol);
+        let count = self.links(symbol).type_parameters.as_ref().map_or(0, |p| p.len());
+        if count != arity {
+            let declaration = self.get_declaration_of_kind(symbol, rustaco_ts_syntax::kind::TYPE_ALIAS_DECLARATION);
+            let text = self.symbol_name(symbol);
+            let expected = declared::utf16(&arity.to_string());
+            self.error(declaration, rustaco_ts_syntax::diagnostics::Global_type_0_must_have_1_type_parameter_s, &[&text, &expected]);
+            return 0;
+        }
+        symbol
     }
 
     pub(crate) fn get_global_type_or_zero(&mut self, name: &str, arity: usize) -> TypeId {

@@ -45,7 +45,7 @@ impl<'p> Checker<'p> {
         self.get_resolved_base_constraint(t) != self.intrinsics.circular_constraint
     }
 
-    fn get_resolved_base_constraint(&mut self, t: TypeId) -> TypeId {
+    pub(crate) fn get_resolved_base_constraint(&mut self, t: TypeId) -> TypeId {
         if self.ty(t).resolved_base_constraint != 0 {
             return self.ty(t).resolved_base_constraint;
         }

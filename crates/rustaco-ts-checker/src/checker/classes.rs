@@ -477,12 +477,8 @@ impl<'p> Checker<'p> {
         }
         let symbol = self.ty(t).symbol;
         let class = self.get_class_like_declaration_of_symbol(symbol);
-        let mut current = self.parent(node);
-        while current.is_some() {
-            if current == class {
-                return;
-            }
-            current = self.parent(current);
+        if self.is_node_within_class(node, class) {
+            return;
         }
         let name = self.get_fully_qualified_name(symbol);
         self.error(node, d::Cannot_extend_a_class_0_Class_constructor_is_marked_as_private, &[&name]);
