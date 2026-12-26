@@ -46,7 +46,7 @@ impl<'p> Checker<'p> {
         u::is_entity_name_expression(self.tree(expression), expression.id).then_some(expression)
     }
 
-    fn late_bindable_name_type(&mut self, name: Node) -> TypeId {
+    pub(crate) fn late_bindable_name_type(&mut self, name: Node) -> TypeId {
         if self.kind(name) == k::COMPUTED_PROPERTY_NAME {
             self.check_computed_property_name(name)
         } else {
@@ -67,7 +67,7 @@ impl<'p> Checker<'p> {
         name.is_some() && self.is_late_bindable_name(name)
     }
 
-    fn has_late_bindable_index_signature(&mut self, node: Node) -> bool {
+    pub(crate) fn has_late_bindable_index_signature(&mut self, node: Node) -> bool {
         let name = self.name_of_declaration(node);
         if name.is_none() || self.is_late_bindable_ast(name).is_none() {
             return false;

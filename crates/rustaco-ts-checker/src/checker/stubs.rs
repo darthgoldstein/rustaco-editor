@@ -21,13 +21,10 @@ macro_rules! stubs {
 }
 
 stubs! {
-    get_constraint_of_indexed_access(TypeId) -> TypeId;
     type_predicate_to_string(&TypePredicate) -> Vec<u16>;
     get_widened_type_for_assignment_declaration(SymbolId, TypeId) -> TypeId;
     get_type_for_declaration_from_js_doc_comment(Node) -> Option<TypeId>;
-    get_substitution_type(TypeId, TypeId) -> TypeId;
     get_no_infer_type(TypeId) -> TypeId;
-    resolve_js_doc_member_name(Node);
     check_unused_identifiers(u32);
     get_global_record_symbol() -> SymbolId;
     is_function_type(TypeId) -> bool;
@@ -39,7 +36,6 @@ stubs! {
     is_js_doc_optional_parameter(Node) -> bool;
     is_js_doc_optional_property_like_tag(Node) -> bool;
     no_infer_base_type(TypeId) -> TypeId;
-    get_symbol_has_instance_method_of_object_type(TypeId) -> Option<TypeId>;
 }
 
 stubs! {

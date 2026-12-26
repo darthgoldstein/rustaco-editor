@@ -179,6 +179,7 @@ pub struct Checker<'p> {
     /// String mapping types by mapping and type.
     pub(crate) string_mapping_types: HashMap<(SymbolId, TypeId), TypeId>,
     pub(crate) template_literal_types: HashMap<(Vec<TypeId>, Vec<Atom>), TypeId>,
+    pub(crate) substitution_types: HashMap<(TypeId, TypeId), TypeId>,
     pub(crate) decorator_context_overrides: HashMap<(bool, bool, TypeId), TypeId>,
     pub(crate) resolving_signature: SignatureId,
     pub(crate) silent_never_signature: SignatureId,
@@ -330,6 +331,7 @@ impl<'p> Checker<'p> {
             any_signature: 0,
             string_mapping_types: HashMap::new(),
             template_literal_types: HashMap::new(),
+            substitution_types: HashMap::new(),
             decorator_context_overrides: HashMap::new(),
             resolving_signature: 0,
             silent_never_signature: 0,

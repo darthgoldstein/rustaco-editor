@@ -1035,8 +1035,24 @@ impl<'p> Checker<'p> {
                 return false;
             }
         }
-        if self.kind(node) != k::IMPORT_EQUALS_DECLARATION && self.child(node, F::Attributes).is_some() {
-            self.unported("import attributes");
+        if self.kind(node) != k::IMPORT_EQUALS_DECLARATION {
+            let attributes = self.child(node, F::Attributes);
+            if attributes.is_some() {
+                let message = if self.tree(attributes).node(attributes.id).aux == u32::from(k::WITH_KEYWORD) {
+                    d::Import_attribute_values_must_be_string_literal_expressions
+                } else {
+                    d::Import_assertion_values_must_be_string_literal_expressions
+                };
+                let mut fine = true;
+                for attribute in self.elements(attributes, F::Elements) {
+                    let value = self.child(attribute, F::Value);
+                    if self.kind(value) != k::STRING_LITERAL {
+                        fine = false;
+                        self.error(value, message, &[]);
+                    }
+                }
+                return fine;
+            }
         }
         true
     }
@@ -1145,9 +1161,7 @@ impl<'p> Checker<'p> {
                 self.resolve_external_module_name(node, specifier, false);
             }
         }
-        if self.child(node, F::Attributes).is_some() {
-            self.unported("import attributes");
-        }
+        self.check_import_attributes(node);
     }
 
     /// `markExportAsReferenced` of `export import a = b.c`: an alias that is a value, or that
@@ -1302,9 +1316,7 @@ impl<'p> Checker<'p> {
                 }
             }
         }
-        if self.child(node, F::Attributes).is_some() {
-            self.unported("import attributes");
-        }
+        self.check_import_attributes(node);
     }
 
     fn check_export_specifier(&mut self, node: Node) {

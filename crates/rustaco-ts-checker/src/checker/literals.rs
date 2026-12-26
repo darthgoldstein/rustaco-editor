@@ -272,7 +272,7 @@ impl<'p> Checker<'p> {
         t
     }
 
-    fn get_object_literal_index_info(&mut self, readonly: bool, offset: usize, properties: &[SymbolId], key: TypeId) -> IndexInfoId {
+    pub(crate) fn get_object_literal_index_info(&mut self, readonly: bool, offset: usize, properties: &[SymbolId], key: TypeId) -> IndexInfoId {
         let mut types = Vec::new();
         for &property in properties.iter().skip(offset) {
             let symbolic = self.is_symbol_with_symbol_name(property);

@@ -1,5 +1,6 @@
 //! `super`, `new.target`, `import.meta`, `import()` calls and `import()` types.
 
+use rustaco_ts_syntax::ast::bits;
 use rustaco_ts_syntax::diagnostics as d;
 use rustaco_ts_syntax::kind as k;
 use rustaco_ts_syntax::scanner::token_to_string;
@@ -8,7 +9,7 @@ use rustaco_ts_syntax::utilities as u;
 
 use super::data::*;
 use super::Checker;
-use crate::generated::flags::{modifier_flags as mf, symbol_flags as sf, type_flags as tf};
+use crate::generated::flags::{modifier_flags as mf, object_flags as of, symbol_flags as sf, type_flags as tf};
 
 impl<'p> Checker<'p> {
     pub(crate) fn get_type_from_import_type_node(&mut self, node: Node) -> TypeId {
@@ -111,8 +112,9 @@ impl<'p> Checker<'p> {
     pub(crate) fn check_import_type(&mut self, node: Node) {
         let argument = self.child(node, F::Argument);
         self.check_source_element(argument);
-        if self.child(node, F::Attributes).is_some() {
-            self.unported("import type attributes");
+        let attributes = self.child(node, F::Attributes);
+        if attributes.is_some() {
+            self.resolution_mode_override(attributes, true);
         }
         self.check_type_reference_or_import(node);
     }
@@ -378,6 +380,130 @@ impl<'p> Checker<'p> {
         } else {
             let this = self.object(class_type).this_type;
             self.get_type_with_this_argument(base, this, false)
+        }
+    }
+
+    /// `getResolutionModeOverride`: the `resolution-mode` a type import asks for.
+    pub(crate) fn resolution_mode_override(&mut self, attributes: Node, report: bool) -> Option<u32> {
+        let with = self.tree(attributes).node(attributes.id).aux == u32::from(k::WITH_KEYWORD);
+        let elements = self.elements(attributes, F::Elements);
+        if elements.len() != 1 {
+            if report {
+                let message = if with {
+                    d::Type_import_attributes_should_have_exactly_one_key_resolution_mode_with_value_import_or_require
+                } else {
+                    d::Type_import_assertions_should_have_exactly_one_key_resolution_mode_with_value_import_or_require
+                };
+                self.grammar_error_on_node(attributes, message, &[]);
+            }
+            return None;
+        }
+        let name = self.name(elements[0]);
+        if self.kind(name) != k::STRING_LITERAL {
+            return None;
+        }
+        if !self.text_u16(name).iter().copied().eq("resolution-mode".encode_utf16()) {
+            if report {
+                let message = if with {
+                    d::resolution_mode_is_the_only_valid_key_for_type_import_attributes
+                } else {
+                    d::resolution_mode_is_the_only_valid_key_for_type_import_assertions
+                };
+                self.grammar_error_on_node(name, message, &[]);
+            }
+            return None;
+        }
+        let value = self.child(elements[0], F::Value);
+        if !matches!(self.kind(value), k::STRING_LITERAL | k::NO_SUBSTITUTION_TEMPLATE_LITERAL) {
+            return None;
+        }
+        let text = String::from_utf16_lossy(self.text_u16(value));
+        match text.as_str() {
+            "import" => Some(99),
+            "require" => Some(1),
+            _ => {
+                if report {
+                    self.grammar_error_on_node(value, d::resolution_mode_should_be_either_require_or_import, &[]);
+                }
+                None
+            }
+        }
+    }
+
+    fn type_of_import_attributes(&mut self, attributes: Node) -> TypeId {
+        if let Some(t) = self.node_links(attributes).resolved_type {
+            return t;
+        }
+        let name = self.atom("__importAttributes");
+        let symbol = self.create_symbol(sf::OBJECT_LITERAL, name);
+        let members = self.create_symbol_table();
+        for attribute in self.elements(attributes, F::Elements) {
+            let written = self.name(attribute);
+            let name = self.text(written);
+            let member = self.create_symbol(sf::PROPERTY, name);
+            self.sym(member).parent = symbol;
+            let value = self.child(attribute, F::Value);
+            let t = self.check_expression_cached(value, 0);
+            let t = self.get_regular_type_of_literal_type(t);
+            let links = self.links_mut(member);
+            links.type_ = Some(t);
+            links.target = member;
+            self.table_set(members, name, member);
+        }
+        let t = self.create_anonymous_type(symbol, members, empty_list(), empty_list(), empty_list());
+        self.ty_mut(t).object_flags |= of::OBJECT_LITERAL | of::NON_INFERRABLE_TYPE;
+        self.node_links_mut(attributes).resolved_type = Some(t);
+        t
+    }
+
+    pub(crate) fn check_import_attributes(&mut self, declaration: Node) {
+        let attributes = self.child(declaration, F::Attributes);
+        if attributes.is_none() {
+            return;
+        }
+        let global = self.get_global_type("ImportAttributes", 0, true);
+        if global != self.intrinsics.empty_object {
+            let source = self.type_of_import_attributes(attributes);
+            let undefined = self.intrinsics.undefined;
+            let target = self.get_union_type(&[global, undefined]);
+            self.check_type_assignable_to(source, target, attributes, None);
+        }
+        // Whether the whole import or export is only of types.
+        let type_only = match self.kind(declaration) {
+            k::EXPORT_DECLARATION => self.tree(declaration).node(declaration.id).bits & bits::TYPE_ONLY != 0,
+            k::IMPORT_DECLARATION => {
+                let clause = self.child(declaration, F::ImportClause);
+                clause.is_some() && self.tree(clause).node(clause.id).bits & bits::TYPE_ONLY != 0
+            }
+            _ => false,
+        };
+        let mode = self.resolution_mode_override(attributes, type_only);
+        let with = self.tree(attributes).node(attributes.id).aux == u32::from(k::WITH_KEYWORD);
+        if type_only && mode.is_some() {
+            return;
+        }
+        let module_kind = self.program.options.emit_module_kind();
+        if !((101..=199).contains(&module_kind) || module_kind == 200 || module_kind == 99) {
+            let message = if with {
+                d::Import_attributes_are_only_supported_when_the_module_option_is_set_to_esnext_node18_node20_nodenext_or_preserve
+            } else {
+                d::Import_assertions_are_only_supported_when_the_module_option_is_set_to_esnext_node18_node20_nodenext_or_preserve
+            };
+            self.grammar_error_on_node(attributes, message, &[]);
+            return;
+        }
+        if (101..=199).contains(&module_kind) {
+            self.unported("import attributes under node module resolution");
+        }
+        if type_only {
+            let message = if with {
+                d::Import_attributes_cannot_be_used_with_type_only_imports_or_exports
+            } else {
+                d::Import_assertions_cannot_be_used_with_type_only_imports_or_exports
+            };
+            self.grammar_error_on_node(attributes, message, &[]);
+        } else if mode.is_some() {
+            self.grammar_error_on_node(attributes, d::resolution_mode_can_only_be_set_for_type_only_imports, &[]);
         }
     }
 }

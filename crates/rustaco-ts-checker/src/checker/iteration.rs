@@ -164,7 +164,7 @@ impl<'p> Checker<'p> {
         }
     }
 
-    fn known_symbol_property_name(&mut self, name: &str) -> rustaco_ts_syntax::ast::Atom {
+    pub(crate) fn known_symbol_property_name(&mut self, name: &str) -> rustaco_ts_syntax::ast::Atom {
         let constructor = self.get_global_symbol("Symbol", sf::VALUE, false);
         if constructor != 0 {
             let constructor_type = self.get_type_of_symbol(constructor);

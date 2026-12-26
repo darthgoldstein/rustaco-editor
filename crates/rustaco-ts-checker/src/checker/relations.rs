@@ -2219,7 +2219,36 @@ impl<'p> Checker<'p> {
         } else if self.is_generic_mapped_type(target) {
             self.unported("generic mapped type target");
         } else if target_flags & tf::CONDITIONAL != 0 {
-            self.unported("conditional type target");
+            if self.is_deeply_nested_type(target, &r.target_stack, 10) {
+                return MAYBE;
+            }
+            let root = self.conditional_root(target);
+            let same_root = source_flags & tf::CONDITIONAL != 0 && std::rc::Rc::ptr_eq(&self.conditional_root(source), &root);
+            if root.infer_type_parameters.is_none() && !self.is_distribution_dependent(&root) && !same_root {
+                let (check, extends) = self.conditional_check_and_extends(target);
+                let permissive_check = self.get_permissive_instantiation(check);
+                let permissive_extends = self.get_permissive_instantiation(extends);
+                let skip_true = !self.is_type_assignable_to(permissive_check, permissive_extends);
+                let skip_false = !skip_true && {
+                    let check = self.get_restrictive_instantiation(check);
+                    let extends = self.get_restrictive_instantiation(extends);
+                    self.is_type_assignable_to(check, extends)
+                };
+                result = if skip_true {
+                    TRUE
+                } else {
+                    let branch = self.get_true_type_from_conditional_type(target);
+                    self.is_related_to(r, source, branch, RECURSION_TARGET, false, None, 0)
+                };
+                if !skip_false {
+                    let branch = self.get_false_type_from_conditional_type(target);
+                    result &= self.is_related_to(r, source, branch, RECURSION_TARGET, false, None, 0);
+                }
+                if result != FALSE {
+                    self.reset_errors(r, saved);
+                    return result;
+                }
+            }
         } else if target_flags & tf::TEMPLATE_LITERAL != 0 {
             if source_flags & tf::TEMPLATE_LITERAL != 0 {
                 if relation == Relation::Comparable {
@@ -2304,7 +2333,59 @@ impl<'p> Checker<'p> {
                 }
             }
         } else if source_flags & tf::CONDITIONAL != 0 {
-            self.unported("conditional type source");
+            if self.is_deeply_nested_type(source, &r.source_stack, 10) {
+                return MAYBE;
+            }
+            if target_flags & tf::CONDITIONAL != 0 {
+                let parameters = self.conditional_root(source).infer_type_parameters.clone();
+                let (source_check, mut source_extends) = self.conditional_check_and_extends(source);
+                let (target_check, target_extends) = self.conditional_check_and_extends(target);
+                let mut mapper = 0;
+                if let Some(parameters) = parameters {
+                    let context = self.create_inference_context(&parameters, 0, 0, relation);
+                    let priority = crate::generated::flags::inference_priority::NO_CONSTRAINTS
+                        | crate::generated::flags::inference_priority::ALWAYS_STRICT;
+                    self.infer_types(context, target_extends, source_extends, priority, false);
+                    mapper = self.mapper_of_context(context);
+                    source_extends = self.instantiate_type(source_extends, mapper);
+                }
+                if self.is_type_identical_to(source_extends, target_extends)
+                    && (self.is_related_to(r, source_check, target_check, RECURSION_BOTH, false, None, 0) != FALSE
+                        || self.is_related_to(r, target_check, source_check, RECURSION_BOTH, false, None, 0) != FALSE)
+                {
+                    let mine = self.get_true_type_from_conditional_type(source);
+                    let mine = self.instantiate_type(mine, mapper);
+                    let theirs = self.get_true_type_from_conditional_type(target);
+                    result = self.is_related_to(r, mine, theirs, RECURSION_BOTH, report, None, 0);
+                    if result != FALSE {
+                        let mine = self.get_false_type_from_conditional_type(source);
+                        let theirs = self.get_false_type_from_conditional_type(target);
+                        result &= self.is_related_to(r, mine, theirs, RECURSION_BOTH, report, None, 0);
+                    }
+                    if result != FALSE {
+                        return result;
+                    }
+                }
+            }
+            let default = self.get_default_constraint_of_conditional_type(source);
+            if default != 0 {
+                result = self.is_related_to(r, default, target, RECURSION_SOURCE, report, None, 0);
+                if result != FALSE {
+                    return result;
+                }
+            }
+            let distributive = if target_flags & tf::CONDITIONAL == 0 && self.has_non_circular_base_constraint(source) {
+                self.get_constraint_of_distributive_conditional_type(source)
+            } else {
+                0
+            };
+            if distributive != 0 {
+                self.reset_errors(r, saved);
+                result = self.is_related_to(r, distributive, target, RECURSION_SOURCE, report, None, 0);
+                if result != FALSE {
+                    return result;
+                }
+            }
         } else {
             if relation != Relation::Subtype
                 && relation != Relation::StrictSubtype

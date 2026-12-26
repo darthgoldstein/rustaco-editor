@@ -512,6 +512,35 @@ impl<'p> Checker<'p> {
         }
     }
 
+    fn merge_augmented_module(&mut self, module_name: Node, augmentation: Node) {
+        let outer = self.parent(augmentation);
+        let ambient = self.node_flags(outer) & rustaco_ts_syntax::ast::flags::AMBIENT != 0;
+        let message = (!ambient).then_some(d::Invalid_module_name_in_augmentation_module_0_cannot_be_found);
+        let text = self.text_u16(module_name).to_vec();
+        let error_node = if message.is_some() { module_name } else { Node::NONE };
+        let found = self.resolve_external_module(
+            module_name,
+            &text,
+            message.unwrap_or(d::Cannot_find_module_0_or_its_corresponding_type_declarations),
+            error_node,
+        );
+        if found == 0 {
+            return;
+        }
+        let main = self.resolve_external_module_symbol(found, false);
+        let symbol = self.node_symbol(augmentation);
+        if self.symbol(main).flags & sf::NAMESPACE == 0 {
+            self.error(module_name, d::Cannot_augment_module_0_because_it_resolves_to_a_non_module_entity, &[&text]);
+            return;
+        }
+        let exports = self.symbol(main).exports;
+        let star = self.atom("__export");
+        if exports != 0 && self.table_get(exports, star) != 0 && self.table_len(self.symbol(symbol).exports) != 0 {
+            self.unported("augmentation of a module with export stars");
+        }
+        self.merge_symbol(main, symbol, false);
+    }
+
     fn merge_module_augmentation(&mut self, module_name: Node) {
         let augmentation = self.parent(module_name);
         let symbol = self.node_symbol(augmentation);
@@ -523,7 +552,7 @@ impl<'p> Checker<'p> {
             let exports = self.symbol(symbol).exports;
             self.merge_symbol_table(globals, exports, false, 0);
         } else {
-            self.unported("mergeModuleAugmentation of a module");
+            self.merge_augmented_module(module_name, augmentation);
         }
         let _ = self.child(augmentation, F::Name);
     }

@@ -103,6 +103,20 @@ impl<'p> Checker<'p> {
         }
     }
 
+    /// `getSubstitutionType`: a type as it is inside the branch a constraint is known to hold in.
+    pub(crate) fn get_substitution_type(&mut self, base_type: TypeId, constraint: TypeId) -> TypeId {
+        if self.flags(constraint) & tf::ANY_OR_UNKNOWN != 0 || constraint == base_type || self.flags(base_type) & tf::ANY != 0 {
+            return base_type;
+        }
+        if let Some(&t) = self.substitution_types.get(&(base_type, constraint)) {
+            return t;
+        }
+        let t = self.create_type(tf::SUBSTITUTION);
+        self.ty_mut(t).data = TypeData::Substitution { base_type, constraint };
+        self.substitution_types.insert((base_type, constraint), t);
+        t
+    }
+
     fn get_conditional_flow_type_of_type(&mut self, t: TypeId, node: Node) -> TypeId {
         let mut node = node;
         let mut covariant = true;

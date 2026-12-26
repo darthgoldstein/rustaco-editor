@@ -139,7 +139,7 @@ impl<'p> Checker<'p> {
             k::NEW_EXPRESSION => self.resolve_new_expression(node, mode),
             k::TAGGED_TEMPLATE_EXPRESSION => self.resolve_tagged_template_expression(node, mode),
             k::DECORATOR => self.resolve_decorator(node),
-            k::BINARY_EXPRESSION => self.unported("instanceof with Symbol.hasInstance"),
+            k::BINARY_EXPRESSION => self.resolve_instanceof_expression(node, mode),
             _ => self.resolve_jsx_opening_like(node, mode),
         };
         self.resolution_start = save_start;
@@ -690,7 +690,9 @@ impl<'p> Checker<'p> {
             }
             return self.missing_arguments_accept_void(signature, count, minimum);
         }
-        let (args, incomplete) = if self.kind(node) == k::DECORATOR {
+        let (args, incomplete) = if self.kind(node) == k::BINARY_EXPRESSION {
+            (1, false)
+        } else if self.kind(node) == k::DECORATOR {
             (self.decorator_argument_count(node, signature), false)
         } else if self.kind(node) == k::TAGGED_TEMPLATE_EXPRESSION {
             let template = self.child(node, F::Template);
@@ -742,7 +744,53 @@ impl<'p> Checker<'p> {
         type_arguments == 0 || type_arguments >= min && type_arguments <= parameters.len()
     }
 
+    pub(crate) fn get_symbol_has_instance_method_of_object_type(&mut self, t: TypeId) -> Option<TypeId> {
+        let name = self.known_symbol_property_name("hasInstance");
+        if !self.all_types_assignable_to_kind(t, tf::NON_PRIMITIVE) {
+            return None;
+        }
+        let property = self.get_property_of_type(t, name);
+        if property == 0 {
+            return None;
+        }
+        let method = self.get_type_of_symbol(property);
+        (!self.get_signatures_of_type(method, false).is_empty()).then_some(method)
+    }
+
+    fn resolve_instanceof_expression(&mut self, node: Node, mode: u32) -> SignatureId {
+        let right = self.child(node, F::Right);
+        let right_type = self.check_expression(right, 0);
+        if self.flags(right_type) & tf::ANY == 0 {
+            if let Some(method) = self.get_symbol_has_instance_method_of_object_type(right_type) {
+                let apparent = self.get_apparent_type(method);
+                if self.is_error_type(apparent) {
+                    return self.resolve_error_call(node);
+                }
+                let calls = self.get_signatures_of_type(apparent, false);
+                let constructs = self.get_signatures_of_type(apparent, true);
+                if self.is_untyped_function_call(method, apparent, calls.len(), constructs.len()) {
+                    return self.untyped_call(node);
+                }
+                if !calls.is_empty() {
+                    return self.resolve_call(node, calls.to_vec(), mode, 0, None);
+                }
+            } else {
+                let function = self.global_function_type;
+                if !(self.type_has_call_or_construct_signatures(right_type)
+                    || self.is_type_related_to(right_type, function, Relation::Subtype))
+                {
+                    self.error(right, d::The_right_hand_side_of_an_instanceof_expression_must_be_either_of_type_any_a_class_function_or_other_type_assignable_to_the_Function_interface_type_or_an_object_type_with_a_Symbol_hasInstance_method, &[]);
+                    return self.resolve_error_call(node);
+                }
+            }
+        }
+        self.any_signature
+    }
+
     fn get_this_argument_of_call(&mut self, node: Node) -> Node {
+        if self.kind(node) == k::BINARY_EXPRESSION {
+            return self.child(node, F::Right);
+        }
         if matches!(self.kind(node), k::CALL_EXPRESSION) {
             let expression = self.expression(node);
             let callee = self.at(expression, u::skip_outer_expressions(self.tree(expression), expression.id, u::outer::ALL));
@@ -759,7 +807,8 @@ impl<'p> Checker<'p> {
         }
         let t = self.check_expression(node, 0);
         let parent = self.parent(node);
-        if u::is_optional_chain(self.tree(parent), parent.id) {
+        let instanceof_right = self.kind(parent) == k::BINARY_EXPRESSION && self.child(parent, F::Right) == node;
+        if !instanceof_right && u::is_optional_chain(self.tree(parent), parent.id) {
             self.unported("this arguments in optional chains");
         }
         t
@@ -1153,6 +1202,9 @@ impl<'p> Checker<'p> {
     }
 
     fn get_effective_call_arguments(&mut self, node: Node) -> Vec<Arg> {
+        if self.kind(node) == k::BINARY_EXPRESSION {
+            return vec![Arg::Node(self.child(node, F::Left))];
+        }
         if self.is_jsx_opening_like(node) || self.kind(node) == k::JSX_OPENING_FRAGMENT {
             return self.jsx_call_arguments(node);
         }

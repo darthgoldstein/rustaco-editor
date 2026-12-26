@@ -453,6 +453,36 @@ impl<'p> Checker<'p> {
         }
     }
 
+    /// `resolveJSDocMemberName`, with errors ignored: only what it marks as used matters here.
+    fn resolve_js_doc_member_name(&mut self, name: Node) -> SymbolId {
+        let kind = self.kind(name);
+        if kind == k::IDENTIFIER || kind == k::QUALIFIED_NAME {
+            let meaning = sf::TYPE | sf::NAMESPACE | sf::VALUE;
+            let symbol = self.resolve_entity_name(name, meaning, true, true, Node::NONE);
+            if symbol != 0 {
+                return symbol;
+            }
+        }
+        if kind == k::IDENTIFIER {
+            return 0;
+        }
+        let left = self.child(name, F::Left);
+        let left = self.resolve_js_doc_member_name(left);
+        if left == 0 {
+            return 0;
+        }
+        let right = self.child(name, F::Right);
+        let right = self.text(right);
+        let mut prototype = 0;
+        if self.symbol(left).flags & sf::VALUE != 0 {
+            let t = self.get_type_of_symbol(left);
+            let atom = self.atom("prototype");
+            prototype = self.get_property_of_type(t, atom);
+        }
+        let t = if prototype != 0 { self.get_type_of_symbol(prototype) } else { self.get_declared_type_of_symbol(left) };
+        self.get_property_of_type(t, right)
+    }
+
     fn check_js_doc_link_like(&mut self, node: Node) {
         let name = self.name(node);
         if name.is_some() {
@@ -540,6 +570,30 @@ impl<'p> Checker<'p> {
             self.kind(node),
             k::VARIABLE_DECLARATION | k::PARAMETER | k::BINDING_ELEMENT | k::PROPERTY_DECLARATION | k::PROPERTY_ASSIGNMENT | k::ENUM_MEMBER
         )
+    }
+
+    fn check_disposable_initializer(&mut self, node: Node, initializer: Node, initializer_type: TypeId, awaited: bool) {
+        let disposable = self.get_global_type("Disposable", 0, true);
+        let mut types = vec![disposable];
+        let mut wanted = disposable != self.intrinsics.empty_object;
+        if awaited {
+            let asynchronous = self.get_global_type("AsyncDisposable", 0, true);
+            types.insert(0, asynchronous);
+            wanted &= asynchronous != self.intrinsics.empty_object;
+        }
+        if !wanted {
+            return;
+        }
+        types.push(self.intrinsics.null);
+        types.push(self.intrinsics.undefined);
+        let target = self.get_union_type(&types);
+        let source = self.widen_type_for_variable_like_declaration(Some(initializer_type), node, false);
+        let message = if awaited {
+            d::The_initializer_of_an_await_using_declaration_must_be_either_an_object_with_a_Symbol_asyncDispose_or_Symbol_dispose_method_or_be_null_or_undefined
+        } else {
+            d::The_initializer_of_a_using_declaration_must_be_either_an_object_with_a_Symbol_dispose_method_or_be_null_or_undefined
+        };
+        self.check_type_assignable_to(source, target, initializer, Some(message));
     }
 
     pub(crate) fn check_variable_like_declaration(&mut self, node: Node) {
@@ -674,7 +728,7 @@ impl<'p> Checker<'p> {
                     self.check_type_assignable_to_and_optionally_elaborate(initializer_type, t, node, initializer, None);
                     let block_scope = self.combined_node_flags(node) & 7;
                     if block_scope == 6 || block_scope == 4 {
-                        self.unported("using declarations");
+                        self.check_disposable_initializer(node, initializer, initializer_type, block_scope == 6);
                     }
                 }
             }
@@ -941,7 +995,26 @@ impl<'p> Checker<'p> {
         }
         let block_scope = self.node_flags(list) & 7;
         if block_scope == 4 || block_scope == 6 {
-            self.unported("using declaration grammar");
+            let awaited = block_scope == 6;
+            if self.kind(self.parent(list)) == k::FOR_IN_STATEMENT {
+                let message = if awaited {
+                    d::The_left_hand_side_of_a_for_in_statement_cannot_be_an_await_using_declaration
+                } else {
+                    d::The_left_hand_side_of_a_for_in_statement_cannot_be_a_using_declaration
+                };
+                return self.grammar_error_on_node(list, message, &[]);
+            }
+            if self.node_flags(list) & node_flags::AMBIENT != 0 {
+                let message = if awaited {
+                    d::await_using_declarations_are_not_allowed_in_ambient_contexts
+                } else {
+                    d::using_declarations_are_not_allowed_in_ambient_contexts
+                };
+                return self.grammar_error_on_node(list, message, &[]);
+            }
+            if awaited {
+                return self.check_await_grammar(list);
+            }
         }
         false
     }

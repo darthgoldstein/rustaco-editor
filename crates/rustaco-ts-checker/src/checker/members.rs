@@ -205,8 +205,11 @@ impl<'p> Checker<'p> {
         self.get_index_infos_of_index_symbol(index, &siblings).into()
     }
 
-    fn get_index_infos_of_index_symbol(&mut self, index_symbol: SymbolId, _siblings: &[SymbolId]) -> Vec<IndexInfoId> {
+    fn get_index_infos_of_index_symbol(&mut self, index_symbol: SymbolId, siblings: &[SymbolId]) -> Vec<IndexInfoId> {
         let mut infos: Vec<IndexInfoId> = Vec::new();
+        // Computed properties of string, number or symbol type, and whether all are read only.
+        let mut computed: [Option<bool>; 3] = [None; 3];
+        let mut computed_symbols = Vec::new();
         for declaration in self.symbol(index_symbol).declarations.clone() {
             if self.kind(declaration) == k::INDEX_SIGNATURE {
                 let parameters = self.parameters_of(declaration);
@@ -226,8 +229,37 @@ impl<'p> Checker<'p> {
                         infos.push(self.create_index_info(key_type, value, readonly, declaration, 0));
                     }
                 }
-            } else {
-                self.unported("late-bound index signatures");
+            } else if self.has_late_bindable_index_signature(declaration) {
+                let name = self.name(declaration);
+                let key = self.late_bindable_name_type(name);
+                if infos.iter().any(|&i| self.index_infos[i as usize].key_type == key) {
+                    continue;
+                }
+                let any_key = self.intrinsics.string_number_symbol;
+                if !self.is_type_assignable_to(key, any_key) {
+                    continue;
+                }
+                let number = self.intrinsics.number;
+                let symbolic = self.intrinsics.es_symbol;
+                let kind = if self.is_type_assignable_to(key, number) {
+                    1
+                } else if self.is_type_assignable_to(key, symbolic) {
+                    2
+                } else {
+                    0
+                };
+                let readonly = self.has_modifier(declaration, mf::READONLY);
+                computed[kind] = Some(computed[kind].unwrap_or(true) && readonly);
+                computed_symbols.push(self.node_symbol(declaration));
+            }
+        }
+        computed_symbols.extend(siblings.iter().copied().filter(|&s| s != index_symbol));
+        let keys = [self.intrinsics.string, self.intrinsics.number, self.intrinsics.es_symbol];
+        for (kind, key) in keys.into_iter().enumerate() {
+            if let Some(readonly) = computed[kind] {
+                if !infos.iter().any(|&i| self.index_infos[i as usize].key_type == key) {
+                    infos.push(self.get_object_literal_index_info(readonly, 0, &computed_symbols, key));
+                }
             }
         }
         infos

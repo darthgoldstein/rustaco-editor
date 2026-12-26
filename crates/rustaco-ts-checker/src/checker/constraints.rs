@@ -504,6 +504,30 @@ impl<'p> Checker<'p> {
         t
     }
 
+    /// `getConstraintOfIndexedAccess`; 0 when it has none.
+    pub(crate) fn get_constraint_of_indexed_access(&mut self, t: TypeId) -> TypeId {
+        if !self.has_non_circular_base_constraint(t) {
+            return 0;
+        }
+        let TypeData::IndexedAccess { object_type, index_type, access_flags, .. } = self.ty(t).data else {
+            return 0;
+        };
+        if self.is_mapped_type_generic_indexed_access(t) {
+            return self.substitute_indexed_mapped_type(object_type, index_type);
+        }
+        let index_constraint = self.get_simplified_type_or_constraint(index_type);
+        if index_constraint != 0 && index_constraint != index_type {
+            if let Some(access) = self.get_indexed_access_type_or_undefined(object_type, index_constraint, access_flags) {
+                return access;
+            }
+        }
+        let object_constraint = self.get_simplified_type_or_constraint(object_type);
+        if object_constraint != 0 && object_constraint != object_type {
+            return self.get_indexed_access_type_or_undefined(object_constraint, index_type, access_flags).unwrap_or(0);
+        }
+        0
+    }
+
     pub(crate) fn get_simplified_type_or_constraint(&mut self, t: TypeId) -> TypeId {
         let simplified = self.get_simplified_type(t, false);
         if simplified != t {

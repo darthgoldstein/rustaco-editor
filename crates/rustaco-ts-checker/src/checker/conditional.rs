@@ -23,6 +23,11 @@ struct Parts {
 }
 
 impl<'p> Checker<'p> {
+    pub(crate) fn conditional_check_and_extends(&self, t: TypeId) -> (TypeId, TypeId) {
+        let conditional = self.conditional(t);
+        (conditional.check_type, conditional.extends_type)
+    }
+
     fn conditional(&self, t: TypeId) -> &ConditionalType {
         match &self.ty(t).data {
             TypeData::Conditional(c) => c,
