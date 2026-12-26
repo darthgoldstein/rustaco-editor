@@ -52,6 +52,7 @@ mod this;
 mod tuples;
 mod type_nodes;
 mod union_members;
+mod unused;
 mod widening;
 mod types;
 

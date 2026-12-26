@@ -193,6 +193,9 @@ impl<'p> Checker<'p> {
         if !tree.is_declaration_file && (self.program.options.no_unused_locals || self.program.options.no_unused_parameters) {
             self.check_unused_identifiers(file);
         }
+        if !self.program.files[file as usize].tree.is_declaration_file {
+            self.check_renamed_binding_elements_in_types();
+        }
         if self.is_external_or_common_js_module(file) {
             self.check_external_module_exports(root);
         }
