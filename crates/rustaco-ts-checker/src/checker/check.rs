@@ -336,8 +336,22 @@ impl<'p> Checker<'p> {
     }
 
     pub(crate) fn check_grammar_statement_in_ambient_context(&mut self, node: Node) -> bool {
-        if self.node_flags(node) & node_flags::AMBIENT != 0 {
-            self.unported("statements in an ambient context");
+        if self.node_flags(node) & node_flags::AMBIENT == 0 {
+            return false;
+        }
+        let parent = self.parent(node);
+        let accessor = matches!(self.kind(parent), k::GET_ACCESSOR | k::SET_ACCESSOR);
+        if !self.node_links(node).has_reported_statement_in_ambient_context && (self.is_function_like(parent) || accessor) {
+            let reported = self.grammar_error_on_first_token(node, d::An_implementation_cannot_be_declared_in_ambient_contexts);
+            self.node_links_mut(node).has_reported_statement_in_ambient_context = reported;
+            return reported;
+        }
+        if matches!(self.kind(parent), k::BLOCK | k::MODULE_BLOCK | k::SOURCE_FILE)
+            && !self.node_links(parent).has_reported_statement_in_ambient_context
+        {
+            let reported = self.grammar_error_on_first_token(node, d::Statements_are_not_allowed_in_ambient_contexts);
+            self.node_links_mut(parent).has_reported_statement_in_ambient_context = reported;
+            return reported;
         }
         false
     }

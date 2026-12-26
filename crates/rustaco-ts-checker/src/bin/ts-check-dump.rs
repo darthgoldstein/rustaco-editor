@@ -73,6 +73,7 @@ fn options(list: &str) -> CompilerOptions {
             "exactOptionalPropertyTypes" => o.exact_optional_property_types = flag,
             "noUncheckedIndexedAccess" => o.no_unchecked_indexed_access = flag,
             "noImplicitReturns" => o.no_implicit_returns = flag,
+            "erasableSyntaxOnly" => o.erasable_syntax_only = flag,
             "noImplicitOverride" => o.no_implicit_override = flag,
             "noUnusedLocals" => o.no_unused_locals = flag,
             "noUnusedParameters" => o.no_unused_parameters = flag,

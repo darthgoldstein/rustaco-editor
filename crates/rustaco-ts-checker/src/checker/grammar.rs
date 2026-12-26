@@ -14,6 +14,24 @@ use super::Checker;
 use crate::generated::flags::modifier_flags as mf;
 
 impl<'p> Checker<'p> {
+    pub(crate) fn grammar_error_at_with(&mut self, node: Node, start: usize, length: usize, message: Message, args: &[&[u16]]) -> bool {
+        if self.has_parse_diagnostics(node.file) {
+            return false;
+        }
+        let chain = crate::diagnostics::MessageChain::new(message, args);
+        self.add_diagnostic(crate::diagnostics::Diagnostic::new(Some(node.file as usize), start as u32, length as u32, chain));
+        true
+    }
+
+    pub(crate) fn get_index_symbol(&mut self, symbol: SymbolId) -> SymbolId {
+        if self.symbol(symbol).members == 0 {
+            return 0;
+        }
+        let members = self.get_members_of_symbol(symbol);
+        let name = self.atom("__index");
+        self.table_get(members, name)
+    }
+
     fn modifier_error(&mut self, node: Node, message: Message, args: &[&str]) -> bool {
         let args: Vec<Vec<u16>> = args.iter().map(|a| utf16(a)).collect();
         let args: Vec<&[u16]> = args.iter().map(Vec::as_slice).collect();

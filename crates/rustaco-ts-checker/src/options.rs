@@ -54,6 +54,7 @@ pub struct CompilerOptions {
     pub suppress_implicit_any_index_errors: bool,
     pub no_strict_generic_checks: bool,
     pub downlevel_iteration: bool,
+    pub erasable_syntax_only: bool,
     pub import_helpers: bool,
     pub jsx_import_source: Option<String>,
 }

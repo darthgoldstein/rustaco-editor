@@ -4,6 +4,7 @@
 
 pub mod data;
 mod check;
+mod check_decls;
 mod constraints;
 mod declaration_order;
 mod declared;
@@ -194,6 +195,7 @@ pub(crate) struct NodeLinks {
     pub context_free_type: Option<TypeId>,
     pub enum_member_value: Option<LiteralValue>,
     pub is_visible: Option<bool>,
+    pub has_reported_statement_in_ambient_context: bool,
 }
 
 impl<'p> Checker<'p> {

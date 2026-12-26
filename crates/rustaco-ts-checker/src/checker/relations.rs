@@ -3907,7 +3907,7 @@ impl<'p> Checker<'p> {
         self.marker_types.contains(&t)
     }
 
-    fn get_type_parameter_modifiers(&mut self, parameter: TypeId) -> u32 {
+    pub(crate) fn get_type_parameter_modifiers(&mut self, parameter: TypeId) -> u32 {
         let symbol = self.ty(parameter).symbol;
         let mut modifiers = 0;
         if symbol != 0 {
