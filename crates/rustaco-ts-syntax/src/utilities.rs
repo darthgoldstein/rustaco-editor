@@ -808,6 +808,45 @@ pub fn is_object_literal_or_class_expression_method_or_accessor(tree: &Tree, nod
         && matches!(tree.kind(tree.node(node).parent), k::OBJECT_LITERAL_EXPRESSION | k::CLASS_EXPRESSION)
 }
 
+pub fn containing_function(tree: &Tree, node: NodeId) -> NodeId {
+    let mut current = tree.node(node).parent;
+    while current != 0 && !is_function_like(tree, current) {
+        current = tree.node(current).parent;
+    }
+    current
+}
+
+/// `OuterExpressionKinds`
+pub mod outer {
+    pub const PARENTHESES: u32 = 1;
+    pub const TYPE_ASSERTIONS: u32 = 2;
+    pub const NON_NULL_ASSERTIONS: u32 = 4;
+    pub const PARTIALLY_EMITTED: u32 = 8;
+    pub const EXPRESSIONS_WITH_TYPE_ARGUMENTS: u32 = 16;
+    pub const SATISFIES: u32 = 32;
+    pub const ASSERTIONS: u32 = TYPE_ASSERTIONS | NON_NULL_ASSERTIONS | SATISFIES;
+    pub const ALL: u32 = 63;
+}
+
+/// `skipOuterExpressions`
+pub fn skip_outer_expressions(tree: &Tree, mut node: NodeId, kinds: u32) -> NodeId {
+    loop {
+        let skips = match tree.kind(node) {
+            k::PARENTHESIZED_EXPRESSION => kinds & outer::PARENTHESES != 0,
+            k::TYPE_ASSERTION_EXPRESSION | k::AS_EXPRESSION => kinds & outer::TYPE_ASSERTIONS != 0,
+            k::SATISFIES_EXPRESSION => kinds & (outer::TYPE_ASSERTIONS | outer::SATISFIES) != 0,
+            k::EXPRESSION_WITH_TYPE_ARGUMENTS => kinds & outer::EXPRESSIONS_WITH_TYPE_ARGUMENTS != 0,
+            k::NON_NULL_EXPRESSION => kinds & outer::NON_NULL_ASSERTIONS != 0,
+            k::PARTIALLY_EMITTED_EXPRESSION => kinds & outer::PARTIALLY_EMITTED != 0,
+            _ => false,
+        };
+        if !skips {
+            return node;
+        }
+        node = tree.child(node, F::Expression);
+    }
+}
+
 pub fn containing_class(tree: &Tree, node: NodeId) -> NodeId {
     find_ancestor(tree, tree.node(node).parent, |n| is_class_like(tree, n))
 }

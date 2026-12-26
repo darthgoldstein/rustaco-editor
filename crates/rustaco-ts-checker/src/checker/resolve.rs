@@ -54,7 +54,7 @@ impl<'p> Checker<'p> {
                 location = self.parent(location);
             }
             if u::can_have_locals(self.kind(location)) && self.node_locals(location) != 0 && !self.is_global_source_file(location) {
-                result = self.get_symbol(self.node_locals(location), name, meaning);
+                result = self.lookup_name(self.node_locals(location), name, meaning);
                 if result != 0 {
                     let mut use_result = true;
                     let flags = self.symbol(result).flags;
@@ -132,7 +132,7 @@ impl<'p> Checker<'p> {
                             }
                         }
                         if name != self.names.default {
-                            result = self.get_symbol(module_exports, name, meaning & sf::MODULE_MEMBER);
+                            result = self.lookup_name(module_exports, name, meaning & sf::MODULE_MEMBER);
                             if result != 0 {
                                 if kind == k::SOURCE_FILE
                                     && self.is_common_js_module(location.file)
@@ -149,7 +149,7 @@ impl<'p> Checker<'p> {
                         let symbol = self.get_symbol_of_declaration(location);
                         let exports = if symbol != 0 { self.symbol(symbol).exports } else { 0 };
                         let table = if exports != 0 { exports } else { self.empty_symbols };
-                        result = self.get_symbol(table, name, meaning & sf::ENUM_MEMBER);
+                        result = self.lookup_name(table, name, meaning & sf::ENUM_MEMBER);
                         if result != 0 {
                             if message.is_some()
                                 && self.program.options.isolated_modules()
@@ -179,7 +179,7 @@ impl<'p> Checker<'p> {
                         if !u::is_static(self.tree(location), location.id) {
                             let ctor = self.find_constructor_declaration(self.parent(location));
                             if ctor.is_some() && self.node_locals(ctor) != 0 {
-                                if self.get_symbol(self.node_locals(ctor), name, meaning & sf::VALUE) != 0 {
+                                if self.lookup_name(self.node_locals(ctor), name, meaning & sf::VALUE) != 0 {
                                     property_with_invalid_initializer = location;
                                 }
                             }
@@ -189,7 +189,7 @@ impl<'p> Checker<'p> {
                         let symbol = self.get_symbol_of_declaration(location);
                         let members = self.symbol(symbol).members;
                         let members = if members != 0 { members } else { self.empty_symbols };
-                        result = self.get_symbol(members, name, meaning & sf::TYPE);
+                        result = self.lookup_name(members, name, meaning & sf::TYPE);
                         if result != 0 {
                             if !self.is_type_parameter_symbol_declared_in_container(result, location) {
                                 result = 0;
@@ -218,7 +218,7 @@ impl<'p> Checker<'p> {
                             if self.is_class_like(container) {
                                 let symbol = self.get_symbol_of_declaration(container);
                                 let members = self.symbol(symbol).members;
-                                result = self.get_symbol(members, name, meaning & sf::TYPE);
+                                result = self.lookup_name(members, name, meaning & sf::TYPE);
                                 if result != 0 {
                                     if message.is_some() {
                                         self.error(original_location, d::Base_class_expressions_cannot_reference_class_type_parameters, &[]);
@@ -233,7 +233,7 @@ impl<'p> Checker<'p> {
                         if self.is_class_like(grandparent) || self.kind(grandparent) == k::INTERFACE_DECLARATION {
                             let symbol = self.get_symbol_of_declaration(grandparent);
                             let members = self.symbol(symbol).members;
-                            result = self.get_symbol(members, name, meaning & sf::TYPE);
+                            result = self.lookup_name(members, name, meaning & sf::TYPE);
                             if result != 0 {
                                 if message.is_some() {
                                     self.error(
@@ -364,7 +364,7 @@ impl<'p> Checker<'p> {
                 return self.node_symbol(last_location);
             }
             if !exclude_globals {
-                result = self.get_symbol(self.globals, name, meaning);
+                result = self.lookup_name(self.globals, name, meaning);
             }
         }
         if result == 0 && original_location.is_some() && self.is_in_js_file(original_location) {
@@ -374,7 +374,8 @@ impl<'p> Checker<'p> {
             }
         }
         if let Some(message) = message {
-            if property_with_invalid_initializer.is_some()
+            if !self.suggesting
+                && property_with_invalid_initializer.is_some()
                 && self.check_and_report_error_for_invalid_initializer(original_location, name, property_with_invalid_initializer, result)
             {
                 return 0;
@@ -578,10 +579,6 @@ impl<'p> Checker<'p> {
         self.unported("checkAndReportErrorForInvalidInitializer")
     }
 
-    fn on_failed_to_resolve_symbol(&mut self, _location: Node, _name: Atom, _meaning: u32, _message: Message) {
-        self.unported("onFailedToResolveSymbol")
-    }
-
     fn on_successfully_resolved_symbol(
         &mut self,
         location: Node,
@@ -667,10 +664,6 @@ impl<'p> Checker<'p> {
 
     fn add_type_only_declaration_related_info(&mut self, _index: usize, _declaration: Node, _name: &[u16]) {
         self.unported("addTypeOnlyDeclarationRelatedInfo")
-    }
-
-    fn check_resolved_block_scoped_variable(&mut self, _result: SymbolId, _location: Node) {
-        self.unported("checkResolvedBlockScopedVariable")
     }
 
     fn is_valid_type_only_alias_use_site(&mut self, _location: Node) -> bool {

@@ -58,7 +58,19 @@ function service(ts, c) {
   });
 }
 
+// `[code, category, start, length, message, related, file]`.
+function diagnostic(ts, d) {
+  return [d.code, d.category, d.start ?? null, d.length ?? null, ts.flattenDiagnosticMessageText(d.messageText, '\n'),
+    (d.relatedInformation ?? []).map((r) => diagnostic(ts, r)), d.file?.fileName ?? null];
+}
+
 const FEATURES = {
+  diagnostics: {
+    expected: (ts, c) => {
+      const s = service(ts, c);
+      return JSON.stringify(c.files.map(([name]) => s.getSemanticDiagnostics(name).map((d) => diagnostic(ts, d))));
+    },
+  },
   files: {
     expected: (ts, c) => service(ts, c).getProgram().getSourceFiles().map((f) => f.fileName).join(' '),
   },

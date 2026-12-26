@@ -2,23 +2,45 @@
 
 /// The candidate closest to `name`, if one is close enough to suggest.
 pub fn spelling_suggestion<'a>(name: &[u16], candidates: impl Iterator<Item = &'a str>) -> Option<&'a str> {
-    let maximum_length_difference = 2.max((name.len() as f64 * 0.34).floor() as usize);
-    let mut best_distance = (name.len() as f64 * 0.4).floor() + 1.0;
+    let mut search = SpellingSearch::new(name);
     let mut best = None;
     for candidate in candidates {
-        let units: Vec<u16> = candidate.encode_utf16().collect();
-        if units.len().abs_diff(name.len()) > maximum_length_difference || units == name {
-            continue;
-        }
-        if units.len() < 3 && !same_ignoring_case(&units, name) {
-            continue;
-        }
-        if let Some(distance) = levenshtein_with_max(name, &units, best_distance - 0.1) {
-            best_distance = distance;
+        if search.is_closer(&candidate.encode_utf16().collect::<Vec<u16>>()) {
             best = Some(candidate);
         }
     }
     best
+}
+
+/// `getSpellingSuggestion`, one candidate at a time.
+pub struct SpellingSearch<'n> {
+    name: &'n [u16],
+    best_distance: f64,
+}
+
+impl<'n> SpellingSearch<'n> {
+    pub fn new(name: &'n [u16]) -> Self {
+        SpellingSearch { name, best_distance: (name.len() as f64 * 0.4).floor() + 1.0 }
+    }
+
+    /// Whether `candidate` is the best so far.
+    pub fn is_closer(&mut self, candidate: &[u16]) -> bool {
+        let name = self.name;
+        let maximum_length_difference = 2.max((name.len() as f64 * 0.34).floor() as usize);
+        if candidate.len().abs_diff(name.len()) > maximum_length_difference || candidate == name {
+            return false;
+        }
+        if candidate.len() < 3 && !same_ignoring_case(candidate, name) {
+            return false;
+        }
+        match levenshtein_with_max(name, candidate, self.best_distance - 0.1) {
+            Some(distance) => {
+                self.best_distance = distance;
+                true
+            }
+            None => false,
+        }
+    }
 }
 
 fn lower(unit: u16) -> u32 {

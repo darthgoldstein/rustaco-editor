@@ -817,7 +817,7 @@ impl<'p> Checker<'p> {
 
     /// An origin type: a union that only records how a type was written. TypeScript makes it
     /// without counting it, and nothing sorts it, so its id never shows.
-    fn create_origin_union(&mut self, types: Vec<TypeId>) -> TypeId {
+    pub(crate) fn create_origin_union(&mut self, types: Vec<TypeId>) -> TypeId {
         let t = self.create_type(type_flags::UNION);
         self.ty_mut(t).data = TypeData::Union(Box::new(UnionType { types, ..Default::default() }));
         t

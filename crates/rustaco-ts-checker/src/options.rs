@@ -10,6 +10,7 @@ pub struct CompilerOptions {
     pub module_detection: Option<u32>,
     pub jsx: Option<u32>,
     pub lib: Option<Vec<String>>,
+    pub types: Option<Vec<String>>,
     pub strict: Option<bool>,
     pub no_implicit_any: Option<bool>,
     pub no_implicit_this: Option<bool>,

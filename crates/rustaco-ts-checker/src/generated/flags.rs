@@ -439,6 +439,7 @@ pub mod type_facts {
     pub const OBJECT_STRICT_FACTS: u32 = 7888800;
     pub const OBJECT_FACTS: u32 = 16736160;
     pub const FUNCTION_STRICT_FACTS: u32 = 7880640;
+    pub const FUNCTION_FACTS: u32 = 16728000;
     pub const VOID_FACTS: u32 = 9830144;
     pub const UNDEFINED_FACTS: u32 = 26607360;
     pub const NULL_FACTS: u32 = 42917664;

@@ -3,10 +3,24 @@
 //! parallel.
 
 pub mod data;
+mod check;
+mod declaration_order;
+mod declared;
+mod expressions;
+mod flow;
+mod flow_refs;
+mod flow_types;
+mod grammar;
+mod names;
+mod instantiate;
 mod late;
 mod nodes;
 mod resolve;
+mod stubs;
+mod symbol_types;
 mod symbols;
+mod type_nodes;
+mod widening;
 mod types;
 
 use std::collections::HashMap;
@@ -105,7 +119,70 @@ pub struct Checker<'p> {
     pub(crate) union_types: HashMap<String, TypeId>,
     pub(crate) union_of_union_types: HashMap<String, TypeId>,
 
+    pub(crate) node_links: HashMap<Node, NodeLinks>,
+    pub(crate) resolution_targets: Vec<(symbol_types::Target, symbol_types::Resolving)>,
+    pub(crate) resolution_results: Vec<bool>,
+    pub(crate) resolution_start: usize,
+    pub(crate) current_node: Node,
+    pub(crate) instantiation_depth: u32,
+    pub(crate) instantiation_count: u64,
+    pub(crate) total_instantiation_count: u64,
+    pub(crate) active_mappers: Vec<(MapperId, HashMap<String, TypeId>)>,
+    pub(crate) outofband_variance_marker: Vec<u32>,
+    pub(crate) unresolved_symbols: HashMap<Atom, SymbolId>,
+    pub(crate) error_types: HashMap<String, TypeId>,
+    pub(crate) permissive_mapper: MapperId,
+    pub(crate) restrictive_mapper: MapperId,
+    pub(crate) unique_literal_mapper: MapperId,
+
+    pub(crate) any_array_type: TypeId,
+    pub(crate) auto_array_type: TypeId,
+    pub(crate) any_readonly_array_type: TypeId,
+    pub(crate) any_base_type_index_info: IndexInfoId,
+    pub(crate) enum_number_index_info: IndexInfoId,
+    pub(crate) global_array_type: TypeId,
+    pub(crate) global_readonly_array_type: TypeId,
+    pub(crate) global_object_type: TypeId,
+    pub(crate) global_function_type: TypeId,
+    pub(crate) global_callable_function_type: TypeId,
+    pub(crate) global_newable_function_type: TypeId,
+    pub(crate) global_string_type: TypeId,
+    pub(crate) global_number_type: TypeId,
+    pub(crate) global_boolean_type: TypeId,
+    pub(crate) global_reg_exp_type: TypeId,
+    pub(crate) empty_string_type: TypeId,
+    pub(crate) zero_type: TypeId,
+    pub(crate) zero_big_int_type: TypeId,
+    pub(crate) typeof_type: TypeId,
+    pub(crate) global_this_type: TypeId,
+    pub(crate) deferred_globals: HashMap<&'static str, TypeId>,
+
+    pub(crate) flow: flow::FlowState,
+    /// Whether names are being looked up to suggest one.
+    pub(crate) suggesting: bool,
+    pub(crate) suggestion_count: u32,
+    pub(crate) deferred_nodes: HashMap<Node, Vec<Node>>,
+    pub(crate) potentially_unused: HashMap<u32, Vec<Node>>,
+
     pub diagnostics: Vec<Diagnostic>,
+}
+
+/// `NodeLinks`.
+#[derive(Default)]
+pub(crate) struct NodeLinks {
+    pub flags: u32,
+    pub resolved_type: Option<TypeId>,
+    pub resolved_symbol: Option<SymbolId>,
+    pub effects_signature: Option<Option<SignatureId>>,
+    pub is_exhaustive: Option<u8>,
+
+    pub switch_types: Option<List<TypeId>>,
+    pub resolved_signature: Option<SignatureId>,
+    pub outer_type_parameters: Option<List<TypeId>>,
+    pub parameter_initializer_contains_undefined: Option<bool>,
+    pub context_free_type: Option<TypeId>,
+    pub enum_member_value: Option<LiteralValue>,
+    pub is_visible: Option<bool>,
 }
 
 impl<'p> Checker<'p> {
@@ -138,11 +215,54 @@ impl<'p> Checker<'p> {
             big_int_literal_types: HashMap::new(),
             union_types: HashMap::new(),
             union_of_union_types: HashMap::new(),
+            node_links: HashMap::new(),
+            resolution_targets: Vec::new(),
+            resolution_results: Vec::new(),
+            resolution_start: 0,
+            current_node: Node::NONE,
+            instantiation_depth: 0,
+            instantiation_count: 0,
+            total_instantiation_count: 0,
+            active_mappers: Vec::new(),
+            outofband_variance_marker: Vec::new(),
+            unresolved_symbols: HashMap::new(),
+            error_types: HashMap::new(),
+            permissive_mapper: 0,
+            restrictive_mapper: 0,
+            unique_literal_mapper: 0,
+            any_array_type: 0,
+            auto_array_type: 0,
+            any_readonly_array_type: 0,
+            any_base_type_index_info: 0,
+            enum_number_index_info: 0,
+            global_array_type: 0,
+            global_readonly_array_type: 0,
+            global_object_type: 0,
+            global_function_type: 0,
+            global_callable_function_type: 0,
+            global_newable_function_type: 0,
+            global_string_type: 0,
+            global_number_type: 0,
+            global_boolean_type: 0,
+            global_reg_exp_type: 0,
+            empty_string_type: 0,
+            zero_type: 0,
+            zero_big_int_type: 0,
+            typeof_type: 0,
+            global_this_type: 0,
+            deferred_globals: HashMap::new(),
+            flow: Default::default(),
+            suggesting: false,
+            suggestion_count: 0,
+            deferred_nodes: HashMap::new(),
+            potentially_unused: HashMap::new(),
             diagnostics: Vec::new(),
         };
         checker.load_symbols();
         checker.create_builtin_symbols();
         checker.create_intrinsic_types();
+        checker.create_mappers_and_index_infos();
+        checker.create_literal_constants();
         checker.initialize_globals();
         checker
     }
@@ -240,5 +360,148 @@ impl<'p> Checker<'p> {
 }
 
 impl<'p> Checker<'p> {
-    pub(crate) fn initialize_global_types(&mut self) {}
+    fn create_literal_constants(&mut self) {
+        let empty = self.names.empty;
+        self.empty_string_type = self.get_string_literal_type(empty);
+        self.zero_type = self.get_number_literal_type(0.0);
+        let zero = self.atom("0");
+        self.zero_big_int_type = self.get_big_int_literal_type(false, zero);
+        let mut names = Vec::new();
+        for name in ["string", "number", "bigint", "boolean", "symbol", "undefined", "object", "function"] {
+            let atom = self.atom(name);
+            names.push(self.get_string_literal_type(atom));
+        }
+        self.typeof_type = self.get_union_type(&names);
+    }
+
+    fn create_mappers_and_index_infos(&mut self) {
+        self.restrictive_mapper = self.create_mapper(TypeMapper::Function(FunctionMapper::Restrictive));
+        self.permissive_mapper = self.create_mapper(TypeMapper::Function(FunctionMapper::Permissive));
+        self.unique_literal_mapper = self.create_mapper(TypeMapper::Function(FunctionMapper::UniqueLiteral));
+        let (number, string, any) = (self.intrinsics.number, self.intrinsics.string, self.intrinsics.any);
+        self.enum_number_index_info = self.create_index_info(number, string, true, Node::NONE, 0);
+        self.any_base_type_index_info = self.create_index_info(string, any, false, Node::NONE, 0);
+    }
+
+    pub(crate) fn create_index_info(
+        &mut self,
+        key_type: TypeId,
+        type_: TypeId,
+        is_readonly: bool,
+        declaration: Node,
+        components: u32,
+    ) -> IndexInfoId {
+        self.index_infos.push(IndexInfo { key_type, type_, is_readonly, declaration, components });
+        (self.index_infos.len() - 1) as IndexInfoId
+    }
+
+    pub(crate) fn node_links(&mut self, node: Node) -> &mut NodeLinks {
+        self.node_links.entry(node).or_default()
+    }
+
+    pub(crate) fn node_links_mut(&mut self, node: Node) -> &mut NodeLinks {
+        self.node_links.entry(node).or_default()
+    }
+
+    /// The global types of `initializeTypeChecker`, in its order.
+    pub(crate) fn initialize_global_types(&mut self) {
+        let undefined = self.undefined_symbol;
+        self.links_mut(undefined).type_ = Some(self.intrinsics.undefined_widening);
+        let arguments = self.arguments_symbol;
+        let i_arguments = self.get_global_type("IArguments", 0, true);
+        self.links_mut(arguments).type_ = Some(i_arguments);
+        let unknown = self.unknown_symbol;
+        self.links_mut(unknown).type_ = Some(self.intrinsics.error);
+        let global_this = self.global_this_symbol;
+        let this_type = self.create_object_type(crate::generated::flags::object_flags::ANONYMOUS, global_this);
+        self.links_mut(global_this).type_ = Some(this_type);
+        self.global_array_type = self.get_global_type("Array", 1, true);
+        self.global_object_type = self.get_global_type("Object", 0, true);
+        self.global_function_type = self.get_global_type("Function", 0, true);
+        let strict = self.program.options.strict_bind_call_apply();
+        let callable = if strict { self.get_global_type("CallableFunction", 0, true) } else { 0 };
+        self.global_callable_function_type = if callable != 0 { callable } else { self.global_function_type };
+        let newable = if strict { self.get_global_type("NewableFunction", 0, true) } else { 0 };
+        self.global_newable_function_type = if newable != 0 { newable } else { self.global_function_type };
+        self.global_string_type = self.get_global_type("String", 0, true);
+        self.global_number_type = self.get_global_type("Number", 0, true);
+        self.global_boolean_type = self.get_global_type("Boolean", 0, true);
+        self.global_reg_exp_type = self.get_global_type("RegExp", 0, true);
+        self.any_array_type = self.create_array_type(self.intrinsics.any, false);
+        self.auto_array_type = self.create_array_type(self.intrinsics.auto, false);
+        if self.auto_array_type == self.intrinsics.empty_object {
+            let empty = self.empty_symbols;
+            self.auto_array_type = self.create_anonymous_type(0, empty, empty_list(), empty_list(), empty_list());
+        }
+        let readonly = self.get_global_type_or_zero("ReadonlyArray", 1);
+        self.global_readonly_array_type = if readonly != 0 { readonly } else { self.global_array_type };
+        self.any_readonly_array_type = if self.global_readonly_array_type != 0 {
+            let any = self.intrinsics.any;
+            self.create_type_from_generic_global_type(self.global_readonly_array_type, vec![any])
+        } else {
+            self.any_array_type
+        };
+        self.global_this_type = self.get_global_type_or_zero("ThisType", 1);
+    }
+
+    fn get_global_symbol(&mut self, name: &str, meaning: u32, report: bool) -> SymbolId {
+        let name = self.atom(name);
+        let message = if report {
+            Some(if meaning == symbol_flags::VALUE {
+                rustaco_ts_syntax::diagnostics::Cannot_find_global_value_0
+            } else {
+                rustaco_ts_syntax::diagnostics::Cannot_find_global_type_0
+            })
+        } else {
+            None
+        };
+        self.resolve_name(Node::NONE, name, meaning, message, false, false)
+    }
+
+    pub(crate) fn get_global_type(&mut self, name: &str, arity: usize, report: bool) -> TypeId {
+        let symbol = self.get_global_symbol(name, symbol_flags::TYPE, report);
+        if symbol != 0 || report {
+            self.get_type_of_global_symbol(symbol, arity)
+        } else {
+            0
+        }
+    }
+
+    pub(crate) fn get_global_type_or_zero(&mut self, name: &str, arity: usize) -> TypeId {
+        self.get_global_type(name, arity, false)
+    }
+
+    fn get_type_of_global_symbol(&mut self, symbol: SymbolId, arity: usize) -> TypeId {
+        let fallback = if arity != 0 { self.intrinsics.empty_generic } else { self.intrinsics.empty_object };
+        if symbol == 0 {
+            return fallback;
+        }
+        let t = self.get_declared_type_of_symbol(symbol);
+        let declaration = self
+            .symbol(symbol)
+            .declarations
+            .iter()
+            .copied()
+            .find(|&d| {
+                matches!(
+                    self.kind(d),
+                    rustaco_ts_syntax::kind::CLASS_DECLARATION
+                        | rustaco_ts_syntax::kind::INTERFACE_DECLARATION
+                        | rustaco_ts_syntax::kind::ENUM_DECLARATION
+                )
+            })
+            .unwrap_or(Node::NONE);
+        if self.flags(t) & type_flags::OBJECT == 0 {
+            let name = self.atoms.get(self.symbol(symbol).name).to_vec();
+            self.error(declaration, rustaco_ts_syntax::diagnostics::Global_type_0_must_be_a_class_or_interface_type, &[&name]);
+            return fallback;
+        }
+        if self.object(t).type_parameters.as_ref().map_or(0, |p| p.len()) != arity {
+            let name = self.atoms.get(self.symbol(symbol).name).to_vec();
+            let count = arity.to_string().encode_utf16().collect::<Vec<_>>();
+            self.error(declaration, rustaco_ts_syntax::diagnostics::Global_type_0_must_have_1_type_parameter_s, &[&name, &count]);
+            return fallback;
+        }
+        t
+    }
 }

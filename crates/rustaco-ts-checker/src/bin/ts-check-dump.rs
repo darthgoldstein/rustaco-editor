@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, Write};
 
 use rustaco_ts_checker::checker::Checker;
+use rustaco_ts_checker::diagnostics::{flatten, Diagnostic};
 use rustaco_ts_checker::options::CompilerOptions;
 use rustaco_ts_checker::program::{Host, Program};
 
@@ -100,6 +101,73 @@ fn globals(checker: &Checker) -> String {
     all.join(" ")
 }
 
+/// `JSON.stringify` of a string.
+fn json_string(units: &[u16], out: &mut String) {
+    out.push('"');
+    let mut chars = char::decode_utf16(units.iter().copied()).peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            Ok('"') => out.push_str("\\\""),
+            Ok('\\') => out.push_str("\\\\"),
+            Ok('\n') => out.push_str("\\n"),
+            Ok('\r') => out.push_str("\\r"),
+            Ok('\t') => out.push_str("\\t"),
+            Ok('\u{8}') => out.push_str("\\b"),
+            Ok('\u{c}') => out.push_str("\\f"),
+            Ok(c) if u32::from(c) < 0x20 => out.push_str(&format!("\\u{:04x}", u32::from(c))),
+            Ok(c) => out.push(c),
+            Err(e) => out.push_str(&format!("\\u{:04x}", e.unpaired_surrogate())),
+        }
+    }
+    out.push('"');
+}
+
+/// `[code, category, start, length, message, related, file]`, as the runner writes TypeScript's.
+fn diagnostic(program: &Program, d: &Diagnostic, out: &mut String) {
+    let (start, length) = match d.file {
+        Some(_) => (d.start.to_string(), d.length.to_string()),
+        None => ("null".into(), "null".into()),
+    };
+    out.push_str(&format!("[{},{},{start},{length},", d.message.code, d.message.category));
+    json_string(&flatten(&d.message), out);
+    out.push_str(",[");
+    for (i, related) in d.related.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        diagnostic(program, related, out);
+    }
+    out.push_str("],");
+    match d.file {
+        Some(f) => json_string(&program.files[f].file_name.encode_utf16().collect::<Vec<_>>(), out),
+        None => out.push_str("null"),
+    }
+    out.push(']');
+}
+
+/// The semantic diagnostics of each root file.
+fn diagnostics(program: &Program, roots: &[String]) -> String {
+    let mut out = String::from("[");
+    for (i, root) in roots.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push('[');
+        if let Some(file) = program.file_index(root) {
+            let mut checker = Checker::new(program);
+            for (j, d) in checker.semantic_diagnostics(file).iter().enumerate() {
+                if j > 0 {
+                    out.push(',');
+                }
+                diagnostic(program, d, &mut out);
+            }
+        }
+        out.push(']');
+    }
+    out.push(']');
+    out
+}
+
 fn main() {
     let stdin = std::io::stdin();
     let mut out = std::io::stdout().lock();
@@ -119,6 +187,7 @@ fn main() {
         let result = match feature {
             "files" => program.files.iter().map(|f| f.file_name.as_str()).collect::<Vec<_>>().join(" "),
             "globals" => globals(&Checker::new(&program)),
+            "diagnostics" => diagnostics(&program, &root_names),
             other => panic!("unknown feature {other}"),
         };
         writeln!(out, "{result}").expect("write");

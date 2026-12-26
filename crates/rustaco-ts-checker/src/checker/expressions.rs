@@ -1,0 +1,1311 @@
+//! `checkExpression`: the type of each expression, with the errors found on the way.
+
+use rustaco_ts_syntax::ast::flags as node_flags;
+use rustaco_ts_syntax::diagnostic::Message;
+use rustaco_ts_syntax::diagnostics as d;
+use rustaco_ts_syntax::kind as k;
+use rustaco_ts_syntax::scanner::{parse_pseudo_big_int, string_to_number, token_to_string};
+use rustaco_ts_syntax::schema::F;
+use rustaco_ts_syntax::utilities as u;
+
+use super::data::*;
+use super::declared::utf16;
+use super::Checker;
+use crate::diagnostics::{Diagnostic, MessageChain};
+use crate::generated::flags::{
+    check_mode as cm, modifier_flags as mf, node_check_flags as ncf, object_flags as of, symbol_flags as sf, type_facts as facts,
+    type_flags as tf, union_reduction,
+};
+
+impl<'p> Checker<'p> {
+    pub(crate) fn check_expression(&mut self, node: Node, mode: u32) -> TypeId {
+        let save = self.current_node;
+        self.current_node = node;
+        self.instantiation_count = 0;
+        let uninstantiated = self.check_expression_worker(node, mode);
+        let t = self.instantiate_type_with_single_generic_call_signature(node, uninstantiated, mode);
+        if self.is_const_enum_object_type(t) {
+            self.check_const_enum_access(node, t);
+        }
+        self.current_node = save;
+        t
+    }
+
+    fn instantiate_type_with_single_generic_call_signature(&mut self, node: Node, t: TypeId, mode: u32) -> TypeId {
+        if mode & (cm::INFERENTIAL | cm::SKIP_GENERIC_FUNCTIONS) != 0 && self.kind(node) != k::QUALIFIED_NAME {
+            return self.instantiate_contextual_generic_function(node, t, mode);
+        }
+        t
+    }
+
+    fn is_const_enum_object_type(&self, t: TypeId) -> bool {
+        let symbol = self.ty(t).symbol;
+        self.object_flags(t) & of::ANONYMOUS != 0 && symbol != 0 && self.symbol(symbol).flags & sf::CONST_ENUM != 0
+    }
+
+    fn check_const_enum_access(&mut self, node: Node, _t: TypeId) {
+        let parent = self.parent(node);
+        let kind = self.kind(node);
+        let ok = self.kind(parent) == k::PROPERTY_ACCESS_EXPRESSION && self.expression(parent) == node
+            || self.kind(parent) == k::ELEMENT_ACCESS_EXPRESSION && self.expression(parent) == node
+            || (kind == k::IDENTIFIER || kind == k::QUALIFIED_NAME) && self.is_in_right_side_of_import_or_export_assignment(node)
+            || self.kind(parent) == k::TYPE_QUERY && self.child(parent, F::ExprName) == node
+            || self.kind(parent) == k::EXPORT_SPECIFIER;
+        if !ok {
+            self.error(
+                node,
+                d::const_enums_can_only_be_used_in_property_or_index_access_expressions_or_the_right_hand_side_of_an_import_declaration_or_export_assignment_or_type_query,
+                &[],
+            );
+        }
+        if self.program.options.isolated_modules || self.program.options.verbatim_module_syntax {
+            self.unported("const enum access under isolatedModules");
+        }
+    }
+
+    fn is_in_right_side_of_import_or_export_assignment(&self, mut node: Node) -> bool {
+        while self.kind(self.parent(node)) == k::QUALIFIED_NAME {
+            node = self.parent(node);
+        }
+        let parent = self.parent(node);
+        self.kind(parent) == k::IMPORT_EQUALS_DECLARATION && self.child(parent, F::ModuleReference) == node
+            || self.kind(parent) == k::EXPORT_ASSIGNMENT && self.expression(parent) == node
+    }
+
+    pub(crate) fn check_expression_cached(&mut self, node: Node, mode: u32) -> TypeId {
+        if mode != 0 {
+            return self.check_expression(node, mode);
+        }
+        if let Some(t) = self.node_links(node).resolved_type {
+            return t;
+        }
+        let save_start = self.flow.loop_start;
+        let save_cache = self.flow.type_cache.take();
+        self.flow.loop_start = self.flow.loops.len();
+        let t = self.check_expression(node, mode);
+        self.node_links_mut(node).resolved_type = Some(t);
+        self.flow.type_cache = save_cache;
+        self.flow.loop_start = save_start;
+        t
+    }
+
+    pub(crate) fn get_type_of_expression(&mut self, node: Node) -> TypeId {
+        if let Some(t) = self.get_quick_type_of_expression(node) {
+            return t;
+        }
+        if let Some(&t) = self.flow.type_cache.as_ref().and_then(|c| c.get(&node)) {
+            return t;
+        }
+        let start = self.flow.invocation_count;
+        let t = self.check_expression(node, cm::TYPE_ONLY);
+        if self.flow.invocation_count != start {
+            self.flow.type_cache.get_or_insert_with(Default::default).insert(node, t);
+        }
+        t
+    }
+
+    pub(crate) fn get_quick_type_of_expression(&mut self, node: Node) -> Option<TypeId> {
+        if self.is_in_js_file(node) && !self.js_docs(self.skip_parentheses(node)).is_empty() {
+            self.unported("JSDoc type assertions");
+        }
+        let expression = self.skip_parentheses(node);
+        let kind = self.kind(expression);
+        if kind == k::AWAIT_EXPRESSION {
+            let operand = self.expression(expression);
+            return match self.get_quick_type_of_expression(operand) {
+                Some(t) => Some(self.get_awaited_type(t)),
+                None => None,
+            };
+        }
+        if kind == k::CALL_EXPRESSION
+            && self.kind(self.expression(expression)) != k::SUPER_KEYWORD
+            && !self.is_require_call(expression, true)
+            && !self.is_symbol_or_symbol_for_call(expression)
+            && !self.is_import_call(expression)
+        {
+            return if u::is_optional_chain(self.tree(expression), expression.id) {
+                self.get_return_type_of_single_non_generic_signature_of_call_chain(expression)
+            } else {
+                let callee = self.expression(expression);
+                let callee_type = self.check_non_null_expression(callee);
+                self.get_return_type_of_single_non_generic_call_signature(callee_type)
+            };
+        }
+        if matches!(kind, k::TYPE_ASSERTION_EXPRESSION | k::AS_EXPRESSION) {
+            let type_node = self.type_node(expression);
+            if !self.is_const_type_reference(type_node) {
+                return Some(self.get_type_from_type_node(type_node));
+            }
+        }
+        let original = self.kind(node);
+        if matches!(
+            original,
+            k::NUMERIC_LITERAL
+                | k::BIG_INT_LITERAL
+                | k::STRING_LITERAL
+                | k::REGULAR_EXPRESSION_LITERAL
+                | k::NO_SUBSTITUTION_TEMPLATE_LITERAL
+                | k::TRUE_KEYWORD
+                | k::FALSE_KEYWORD
+        ) {
+            return Some(self.check_expression(node, 0));
+        }
+        None
+    }
+
+    fn is_import_call(&self, node: Node) -> bool {
+        self.kind(node) == k::CALL_EXPRESSION && self.kind(self.expression(node)) == k::IMPORT_KEYWORD
+    }
+
+    pub(crate) fn get_context_free_type_of_expression(&mut self, node: Node) -> TypeId {
+        if let Some(t) = self.node_links(node).context_free_type {
+            return t;
+        }
+        let any = self.intrinsics.any;
+        self.push_contextual_type(node, any, false);
+        let t = self.check_expression(node, cm::SKIP_CONTEXT_SENSITIVE);
+        self.node_links_mut(node).context_free_type = Some(t);
+        self.pop_contextual_type();
+        t
+    }
+
+    fn check_expression_worker(&mut self, node: Node, mode: u32) -> TypeId {
+        match self.kind(node) {
+            k::IDENTIFIER => self.check_identifier(node, mode),
+            k::PRIVATE_IDENTIFIER => self.check_private_identifier_expression(node),
+            k::THIS_KEYWORD => self.check_this_expression(node),
+            k::SUPER_KEYWORD => self.check_super_expression(node),
+            k::NULL_KEYWORD => self.intrinsics.null_widening,
+            k::NO_SUBSTITUTION_TEMPLATE_LITERAL | k::STRING_LITERAL => {
+                if self.has_skip_direct_inference_flag(node) {
+                    return self.intrinsics.blocked_string;
+                }
+                let text = self.text(node);
+                let literal = self.get_string_literal_type(text);
+                self.get_fresh_type_of_literal_type(literal)
+            }
+            k::NUMERIC_LITERAL => {
+                self.check_grammar_numeric_literal(node);
+                let value = string_to_number(self.text_u16(node));
+                let literal = self.get_number_literal_type(value);
+                self.get_fresh_type_of_literal_type(literal)
+            }
+            k::BIG_INT_LITERAL => {
+                self.check_grammar_big_int_literal(node);
+                let literal = self.big_int_literal_of(node, false);
+                self.get_fresh_type_of_literal_type(literal)
+            }
+            k::TRUE_KEYWORD => self.intrinsics.true_,
+            k::FALSE_KEYWORD => self.intrinsics.false_,
+            k::TEMPLATE_EXPRESSION => self.check_template_expression(node),
+            k::REGULAR_EXPRESSION_LITERAL => self.check_regular_expression_literal(node),
+            k::ARRAY_LITERAL_EXPRESSION => self.check_array_literal(node, mode),
+            k::OBJECT_LITERAL_EXPRESSION => self.check_object_literal(node, mode),
+            k::PROPERTY_ACCESS_EXPRESSION => self.check_property_access_expression(node, mode, false),
+            k::QUALIFIED_NAME => self.check_qualified_name(node, mode),
+            k::ELEMENT_ACCESS_EXPRESSION => self.check_indexed_access(node, mode),
+            k::CALL_EXPRESSION => {
+                if self.is_import_call(node) {
+                    self.check_import_call_expression(node)
+                } else {
+                    self.check_call_expression(node, mode)
+                }
+            }
+            k::NEW_EXPRESSION => self.check_call_expression(node, mode),
+            k::TAGGED_TEMPLATE_EXPRESSION => self.check_tagged_template_expression(node),
+            k::PARENTHESIZED_EXPRESSION => {
+                if self.is_in_js_file(node) && !self.js_docs(node).is_empty() {
+                    self.unported("JSDoc assertions on parentheses");
+                }
+                let expression = self.expression(node);
+                self.check_expression(expression, mode)
+            }
+            k::CLASS_EXPRESSION => self.check_class_expression(node),
+            k::FUNCTION_EXPRESSION | k::ARROW_FUNCTION => self.check_function_expression_or_object_literal_method(node, mode),
+            k::TYPE_OF_EXPRESSION => {
+                let expression = self.expression(node);
+                self.check_expression(expression, 0);
+                self.typeof_type
+            }
+            k::TYPE_ASSERTION_EXPRESSION | k::AS_EXPRESSION => self.check_assertion(node, mode),
+            k::NON_NULL_EXPRESSION => {
+                if u::is_optional_chain(self.tree(node), node.id) {
+                    self.check_non_null_chain(node)
+                } else {
+                    let expression = self.expression(node);
+                    let t = self.check_expression(expression, 0);
+                    self.get_non_nullable_type(t)
+                }
+            }
+            k::EXPRESSION_WITH_TYPE_ARGUMENTS => self.check_expression_with_type_arguments(node),
+            k::SATISFIES_EXPRESSION => self.check_satisfies_expression(node),
+            k::META_PROPERTY => self.check_meta_property(node),
+            k::DELETE_EXPRESSION => self.check_delete_expression(node),
+            k::VOID_EXPRESSION => {
+                self.check_node_deferred(node);
+                self.intrinsics.undefined_widening
+            }
+            k::AWAIT_EXPRESSION => self.check_await_expression(node),
+            k::PREFIX_UNARY_EXPRESSION => self.check_prefix_unary_expression(node),
+            k::POSTFIX_UNARY_EXPRESSION => self.check_postfix_unary_expression(node),
+            k::BINARY_EXPRESSION => self.check_binary_expression(node, mode),
+            k::CONDITIONAL_EXPRESSION => self.check_conditional_expression(node, mode),
+            k::SPREAD_ELEMENT => self.check_spread_expression(node, mode),
+            k::OMITTED_EXPRESSION => self.intrinsics.undefined_widening,
+            k::YIELD_EXPRESSION => self.check_yield_expression(node),
+            k::SYNTHETIC_EXPRESSION => self.check_synthetic_expression(node),
+            k::JSX_EXPRESSION => self.check_jsx_expression(node, mode),
+            k::JSX_ELEMENT => self.check_jsx_element(node),
+            k::JSX_SELF_CLOSING_ELEMENT => self.check_jsx_self_closing_element(node),
+            k::JSX_FRAGMENT => self.check_jsx_fragment(node),
+            k::JSX_ATTRIBUTES => self.check_jsx_attributes(node, mode),
+            _ => self.intrinsics.error,
+        }
+    }
+
+    fn big_int_literal_of(&mut self, node: Node, negative: bool) -> TypeId {
+        let base10 = parse_pseudo_big_int(self.text_u16(node));
+        let atom = self.atom(&base10);
+        self.get_big_int_literal_type(negative, atom)
+    }
+
+    fn check_grammar_numeric_literal(&mut self, node: Node) {
+        let source = u::source_text_of_node(self.tree(node), self.source(node), node.id);
+        let fractional = source.contains(&u16::from(b'.'));
+        let scientific = self.tree(node).node(node.id).aux & 16 != 0;
+        if fractional || scientific {
+            return;
+        }
+        if string_to_number(self.text_u16(node)) <= 9007199254740991.0 {
+            return;
+        }
+        // A suggestion, which the semantic diagnostics do not include.
+    }
+
+    fn check_grammar_big_int_literal(&mut self, node: Node) {
+        let parent = self.parent(node);
+        let literal_type = self.kind(parent) == k::LITERAL_TYPE
+            || self.kind(parent) == k::PREFIX_UNARY_EXPRESSION && self.kind(self.parent(parent)) == k::LITERAL_TYPE;
+        if !literal_type && self.node_flags(node) & node_flags::AMBIENT == 0 && self.program.options.emit_script_target() < 7 {
+            self.grammar_error_on_node(node, d::BigInt_literals_are_not_available_when_targeting_lower_than_ES2020, &[]);
+        }
+    }
+
+    fn check_regular_expression_literal(&mut self, node: Node) -> TypeId {
+        if self.node_links(node).flags & ncf::TYPE_CHECKED == 0 {
+            self.node_links_mut(node).flags |= ncf::TYPE_CHECKED;
+            self.check_grammar_regular_expression_literal(node);
+        }
+        self.global_reg_exp_type
+    }
+
+    fn check_template_expression(&mut self, node: Node) -> TypeId {
+        let head = self.child(node, F::Head);
+        let mut texts = vec![self.text(head)];
+        let mut types = Vec::new();
+        for span in self.elements(node, F::TemplateSpans) {
+            let expression = self.expression(span);
+            let t = self.check_expression(expression, 0);
+            if self.maybe_type_of_kind_considering_base_constraint(t, tf::ES_SYMBOL_LIKE) {
+                self.error(
+                    expression,
+                    d::Implicit_conversion_of_a_symbol_to_a_string_will_fail_at_runtime_Consider_wrapping_this_expression_in_String,
+                    &[],
+                );
+            }
+            let literal = self.child(span, F::Literal);
+            texts.push(self.text(literal));
+            let constraint = self.intrinsics.template_constraint;
+            types.push(if self.is_type_assignable_to(t, constraint) { t } else { self.intrinsics.string });
+        }
+        if self.kind(self.parent(node)) != k::TAGGED_TEMPLATE_EXPRESSION {
+            if let Some(value) = self.evaluate_string(node) {
+                if !value.is_empty() {
+                    let atom = self.atoms.intern(&value);
+                    let literal = self.get_string_literal_type(atom);
+                    return self.get_fresh_type_of_literal_type(literal);
+                }
+            }
+        }
+        if self.is_const_context(node) || self.is_template_literal_context(node) || {
+            let contextual = self.get_contextual_type(node, 0).unwrap_or(self.intrinsics.unknown);
+            let constituents = self.constituents(contextual);
+            constituents.into_iter().any(|c| self.is_template_literal_contextual_type(c))
+        } {
+            return self.get_template_literal_type(&texts, &types);
+        }
+        self.intrinsics.string
+    }
+
+    pub(crate) fn maybe_type_of_kind_considering_base_constraint(&mut self, t: TypeId, kind: u32) -> bool {
+        if self.maybe_type_of_kind(t, kind) {
+            return true;
+        }
+        let constraint = self.get_base_constraint_or_type(t);
+        self.maybe_type_of_kind(constraint, kind)
+    }
+
+    // ---- identifiers -----------------------------------------------------------------------
+
+    fn check_identifier(&mut self, node: Node, mode: u32) -> TypeId {
+        if self.is_this_in_type_query(node) {
+            return self.check_this_expression(node);
+        }
+        let symbol = self.get_resolved_symbol(node);
+        if symbol == self.unknown_symbol {
+            return self.intrinsics.error;
+        }
+        self.check_identifier_calculate_node_check_flags(node, symbol);
+        if symbol == self.arguments_symbol {
+            if self.is_in_property_initializer_or_class_static_block(node) {
+                return self.intrinsics.error;
+            }
+            return self.get_type_of_symbol(symbol);
+        }
+        let local = self.get_export_symbol_of_value_symbol_if_exported(symbol);
+        let mut declaration = self.symbol(local).value_declaration;
+        let immediate = declaration;
+        if declaration.is_some() && self.kind(declaration) == k::BINDING_ELEMENT {
+            self.unported("references to binding elements");
+        }
+        let mut t = self.get_narrowed_type_of_symbol(local, node);
+        let assignment = self.assignment_target_kind(node);
+        let flags = self.symbol(local).flags;
+        if assignment != 0 {
+            if flags & sf::VARIABLE == 0 && !(self.is_in_js_file(node) && flags & sf::VALUE_MODULE != 0) {
+                let message = if flags & sf::ENUM != 0 {
+                    d::Cannot_assign_to_0_because_it_is_an_enum
+                } else if flags & sf::CLASS != 0 {
+                    d::Cannot_assign_to_0_because_it_is_a_class
+                } else if flags & sf::MODULE != 0 {
+                    d::Cannot_assign_to_0_because_it_is_a_namespace
+                } else if flags & sf::FUNCTION != 0 {
+                    d::Cannot_assign_to_0_because_it_is_a_function
+                } else if flags & sf::ALIAS != 0 {
+                    d::Cannot_assign_to_0_because_it_is_an_import
+                } else {
+                    d::Cannot_assign_to_0_because_it_is_not_a_variable
+                };
+                let text = self.symbol_to_string(symbol);
+                self.error(node, message, &[&text]);
+                return self.intrinsics.error;
+            }
+            if self.is_readonly_symbol(local) {
+                let message = if flags & sf::VARIABLE != 0 {
+                    d::Cannot_assign_to_0_because_it_is_a_constant
+                } else {
+                    d::Cannot_assign_to_0_because_it_is_a_read_only_property
+                };
+                let text = self.symbol_to_string(symbol);
+                self.error(node, message, &[&text]);
+                return self.intrinsics.error;
+            }
+        }
+        let is_alias = flags & sf::ALIAS != 0;
+        if flags & sf::VARIABLE != 0 {
+            if assignment == 1 {
+                return if self.is_in_compound_like_assignment(node) { self.get_base_type_of_literal_type(t) } else { t };
+            }
+        } else if is_alias {
+            declaration = self.get_declaration_of_alias_symbol(symbol);
+        } else {
+            return t;
+        }
+        if declaration.is_none() {
+            return t;
+        }
+        t = self.get_narrowable_type_for_reference(t, node, mode);
+        let root = self.at(declaration, u::root_declaration(self.tree(declaration), declaration.id));
+        let is_parameter = self.kind(root) == k::PARAMETER;
+        let declaration_container = self.get_control_flow_container(declaration);
+        let mut flow_container = self.get_control_flow_container(node);
+        let is_outer_variable = flow_container != declaration_container;
+        let parent = self.parent(node);
+        let spread_target = parent.is_some() && self.parent(parent).is_some() && self.kind(parent) == k::SPREAD_ASSIGNMENT && {
+            let pattern = self.parent(parent);
+            let outer = self.parent(pattern);
+            self.kind(outer) == k::BINARY_EXPRESSION && self.child(outer, F::Left) == pattern
+                || self.kind(outer) == k::FOR_OF_STATEMENT && self.initializer(outer) == pattern
+        };
+        let is_module_exports = self.symbol(symbol).flags & sf::MODULE_EXPORTS != 0;
+        let type_is_automatic = t == self.intrinsics.auto || t == self.auto_array_type;
+        let automatic_in_non_null = type_is_automatic && self.kind(parent) == k::NON_NULL_EXPRESSION;
+        while flow_container != declaration_container
+            && (matches!(self.kind(flow_container), k::FUNCTION_EXPRESSION | k::ARROW_FUNCTION)
+                || self.is_object_literal_or_class_expression_method_or_accessor(flow_container))
+            && (self.is_constant_variable(local) && t != self.auto_array_type
+                || self.is_parameter_or_mutable_local_variable(local) && self.is_past_last_assignment(local, node))
+        {
+            flow_container = self.get_control_flow_container(flow_container);
+        }
+        let never_initialized = immediate.is_some()
+            && self.kind(immediate) == k::VARIABLE_DECLARATION
+            && self.initializer(immediate).is_none()
+            && self.child(immediate, F::ExclamationToken).is_none()
+            && self.is_mutable_local_variable_declaration(immediate)
+            && !self.is_symbol_assigned_definitely(symbol);
+        let assume_initialized = is_parameter
+            || is_alias
+            || is_outer_variable && !never_initialized
+            || spread_target
+            || is_module_exports
+            || t != self.intrinsics.auto
+                && t != self.auto_array_type
+                && (!self.strict_null_checks()
+                    || self.flags(t) & (tf::ANY_OR_UNKNOWN | tf::VOID) != 0
+                    || self.is_in_type_query(node)
+                    || self.is_in_ambient_or_type_node(node)
+                    || self.kind(parent) == k::EXPORT_SPECIFIER)
+            || self.kind(parent) == k::NON_NULL_EXPRESSION
+            || self.kind(declaration) == k::VARIABLE_DECLARATION && self.child(declaration, F::ExclamationToken).is_some()
+            || self.node_flags(declaration) & node_flags::AMBIENT != 0;
+        let initial = if automatic_in_non_null {
+            self.intrinsics.undefined
+        } else if assume_initialized {
+            if is_parameter {
+                self.remove_optionality_from_declared_type(t, declaration)
+            } else {
+                t
+            }
+        } else if type_is_automatic {
+            self.intrinsics.undefined
+        } else {
+            self.get_optional_type(t, false)
+        };
+        let mut flow_type = self.get_flow_type_of_reference(node, t, initial, flow_container);
+        if automatic_in_non_null {
+            flow_type = self.get_non_nullable_type(flow_type);
+        }
+        if !self.is_evolving_array_operation_target(node) && (t == self.intrinsics.auto || t == self.auto_array_type) {
+            if flow_type == self.intrinsics.auto || flow_type == self.auto_array_type {
+                if self.program.options.no_implicit_any() {
+                    let name = self.name_of_declaration(declaration);
+                    let symbol_text = self.symbol_to_string(symbol);
+                    let type_text = self.type_to_string(flow_type);
+                    self.error(
+                        name,
+                        d::Variable_0_implicitly_has_type_1_in_some_locations_where_its_type_cannot_be_determined,
+                        &[&symbol_text, &type_text],
+                    );
+                    self.error(node, d::Variable_0_implicitly_has_an_1_type, &[&symbol_text, &type_text]);
+                }
+                return self.convert_auto_to_any(flow_type);
+            }
+        } else if !assume_initialized && !self.contains_undefined_type(t) && self.contains_undefined_type(flow_type) {
+            let text = self.symbol_to_string(symbol);
+            self.error(node, d::Variable_0_is_used_before_being_assigned, &[&text]);
+            return t;
+        }
+        if assignment != 0 {
+            self.get_base_type_of_literal_type(flow_type)
+        } else {
+            flow_type
+        }
+    }
+
+    fn get_narrowed_type_of_symbol(&mut self, symbol: SymbolId, _location: Node) -> TypeId {
+        let t = self.get_type_of_symbol(symbol);
+        let declaration = self.symbol(symbol).value_declaration;
+        if declaration.is_some() {
+            if self.kind(declaration) == k::BINDING_ELEMENT {
+                self.unported("narrowing a destructured symbol");
+            }
+            if self.kind(declaration) == k::PARAMETER
+                && self.type_node(declaration).is_none()
+                && self.initializer(declaration).is_none()
+                && self.child(declaration, F::DotDotDotToken).is_none()
+            {
+                let function = self.parent(declaration);
+                if self.parameters_of(function).len() >= 2 && self.is_context_sensitive_function_or_object_literal_method(function) {
+                    self.unported("narrowing parameters of a contextual rest tuple");
+                }
+            }
+        }
+        t
+    }
+
+    fn check_identifier_calculate_node_check_flags(&mut self, node: Node, symbol: SymbolId) {
+        if self.is_this_in_type_query(node) {
+            return;
+        }
+        if symbol == self.arguments_symbol {
+            if self.is_in_property_initializer_or_class_static_block(node) {
+                self.error(node, d::arguments_cannot_be_referenced_in_property_initializers_or_class_static_initialization_blocks, &[]);
+                return;
+            }
+            let container = u::containing_function(self.tree(node), node.id);
+            let mut container = self.at(node, container);
+            if container.is_some() {
+                if self.program.options.emit_script_target() < 2 {
+                    if self.kind(container) == k::ARROW_FUNCTION {
+                        self.error(
+                            node,
+                            d::The_arguments_object_cannot_be_referenced_in_an_arrow_function_in_ES5_Consider_using_a_standard_function_expression,
+                            &[],
+                        );
+                    } else if self.has_modifier(container, mf::ASYNC) {
+                        self.error(
+                            node,
+                            d::The_arguments_object_cannot_be_referenced_in_an_async_function_or_method_in_ES5_Consider_using_a_standard_function_or_method,
+                            &[],
+                        );
+                    }
+                }
+                self.node_links_mut(container).flags |= ncf::CAPTURE_ARGUMENTS;
+                while container.is_some() && self.kind(container) == k::ARROW_FUNCTION {
+                    let outer = u::containing_function(self.tree(container), container.id);
+                    container = self.at(container, outer);
+                    if container.is_some() {
+                        self.node_links_mut(container).flags |= ncf::CAPTURE_ARGUMENTS;
+                    }
+                }
+            }
+        }
+    }
+
+    pub(crate) fn is_in_property_initializer_or_class_static_block(&self, node: Node) -> bool {
+        let mut current = node;
+        while current.is_some() {
+            match self.kind(current) {
+                k::PROPERTY_DECLARATION | k::CLASS_STATIC_BLOCK_DECLARATION => return true,
+                k::TYPE_QUERY | k::JSX_CLOSING_ELEMENT => return false,
+                k::ARROW_FUNCTION => {}
+                k::BLOCK => {
+                    let parent = self.parent(current);
+                    if self.is_function_like(parent) && self.kind(parent) != k::ARROW_FUNCTION {
+                        return false;
+                    }
+                }
+                _ => {}
+            }
+            current = self.parent(current);
+        }
+        false
+    }
+
+    pub(crate) fn is_object_literal_or_class_expression_method_or_accessor(&self, node: Node) -> bool {
+        matches!(self.kind(node), k::METHOD_DECLARATION | k::GET_ACCESSOR | k::SET_ACCESSOR)
+            && matches!(self.kind(self.parent(node)), k::OBJECT_LITERAL_EXPRESSION | k::CLASS_EXPRESSION)
+    }
+
+    pub(crate) fn is_in_ambient_or_type_node(&self, node: Node) -> bool {
+        if self.node_flags(node) & node_flags::AMBIENT != 0 {
+            return true;
+        }
+        let mut current = node;
+        while current.is_some() {
+            if matches!(self.kind(current), k::INTERFACE_DECLARATION | k::TYPE_ALIAS_DECLARATION | k::TYPE_LITERAL) {
+                return true;
+            }
+            current = self.parent(current);
+        }
+        false
+    }
+
+    fn remove_optionality_from_declared_type(&mut self, t: TypeId, declaration: Node) -> TypeId {
+        let remove = self.strict_null_checks()
+            && self.kind(declaration) == k::PARAMETER
+            && self.initializer(declaration).is_some()
+            && self.has_type_facts(t, facts::IS_UNDEFINED)
+            && !self.parameter_initializer_contains_undefined(declaration);
+        if remove {
+            self.get_type_with_facts(t, facts::NE_UNDEFINED)
+        } else {
+            t
+        }
+    }
+
+    fn parameter_initializer_contains_undefined(&mut self, declaration: Node) -> bool {
+        if let Some(contains) = self.node_links(declaration).parameter_initializer_contains_undefined {
+            return contains;
+        }
+        if !self.push_type_resolution(
+            super::symbol_types::Target::Node(declaration),
+            super::symbol_types::Resolving::ParameterInitializerContainsUndefined,
+        ) {
+            let symbol = self.node_symbol(declaration);
+            self.report_circularity_error(symbol);
+            return true;
+        }
+        let initializer_type = self.check_declaration_initializer(declaration, 0, None);
+        let contains = self.has_type_facts(initializer_type, facts::IS_UNDEFINED);
+        if !self.pop_type_resolution() {
+            let symbol = self.node_symbol(declaration);
+            self.report_circularity_error(symbol);
+            return true;
+        }
+        self.node_links_mut(declaration).parameter_initializer_contains_undefined.get_or_insert(contains);
+        contains
+    }
+
+    // ---- null checks -----------------------------------------------------------------------
+
+    pub(crate) fn check_non_null_expression(&mut self, node: Node) -> TypeId {
+        let t = self.check_expression(node, 0);
+        self.check_non_null_type(t, node)
+    }
+
+    fn entity_name_text(&self, node: Node) -> Option<Vec<u16>> {
+        u::is_entity_name_expression(self.tree(node), node.id).then(|| self.entity_name_to_string(node))
+    }
+
+    pub(crate) fn entity_name_to_string(&self, node: Node) -> Vec<u16> {
+        match self.kind(node) {
+            k::PROPERTY_ACCESS_EXPRESSION => {
+                let mut text = self.entity_name_to_string(self.expression(node));
+                text.push(u16::from(b'.'));
+                text.extend(self.entity_name_to_string(self.name(node)));
+                text
+            }
+            k::QUALIFIED_NAME => {
+                let mut text = self.entity_name_to_string(self.child(node, F::Left));
+                text.push(u16::from(b'.'));
+                text.extend(self.entity_name_to_string(self.child(node, F::Right)));
+                text
+            }
+            k::THIS_KEYWORD => utf16("this"),
+            _ => {
+                if self.pos(node) == self.end(node) && self.pos(node) != 0 {
+                    self.text_u16(node).to_vec()
+                } else {
+                    u::source_text_of_node(self.tree(node), self.source(node), node.id).to_vec()
+                }
+            }
+        }
+    }
+
+    fn report_object_possibly_null_or_undefined_error(&mut self, node: Node, found: u32) {
+        if self.kind(node) == k::NULL_KEYWORD {
+            self.error(node, d::The_value_0_cannot_be_used_here, &[&utf16("null")]);
+            return;
+        }
+        let undefined = found & facts::IS_UNDEFINED != 0;
+        let null = found & facts::IS_NULL != 0;
+        match self.entity_name_text(node).filter(|t| t.len() < 100) {
+            Some(text) => {
+                if self.kind(node) == k::IDENTIFIER && text == utf16("undefined") {
+                    self.error(node, d::The_value_0_cannot_be_used_here, &[&text]);
+                    return;
+                }
+                let message = match (undefined, null) {
+                    (true, true) => d::_0_is_possibly_null_or_undefined,
+                    (true, false) => d::_0_is_possibly_undefined,
+                    _ => d::_0_is_possibly_null,
+                };
+                self.error(node, message, &[&text]);
+            }
+            None => {
+                let message = match (undefined, null) {
+                    (true, true) => d::Object_is_possibly_null_or_undefined,
+                    (true, false) => d::Object_is_possibly_undefined,
+                    _ => d::Object_is_possibly_null,
+                };
+                self.error(node, message, &[]);
+            }
+        }
+    }
+
+    pub(crate) fn report_cannot_invoke_possibly_null_or_undefined_error(&mut self, node: Node, found: u32) {
+        let message = match (found & facts::IS_UNDEFINED != 0, found & facts::IS_NULL != 0) {
+            (true, true) => d::Cannot_invoke_an_object_which_is_possibly_null_or_undefined,
+            (true, false) => d::Cannot_invoke_an_object_which_is_possibly_undefined,
+            _ => d::Cannot_invoke_an_object_which_is_possibly_null,
+        };
+        self.error(node, message, &[]);
+    }
+
+    pub(crate) fn check_non_null_type_with_reporter(&mut self, t: TypeId, node: Node, invoke: bool) -> TypeId {
+        if self.strict_null_checks() && self.flags(t) & tf::UNKNOWN != 0 {
+            if let Some(text) = self.entity_name_text(node).filter(|t| t.len() < 100) {
+                self.error(node, d::_0_is_of_type_unknown, &[&text]);
+                return self.intrinsics.error;
+            }
+            self.error(node, d::Object_is_of_type_unknown, &[]);
+            return self.intrinsics.error;
+        }
+        let found = self.get_type_facts(t, facts::IS_UNDEFINED_OR_NULL);
+        if found & facts::IS_UNDEFINED_OR_NULL != 0 {
+            if invoke {
+                self.report_cannot_invoke_possibly_null_or_undefined_error(node, found);
+            } else {
+                self.report_object_possibly_null_or_undefined_error(node, found);
+            }
+            let non_null = self.get_non_nullable_type(t);
+            return if self.flags(non_null) & (tf::NULLABLE | tf::NEVER) != 0 { self.intrinsics.error } else { non_null };
+        }
+        t
+    }
+
+    pub(crate) fn check_non_null_type(&mut self, t: TypeId, node: Node) -> TypeId {
+        self.check_non_null_type_with_reporter(t, node, false)
+    }
+
+    pub(crate) fn check_non_null_non_void_type(&mut self, t: TypeId, node: Node) -> TypeId {
+        let non_null = self.check_non_null_type(t, node);
+        if self.flags(non_null) & tf::VOID != 0 {
+            if let Some(text) = self.entity_name_text(node) {
+                if self.kind(node) == k::IDENTIFIER && text == utf16("undefined") {
+                    self.error(node, d::The_value_0_cannot_be_used_here, &[&text]);
+                    return non_null;
+                }
+                if text.len() < 100 {
+                    self.error(node, d::_0_is_possibly_undefined, &[&text]);
+                    return non_null;
+                }
+            }
+            self.error(node, d::Object_is_possibly_undefined, &[]);
+        }
+        non_null
+    }
+
+    // ---- property access -------------------------------------------------------------------
+
+    pub(crate) fn check_property_access_expression(&mut self, node: Node, mode: u32, write_only: bool) -> TypeId {
+        if u::is_optional_chain(self.tree(node), node.id) {
+            return self.check_property_access_chain(node, mode);
+        }
+        let left = self.expression(node);
+        let left_type = self.check_non_null_expression(left);
+        let right = self.name(node);
+        self.check_property_access_expression_or_qualified_name(node, left, left_type, right, mode, write_only)
+    }
+
+    fn check_qualified_name(&mut self, node: Node, mode: u32) -> TypeId {
+        let left = self.child(node, F::Left);
+        let left_type = if self.is_part_of_type_query(node) && self.kind(left) == k::IDENTIFIER && self.text_u16(left) == utf16("this") {
+            let this = self.check_this_expression(left);
+            self.check_non_null_type(this, left)
+        } else {
+            self.check_non_null_expression(left)
+        };
+        let right = self.child(node, F::Right);
+        self.check_property_access_expression_or_qualified_name(node, left, left_type, right, mode, false)
+    }
+
+    pub(crate) fn is_part_of_type_query(&self, node: Node) -> bool {
+        let mut current = node;
+        while matches!(self.kind(current), k::QUALIFIED_NAME | k::IDENTIFIER) {
+            current = self.parent(current);
+        }
+        self.kind(current) == k::TYPE_QUERY
+    }
+
+    fn is_method_access_for_call(&self, mut node: Node) -> bool {
+        while self.kind(self.parent(node)) == k::PARENTHESIZED_EXPRESSION {
+            node = self.parent(node);
+        }
+        let parent = self.parent(node);
+        matches!(self.kind(parent), k::CALL_EXPRESSION | k::NEW_EXPRESSION) && self.expression(parent) == node
+    }
+
+    fn check_property_access_expression_or_qualified_name(
+        &mut self,
+        node: Node,
+        left: Node,
+        left_type: TypeId,
+        right: Node,
+        mode: u32,
+        write_only: bool,
+    ) -> TypeId {
+        let parent_symbol = self.node_links(left).resolved_symbol;
+        let assignment = self.assignment_target_kind(node);
+        let source = if assignment != 0 || self.is_method_access_for_call(node) { self.get_widened_type(left_type) } else { left_type };
+        let apparent = self.get_apparent_type(source);
+        let any_like = self.flags(apparent) & tf::ANY != 0 || apparent == self.intrinsics.silent_never;
+        if self.kind(right) == k::PRIVATE_IDENTIFIER {
+            self.unported("private property access");
+        }
+        if any_like {
+            return if self.is_error_type(apparent) { self.intrinsics.error } else { apparent };
+        }
+        let name = self.text(right);
+        let const_enum = self.is_const_enum_object_type(apparent);
+        let is_qualified = self.kind(node) == k::QUALIFIED_NAME;
+        let property = self.get_property_of_type_ex(apparent, name, const_enum, is_qualified);
+        let property_type;
+        if property == 0 {
+            let index_info = if assignment == 0 || !self.is_generic_object_type(left_type) || self.is_this_type_parameter(left_type) {
+                self.get_applicable_index_info_for_name(apparent, name)
+            } else {
+                None
+            };
+            let Some(info) = index_info else {
+                let left_symbol = self.ty(left_type).symbol;
+                if self.is_js_literal_type(left_type) {
+                    return self.intrinsics.any;
+                }
+                if left_symbol == self.global_this_symbol && left_symbol != 0 {
+                    let exports = self.symbol(left_symbol).exports;
+                    let found = self.table_get(exports, name);
+                    let right_text = self.declaration_name_to_string(right);
+                    if found != 0 && self.symbol(found).flags & sf::BLOCK_SCOPED != 0 {
+                        let type_text = self.type_to_string(left_type);
+                        self.error(right, d::Property_0_does_not_exist_on_type_1, &[&right_text, &type_text]);
+                    } else if self.program.options.no_implicit_any() {
+                        let type_text = self.type_to_string(left_type);
+                        self.error(right, d::Element_implicitly_has_an_any_type_because_type_0_has_no_index_signature, &[&type_text]);
+                    }
+                    return self.intrinsics.any;
+                }
+                if !self.text_u16(right).is_empty() && !self.check_and_report_error_for_extending_interface(node) {
+                    let containing = if self.is_this_type_parameter(left_type) { apparent } else { left_type };
+                    self.report_nonexistent_property(right, containing);
+                }
+                return self.intrinsics.error;
+            };
+            let info = self.index_infos[info as usize];
+            if info.is_readonly && (self.assignment_target(node).is_some() || self.is_delete_target(node)) {
+                let text = self.type_to_string(apparent);
+                self.error(node, d::Index_signature_in_type_0_only_permits_reading, &[&text]);
+            }
+            let mut value_type = info.type_;
+            if self.program.options.no_unchecked_indexed_access && self.assignment_target_kind(node) != 1 {
+                let missing = self.intrinsics.missing;
+                value_type = self.get_union_type(&[value_type, missing]);
+            }
+            if self.program.options.no_property_access_from_index_signature && self.kind(node) == k::PROPERTY_ACCESS_EXPRESSION {
+                let text = self.declaration_name_to_string(right);
+                self.error(right, d::Property_0_comes_from_an_index_signature_so_it_must_be_accessed_with_0, &[&text]);
+            }
+            property_type = value_type;
+        } else {
+            self.check_property_not_used_before_declaration(property, node, right);
+            self.mark_property_as_referenced(property, node, left, parent_symbol);
+            self.node_links_mut(node).resolved_symbol = Some(property);
+            let is_super = self.kind(left) == k::SUPER_KEYWORD;
+            let is_write = self.access_kind(node) != 0;
+            self.check_property_accessibility(node, is_super, is_write, apparent, property);
+            if self.is_assignment_to_readonly_entity(node, property, assignment) {
+                let text = self.text_u16(right).to_vec();
+                self.error(right, d::Cannot_assign_to_0_because_it_is_a_read_only_property, &[&text]);
+                return self.intrinsics.error;
+            }
+            property_type = if self.is_this_property_access_in_constructor(node, property) {
+                self.intrinsics.auto
+            } else if write_only || self.is_write_only_access(node) {
+                self.get_write_type_of_symbol(property)
+            } else {
+                self.get_type_of_symbol(property)
+            };
+        }
+        self.get_flow_type_of_access_expression(node, property, property_type, right, mode)
+    }
+
+    fn is_delete_target(&self, node: Node) -> bool {
+        if !u::is_access_expression(self.tree(node), node.id) {
+            return false;
+        }
+        let mut current = self.parent(node);
+        while self.kind(current) == k::PARENTHESIZED_EXPRESSION {
+            current = self.parent(current);
+        }
+        self.kind(current) == k::DELETE_EXPRESSION
+    }
+
+    fn is_assignment_to_readonly_entity(&mut self, expression: Node, symbol: SymbolId, assignment: u8) -> bool {
+        if assignment == 0 {
+            return false;
+        }
+        let access = u::is_access_expression(self.tree(expression), expression.id);
+        if self.is_readonly_symbol(symbol) {
+            if self.symbol(symbol).flags & sf::PROPERTY != 0 && access && self.kind(self.expression(expression)) == k::THIS_KEYWORD {
+                let constructor = self.get_control_flow_container(expression);
+                if !(constructor.is_some() && (self.kind(constructor) == k::CONSTRUCTOR || self.is_js_constructor(constructor))) {
+                    return true;
+                }
+                let declaration = self.symbol(symbol).value_declaration;
+                if declaration.is_some() {
+                    let assignment_declaration = self.kind(declaration) == k::BINARY_EXPRESSION;
+                    let parent_declaration = self.symbol(symbol).parent;
+                    let parent_value =
+                        if parent_declaration != 0 { self.symbol(parent_declaration).value_declaration } else { Node::NONE };
+                    let writeable = self.parent(constructor) == self.parent(declaration)
+                        || constructor == self.parent(declaration)
+                        || assignment_declaration && parent_value == self.parent(constructor)
+                        || assignment_declaration && parent_value == constructor;
+                    return !writeable;
+                }
+            }
+            return true;
+        }
+        if access {
+            let object = self.expression(expression);
+            let object = self.skip_parentheses(object);
+            if self.kind(object) == k::IDENTIFIER {
+                if let Some(resolved) = self.node_links(object).resolved_symbol {
+                    if self.symbol(resolved).flags & sf::ALIAS != 0 {
+                        let declaration = self.get_declaration_of_alias_symbol(resolved);
+                        return declaration.is_some() && self.kind(declaration) == k::NAMESPACE_IMPORT;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    fn get_flow_type_of_access_expression(
+        &mut self,
+        node: Node,
+        property: SymbolId,
+        mut property_type: TypeId,
+        error_node: Node,
+        mode: u32,
+    ) -> TypeId {
+        let assignment = self.assignment_target_kind(node);
+        if assignment == 1 {
+            let optional = property != 0 && self.symbol(property).flags & sf::OPTIONAL != 0;
+            return self.remove_missing_type(property_type, optional);
+        }
+        if property != 0 {
+            let flags = self.symbol(property).flags;
+            if flags & (sf::VARIABLE | sf::PROPERTY | sf::ACCESSOR) == 0
+                && !(flags & sf::METHOD != 0 && self.flags(property_type) & tf::UNION != 0)
+            {
+                return property_type;
+            }
+        }
+        if property_type == self.intrinsics.auto {
+            return self.get_flow_type_of_property(node, property);
+        }
+        property_type = self.get_narrowable_type_for_reference(property_type, node, mode);
+        let mut assume_uninitialized = false;
+        let access = u::is_access_expression(self.tree(node), node.id);
+        let declaration = if property != 0 { self.symbol(property).value_declaration } else { Node::NONE };
+        if self.strict_null_checks() && self.program.options.strict_property_initialization() && access && self.kind(self.expression(node)) == k::THIS_KEYWORD {
+            if declaration.is_some() && self.is_property_without_initializer(declaration) && !self.has_modifier(declaration, mf::STATIC) {
+                let container = self.get_control_flow_container(node);
+                if self.kind(container) == k::CONSTRUCTOR
+                    && self.parent(container) == self.parent(declaration)
+                    && self.node_flags(declaration) & node_flags::AMBIENT == 0
+                {
+                    assume_uninitialized = true;
+                }
+            }
+        } else if self.strict_null_checks() && declaration.is_some() && self.kind(declaration) == k::PROPERTY_ACCESS_EXPRESSION {
+            if self.is_in_js_file(declaration) {
+                self.unported("expando property initialization in JavaScript");
+            }
+        }
+        let initial = if assume_uninitialized { self.get_optional_type(property_type, false) } else { property_type };
+        let flow_type = self.get_flow_type_of_reference(node, property_type, initial, Node::NONE);
+        if assume_uninitialized && !self.contains_undefined_type(property_type) && self.contains_undefined_type(flow_type) {
+            let text = self.symbol_to_string(property);
+            self.error(error_node, d::Property_0_is_used_before_being_assigned, &[&text]);
+            return property_type;
+        }
+        if assignment != 0 {
+            self.get_base_type_of_literal_type(flow_type)
+        } else {
+            flow_type
+        }
+    }
+
+    pub(crate) fn is_property_without_initializer(&self, node: Node) -> bool {
+        self.kind(node) == k::PROPERTY_DECLARATION
+            && !self.has_modifier(node, mf::ABSTRACT)
+            && self.child(node, F::ExclamationToken).is_none()
+            && self.initializer(node).is_none()
+    }
+
+    // ---- unary and conditional --------------------------------------------------------------
+
+    fn check_delete_expression(&mut self, node: Node) -> TypeId {
+        let operand = self.expression(node);
+        self.check_expression(operand, 0);
+        let expression = self.skip_parentheses(operand);
+        let boolean = self.intrinsics.boolean;
+        if !u::is_access_expression(self.tree(expression), expression.id) {
+            self.error(expression, d::The_operand_of_a_delete_operator_must_be_a_property_reference, &[]);
+            return boolean;
+        }
+        if self.kind(expression) == k::PROPERTY_ACCESS_EXPRESSION && self.kind(self.name(expression)) == k::PRIVATE_IDENTIFIER {
+            self.error(expression, d::The_operand_of_a_delete_operator_cannot_be_a_private_identifier, &[]);
+        }
+        if let Some(resolved) = self.node_links(expression).resolved_symbol {
+            let symbol = self.get_export_symbol_of_value_symbol_if_exported(resolved);
+            if symbol != 0 {
+                if self.is_readonly_symbol(symbol) {
+                    self.error(expression, d::The_operand_of_a_delete_operator_cannot_be_a_read_only_property, &[]);
+                } else {
+                    let t = self.get_type_of_symbol(symbol);
+                    let optional = if self.program.options.exact_optional_property_types {
+                        self.symbol(symbol).flags & sf::OPTIONAL != 0
+                    } else {
+                        self.has_type_facts(t, facts::IS_UNDEFINED)
+                    };
+                    if self.strict_null_checks() && self.flags(t) & (tf::ANY_OR_UNKNOWN | tf::NEVER) == 0 && !optional {
+                        self.error(expression, d::The_operand_of_a_delete_operator_must_be_optional, &[]);
+                    }
+                }
+            }
+        }
+        boolean
+    }
+
+    fn check_prefix_unary_expression(&mut self, node: Node) -> TypeId {
+        let operand = self.child(node, F::Operand);
+        let operand_type = self.check_expression(operand, 0);
+        if operand_type == self.intrinsics.silent_never {
+            return operand_type;
+        }
+        let operator = self.operator(node);
+        match self.kind(operand) {
+            k::NUMERIC_LITERAL => {
+                if matches!(operator, k::MINUS_TOKEN | k::PLUS_TOKEN) {
+                    let mut value = string_to_number(self.text_u16(operand));
+                    if operator == k::MINUS_TOKEN {
+                        value = -value;
+                    }
+                    let literal = self.get_number_literal_type(value);
+                    return self.get_fresh_type_of_literal_type(literal);
+                }
+            }
+            k::BIG_INT_LITERAL => {
+                if operator == k::MINUS_TOKEN {
+                    let literal = self.big_int_literal_of(operand, true);
+                    return self.get_fresh_type_of_literal_type(literal);
+                }
+            }
+            _ => {}
+        }
+        match operator {
+            k::PLUS_TOKEN | k::MINUS_TOKEN | k::TILDE_TOKEN => {
+                self.check_non_null_type(operand_type, operand);
+                if self.maybe_type_of_kind_considering_base_constraint(operand_type, tf::ES_SYMBOL_LIKE) {
+                    let text = utf16(token_to_string(operator));
+                    self.error(operand, d::The_0_operator_cannot_be_applied_to_type_symbol, &[&text]);
+                }
+                if operator == k::PLUS_TOKEN {
+                    if self.maybe_type_of_kind_considering_base_constraint(operand_type, tf::BIG_INT_LIKE) {
+                        let base = self.get_base_type_of_literal_type(operand_type);
+                        let base_text = self.type_to_string(base);
+                        let text = utf16(token_to_string(operator));
+                        self.error(operand, d::Operator_0_cannot_be_applied_to_type_1, &[&text, &base_text]);
+                    }
+                    return self.intrinsics.number;
+                }
+                self.get_unary_result_type(operand_type)
+            }
+            k::EXCLAMATION_TOKEN => {
+                self.check_truthiness_of_type(operand_type, operand);
+                let found = self.get_type_facts(operand_type, facts::TRUTHY | facts::FALSY);
+                if found == facts::TRUTHY {
+                    self.intrinsics.false_
+                } else if found == facts::FALSY {
+                    self.intrinsics.true_
+                } else {
+                    self.intrinsics.boolean
+                }
+            }
+            k::PLUS_PLUS_TOKEN | k::MINUS_MINUS_TOKEN => {
+                self.check_increment_operand(operand, operand_type);
+                self.get_unary_result_type(operand_type)
+            }
+            _ => self.intrinsics.error,
+        }
+    }
+
+    fn check_increment_operand(&mut self, operand: Node, operand_type: TypeId) {
+        let non_null = self.check_non_null_type(operand_type, operand);
+        let ok = self.check_arithmetic_operand_type(
+            operand,
+            non_null,
+            d::An_arithmetic_operand_must_be_of_type_any_number_bigint_or_an_enum_type,
+        );
+        if ok {
+            self.check_reference_expression(
+                operand,
+                d::The_operand_of_an_increment_or_decrement_operator_must_be_a_variable_or_a_property_access,
+                d::The_operand_of_an_increment_or_decrement_operator_may_not_be_an_optional_property_access,
+            );
+        }
+    }
+
+    fn check_postfix_unary_expression(&mut self, node: Node) -> TypeId {
+        let operand = self.child(node, F::Operand);
+        let operand_type = self.check_expression(operand, 0);
+        if operand_type == self.intrinsics.silent_never {
+            return operand_type;
+        }
+        self.check_increment_operand(operand, operand_type);
+        self.get_unary_result_type(operand_type)
+    }
+
+    fn get_unary_result_type(&mut self, operand_type: TypeId) -> TypeId {
+        if self.maybe_type_of_kind(operand_type, tf::BIG_INT_LIKE) {
+            return if self.is_type_assignable_to_kind(operand_type, tf::ANY_OR_UNKNOWN)
+                || self.maybe_type_of_kind(operand_type, tf::NUMBER_LIKE)
+            {
+                self.intrinsics.number_or_big_int
+            } else {
+                self.intrinsics.bigint
+            };
+        }
+        self.intrinsics.number
+    }
+
+    pub(crate) fn check_arithmetic_operand_type(&mut self, operand: Node, t: TypeId, message: Message) -> bool {
+        let number_or_big_int = self.intrinsics.number_or_big_int;
+        if !self.is_type_assignable_to(t, number_or_big_int) {
+            self.error(operand, message, &[]);
+            return false;
+        }
+        true
+    }
+
+    pub(crate) fn check_reference_expression(&mut self, expression: Node, invalid: Message, optional: Message) -> bool {
+        let id = u::skip_outer_expressions(self.tree(expression), expression.id, u::outer::ASSERTIONS | u::outer::PARENTHESES);
+        let node = self.at(expression, id);
+        if self.kind(node) != k::IDENTIFIER && !u::is_access_expression(self.tree(node), node.id) {
+            self.error(expression, invalid, &[]);
+            return false;
+        }
+        if self.node_flags(node) & node_flags::OPTIONAL_CHAIN != 0 {
+            self.error(expression, optional, &[]);
+            return false;
+        }
+        true
+    }
+
+    fn check_conditional_expression(&mut self, node: Node, mode: u32) -> TypeId {
+        let condition = self.child(node, F::Condition);
+        let t = self.check_truthiness_expression(condition, mode);
+        let when_true = self.child(node, F::WhenTrue);
+        self.check_testing_known_truthy_callable_or_awaitable_or_enum_member_type(condition, t, when_true);
+        let a = self.check_expression(when_true, mode);
+        let when_false = self.child(node, F::WhenFalse);
+        let b = self.check_expression(when_false, mode);
+        self.get_union_type_ex(&[a, b], union_reduction::SUBTYPE, 0, None, 0)
+    }
+
+    pub(crate) fn check_truthiness_expression(&mut self, node: Node, mode: u32) -> TypeId {
+        let t = self.check_expression(node, mode);
+        self.check_truthiness_of_type(t, node);
+        t
+    }
+
+    pub(crate) fn check_truthiness_of_type(&mut self, t: TypeId, node: Node) {
+        if self.flags(t) & tf::VOID != 0 {
+            self.error(node, d::An_expression_of_type_void_cannot_be_tested_for_truthiness, &[]);
+        } else {
+            let semantics = self.get_syntactic_truthy_semantics(node);
+            if semantics != 3 {
+                let message = if semantics == 1 {
+                    d::This_kind_of_expression_is_always_truthy
+                } else {
+                    d::This_kind_of_expression_is_always_falsy
+                };
+                self.error(node, message, &[]);
+            }
+        }
+    }
+
+    /// 1 is always truthy, 2 always falsy, 3 either.
+    fn get_syntactic_truthy_semantics(&mut self, node: Node) -> u8 {
+        let id = u::skip_outer_expressions(self.tree(node), node.id, u::outer::ALL);
+        let node = self.at(node, id);
+        match self.kind(node) {
+            k::NUMERIC_LITERAL => {
+                let text = self.text_u16(node);
+                if text == [u16::from(b'0')] || text == [u16::from(b'1')] {
+                    3
+                } else {
+                    1
+                }
+            }
+            k::ARRAY_LITERAL_EXPRESSION
+            | k::ARROW_FUNCTION
+            | k::BIG_INT_LITERAL
+            | k::CLASS_EXPRESSION
+            | k::FUNCTION_EXPRESSION
+            | k::JSX_ELEMENT
+            | k::JSX_SELF_CLOSING_ELEMENT
+            | k::OBJECT_LITERAL_EXPRESSION
+            | k::REGULAR_EXPRESSION_LITERAL => 1,
+            k::VOID_EXPRESSION | k::NULL_KEYWORD => 2,
+            k::NO_SUBSTITUTION_TEMPLATE_LITERAL | k::STRING_LITERAL => {
+                if self.text_u16(node).is_empty() {
+                    2
+                } else {
+                    1
+                }
+            }
+            k::CONDITIONAL_EXPRESSION => {
+                let a = self.child(node, F::WhenTrue);
+                let b = self.child(node, F::WhenFalse);
+                self.get_syntactic_truthy_semantics(a) | self.get_syntactic_truthy_semantics(b)
+            }
+            k::IDENTIFIER => {
+                if self.get_resolved_symbol(node) == self.undefined_symbol {
+                    2
+                } else {
+                    3
+                }
+            }
+            _ => 3,
+        }
+    }
+
+    // ---- declarations' initializers ---------------------------------------------------------
+
+    pub(crate) fn check_declaration_initializer(&mut self, declaration: Node, mode: u32, contextual: Option<TypeId>) -> TypeId {
+        let initializer = self.get_effective_initializer(declaration);
+        if self.is_in_js_file(declaration) && !self.js_docs(declaration).is_empty() {
+            self.unported("satisfies tags on declarations");
+        }
+        let t = match self.get_quick_type_of_expression(initializer) {
+            Some(t) => t,
+            None => match contextual {
+                Some(contextual) => self.check_expression_with_contextual_type(initializer, contextual, mode),
+                None => self.check_expression_cached(initializer, mode),
+            },
+        };
+        let root = if self.kind(declaration) == k::BINDING_ELEMENT { self.walk_up_binding_elements_and_patterns(declaration) } else { declaration };
+        if self.kind(root) == k::PARAMETER {
+            let name = self.name(declaration);
+            if matches!(self.kind(name), k::OBJECT_BINDING_PATTERN | k::ARRAY_BINDING_PATTERN) {
+                self.unported("padding a destructured parameter's type");
+            }
+        }
+        t
+    }
+
+    pub(crate) fn widen_type_inferred_from_initializer(&mut self, declaration: Node, t: TypeId) -> TypeId {
+        let widened = self.get_widened_literal_type_for_initializer(declaration, t);
+        if self.is_in_js_file(declaration) {
+            if self.is_empty_literal_type(widened) {
+                let any = self.intrinsics.any;
+                self.report_implicit_any(declaration, any, None);
+                return any;
+            }
+            if self.is_empty_array_literal_type(widened) {
+                let any_array = self.any_array_type;
+                self.report_implicit_any(declaration, any_array, None);
+                return any_array;
+            }
+        }
+        widened
+    }
+
+    pub(crate) fn get_widened_literal_type_for_initializer(&mut self, declaration: Node, t: TypeId) -> TypeId {
+        if self.combined_node_flags(declaration) & 6 != 0 || self.is_declaration_readonly(declaration) {
+            t
+        } else {
+            self.get_widened_literal_type(t)
+        }
+    }
+
+    pub(crate) fn is_declaration_readonly(&self, declaration: Node) -> bool {
+        u::combined_modifier_flags(self.tree(declaration), declaration.id) & mf::READONLY != 0
+            && !(self.kind(declaration) == k::PARAMETER && self.parent(declaration).is_some() && self.kind(self.parent(declaration)) == k::CONSTRUCTOR)
+    }
+
+    pub(crate) fn grammar_error_at(&mut self, node: Node, start: usize, length: usize, message: Message) -> bool {
+        if self.has_parse_diagnostics(node.file) {
+            return false;
+        }
+        let diagnostic = Diagnostic::new(Some(node.file as usize), start as u32, length as u32, MessageChain::new(message, &[]));
+        self.add_diagnostic(diagnostic);
+        true
+    }
+}
