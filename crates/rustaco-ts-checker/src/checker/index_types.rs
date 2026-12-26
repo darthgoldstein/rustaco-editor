@@ -38,7 +38,10 @@ impl<'p> Checker<'p> {
     pub(crate) fn get_index_type_ex(&mut self, t: TypeId, flags: u32) -> TypeId {
         let t = self.get_reduced_type(t);
         if self.is_no_infer_type(t) {
-            self.unported("keyof a NoInfer type");
+            if let TypeData::Substitution { base_type, .. } = self.ty(t).data {
+                let keys = self.get_index_type_ex(base_type, flags);
+                return self.get_no_infer_type(keys);
+            }
         }
         if self.should_defer_index_type(t, flags) {
             return self.get_index_type_for_generic_type(t, flags);

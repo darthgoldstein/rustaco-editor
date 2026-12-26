@@ -67,7 +67,7 @@ function diagnostic(ts, d) {
 
 const FEATURES = {
   diagnostics: {
-    cases: () => [...cases(), ...require('./ts-check-snippets.cjs')()],
+    cases: () => [...cases(), ...require('./ts-check-snippets.cjs')(), ...require('./ts-check-stress.cjs')()],
     expected: (ts, c) => {
       const s = service(ts, c);
       return JSON.stringify(c.files.map(([name]) => s.getSemanticDiagnostics(name).map((d) => diagnostic(ts, d))));

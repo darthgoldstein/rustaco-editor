@@ -362,6 +362,14 @@ impl<'p> Checker<'p> {
                 }
                 return printed;
             }
+            let lower = t == self.intrinsics.marker_sub_for_check;
+            if (lower || t == self.intrinsics.marker_super_for_check) && self.variance_type_parameter != 0 {
+                let symbol = self.ty(self.variance_type_parameter).symbol;
+                let mut text = utf16(if lower { "sub-" } else { "super-" });
+                text.extend(self.symbol_name(symbol));
+                builder.length += text.len();
+                return Printed::atom(text);
+            }
             return Printed::word("?");
         }
         if type_flags & tf::UNION != 0 {
@@ -439,14 +447,7 @@ impl<'p> Checker<'p> {
             return self.visit_and_transform(t, builder, |c, t, b| c.print_conditional_type(t, b));
         }
         if type_flags & tf::SUBSTITUTION != 0 {
-            let base = match self.ty(t).data {
-                TypeData::Substitution { base_type, .. } => base_type,
-                _ => 0,
-            };
-            if self.is_no_infer_type(t) {
-                self.unported("printing NoInfer types");
-            }
-            return self.print_type(base, builder);
+            return self.print_substitution_type(t, builder);
         }
         self.unported("printing this type")
     }
@@ -800,8 +801,8 @@ impl<'p> Checker<'p> {
     }
 
     fn print_object_type(&mut self, t: TypeId, builder: &mut Builder) -> Printed {
-        if self.is_generic_mapped_type(t) || self.object_flags(t) & of::MAPPED != 0 {
-            self.unported("printing mapped types");
+        if self.is_generic_mapped_type(t) {
+            return self.print_mapped_type(t, builder);
         }
         let resolved = self.resolve_structured_type_members(t);
         if resolved.properties.is_empty() && resolved.index_infos.is_empty() {
@@ -1073,6 +1074,77 @@ impl<'p> Checker<'p> {
             SignatureShape::Get(name) => Printed::atom(concat(&[&utf16("get "), &name, &head, &colon, &result, &semicolon])),
             SignatureShape::Set(name) => Printed::atom(concat(&[&utf16("set "), &name, &head, &semicolon])),
         }
+    }
+
+    fn print_mapped_type(&mut self, t: TypeId, builder: &mut Builder) -> Printed {
+        // `GenerateNamesForShadowedTypeParams` wraps some mapped types in a conditional type.
+        if builder.flags & 4 != 0 {
+            self.unported("printing mapped types with names for shadowed type parameters");
+        }
+        let declaration = self.object(t).declaration;
+        let readonly = self.child(declaration, F::ReadonlyToken);
+        let question = self.child(declaration, F::QuestionToken);
+        let template = self.get_template_type_from_mapped_type(t);
+        let parameter = self.get_type_parameter_from_mapped_type(t);
+        let constraint = if self.is_mapped_type_with_keyof_constraint_declaration(t) {
+            let modifiers_type = self.get_modifiers_type_from_mapped_type(t);
+            let operand = self.print_type(modifiers_type, builder).operator_operand();
+            concat(&[&utf16("keyof "), &operand])
+        } else {
+            let constraint = self.get_constraint_type_from_mapped_type(t);
+            self.print_type(constraint, builder).text
+        };
+        let symbol = self.ty(parameter).symbol;
+        let name = self.symbol_name_as_written(symbol);
+        let name_type = self.get_name_type_from_mapped_type(t);
+        let name_type = name_type.map(|n| self.print_type(n, builder).text);
+        let optional = self.get_mapped_type_modifiers(t) & super::mapped::modifiers::INCLUDE_OPTIONAL != 0;
+        let template = self.remove_missing_type(template, optional);
+        let template = self.print_type(template, builder).text;
+        builder.length += 10;
+        let mut text = utf16("{ ");
+        if readonly.is_some() {
+            text.extend(utf16(match self.kind(readonly) {
+                k::PLUS_TOKEN => "+readonly ",
+                k::MINUS_TOKEN => "-readonly ",
+                _ => "readonly ",
+            }));
+        }
+        text.extend(utf16("["));
+        text.extend(name);
+        text.extend(utf16(" in "));
+        text.extend(constraint);
+        if let Some(name_type) = name_type {
+            text.extend(utf16(" as "));
+            text.extend(name_type);
+        }
+        text.extend(utf16("]"));
+        if question.is_some() {
+            text.extend(utf16(match self.kind(question) {
+                k::PLUS_TOKEN => "+?",
+                k::MINUS_TOKEN => "-?",
+                _ => "?",
+            }));
+        }
+        text.extend(utf16(": "));
+        text.extend(template);
+        text.extend(utf16("; }"));
+        Printed::atom(text)
+    }
+
+    fn print_substitution_type(&mut self, t: TypeId, builder: &mut Builder) -> Printed {
+        let TypeData::Substitution { base_type, .. } = self.ty(t).data else {
+            return Printed::word("?");
+        };
+        let base = self.print_type(base_type, builder);
+        if !self.is_no_infer_type(t) {
+            return base;
+        }
+        let symbol = self.get_global_symbol("NoInfer", sf::TYPE, false);
+        if symbol == 0 {
+            return base;
+        }
+        self.print_symbol(symbol, builder, sf::TYPE, Some(vec![base]))
     }
 
     fn print_infer_type(&mut self, t: TypeId, builder: &mut Builder) -> Printed {

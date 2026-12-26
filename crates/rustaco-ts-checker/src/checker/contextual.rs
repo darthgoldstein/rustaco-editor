@@ -1,5 +1,6 @@
 //! Contextual typing: the type an expression is expected to have where it stands.
 
+use super::calls::Arg;
 use rustaco_ts_syntax::ast::flags as node_flags;
 use rustaco_ts_syntax::kind as k;
 use rustaco_ts_syntax::schema::F;
@@ -192,8 +193,29 @@ impl<'p> Checker<'p> {
         if !self.is_context_sensitive_function_or_object_literal_method(func) {
             return None;
         }
-        if self.immediately_invoked_function_expression(func).is_some() {
-            self.unported("parameter types of an immediately invoked function");
+        let iife = self.immediately_invoked_function_expression(func);
+        if iife.is_some() {
+            let arguments = self.get_effective_call_arguments(iife);
+            let index = self.parameters_of(func).iter().position(|&p| p == parameter).unwrap_or(0);
+            if self.child(parameter, F::DotDotDotToken).is_some() {
+                let any = self.intrinsics.any;
+                return Some(self.get_spread_argument_type(&arguments, index, any, 0, 0));
+            }
+            let cached = self.node_links(iife).resolved_signature;
+            self.node_links_mut(iife).resolved_signature = Some(self.any_signature);
+            let t = match arguments.get(index) {
+                Some(&argument) => {
+                    let t = match argument {
+                        Arg::Node(n) => self.check_expression(n, 0),
+                        Arg::Synthetic { type_, .. } => type_,
+                    };
+                    Some(self.get_widened_literal_type(t))
+                }
+                None if self.initializer(parameter).is_some() => None,
+                None => Some(self.intrinsics.undefined_widening),
+            };
+            self.node_links_mut(iife).resolved_signature = cached;
+            return t;
         }
         let signature = self.get_contextual_signature(func)?;
         let parameters = self.parameters_of(func);

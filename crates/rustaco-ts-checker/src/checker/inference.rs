@@ -514,7 +514,7 @@ impl<'p> Checker<'p> {
             return false;
         };
         if self.flags(constraint) & tf::CONDITIONAL != 0 {
-            constraint = self.unported("getDefaultConstraintOfConditionalType");
+            constraint = self.get_default_constraint_of_conditional_type(constraint);
         }
         self.maybe_type_of_kind(constraint, tf::PRIMITIVE | tf::INDEX | tf::TEMPLATE_LITERAL | tf::STRING_MAPPING)
     }

@@ -1457,15 +1457,27 @@ impl<'p> Checker<'p> {
         let TypeData::IndexedAccess { object_type: object, index_type: index, .. } = self.ty(t).data else {
             return t;
         };
-        if self.is_generic_mapped_type(object) {
-            self.unported("indexed access of a generic mapped type");
-        }
-        let object_index_type = self.get_index_type_ex(object, crate::generated::flags::index_flags::NO_INDEX_SIGNATURES);
+        let flags = crate::generated::flags::index_flags::NO_INDEX_SIGNATURES;
+        let object_index_type = if self.is_generic_mapped_type(object)
+            && self.get_mapped_type_name_type_kind(object) == super::mapped::NAME_TYPE_REMAPPING
+        {
+            self.get_index_type_for_mapped_type(object, flags)
+        } else {
+            self.get_index_type_ex(object, flags)
+        };
         let number = self.intrinsics.number;
         let has_number_index = self.get_index_info_of_type(object, number).is_some();
         if self.every_type(index, |c, t| {
             c.is_type_assignable_to(t, object_index_type) || has_number_index && c.is_applicable_index_type(t, number)
         }) {
+            if self.kind(access_node) == k::ELEMENT_ACCESS_EXPRESSION
+                && self.assignment_target(access_node).is_some()
+                && self.object_flags(object) & crate::generated::flags::object_flags::MAPPED != 0
+                && self.get_mapped_type_modifiers(object) & super::mapped::modifiers::INCLUDE_READONLY != 0
+            {
+                let text = self.type_to_string(object);
+                self.error(access_node, d::Index_signature_in_type_0_only_permits_reading, &[&text]);
+            }
             return t;
         }
         if self.is_generic_object_type(object) {

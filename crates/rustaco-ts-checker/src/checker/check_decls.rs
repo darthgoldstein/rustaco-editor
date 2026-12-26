@@ -225,7 +225,14 @@ impl<'p> Checker<'p> {
                 if self.kind(parent) == k::TYPE_ALIAS_DECLARATION && self.object_flags(declared) & (16 | 32) == 0 {
                     self.error(node, d::Variance_annotations_are_only_supported_in_type_aliases_for_object_function_constructor_and_mapped_types, &[]);
                 } else if modifiers == mf::IN || modifiers == mf::OUT {
-                    self.unported("variance annotations");
+                    let out = modifiers == mf::OUT;
+                    let sub = self.intrinsics.marker_sub_for_check;
+                    let sup = self.intrinsics.marker_super_for_check;
+                    let source = self.create_marker_type(parent_symbol, type_parameter, if out { sub } else { sup });
+                    let target = self.create_marker_type(parent_symbol, type_parameter, if out { sup } else { sub });
+                    let saved = std::mem::replace(&mut self.variance_type_parameter, type_parameter);
+                    self.check_type_assignable_to(source, target, node, Some(d::Type_0_is_not_assignable_to_type_1_as_implied_by_variance_annotation));
+                    self.variance_type_parameter = saved;
                 }
             }
         }
@@ -2191,8 +2198,14 @@ impl<'p> Checker<'p> {
         }
     }
 
+    /// The name of a symbol without the underscore that keeps names starting with two of them apart.
     pub(crate) fn symbol_name(&self, s: SymbolId) -> Vec<u16> {
-        self.atoms.get(self.symbol(s).name).to_vec()
+        let name = self.atoms.get(self.symbol(s).name);
+        if name.starts_with(&[95, 95, 95]) {
+            name[1..].to_vec()
+        } else {
+            name.to_vec()
+        }
     }
 
     pub(crate) fn types_of_type(&self, t: TypeId) -> Vec<TypeId> {

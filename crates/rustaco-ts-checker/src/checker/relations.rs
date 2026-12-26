@@ -1900,6 +1900,44 @@ impl<'p> Checker<'p> {
         }
     }
 
+    /// `mappedTypeRelatedTo`, between two generic mapped types.
+    fn mapped_type_related_to(&mut self, r: &mut Rel, source: TypeId, target: TypeId, report: bool) -> i32 {
+        let relation = r.relation;
+        let modifiers_related = relation == Relation::Comparable
+            || if relation == Relation::Identity {
+                self.get_mapped_type_modifiers(source) == self.get_mapped_type_modifiers(target)
+            } else {
+                self.get_combined_mapped_type_optionality(source) <= self.get_combined_mapped_type_optionality(target)
+            };
+        if !modifiers_related {
+            return FALSE;
+        }
+        let target_constraint = self.get_constraint_type_from_mapped_type(target);
+        let source_constraint = self.get_constraint_type_from_mapped_type(source);
+        let mapper = if self.get_combined_mapped_type_optionality(source) < 0 {
+            self.report_unmeasurable_mapper
+        } else {
+            self.report_unreliable_mapper
+        };
+        let source_constraint = self.instantiate_type(source_constraint, mapper);
+        let result = self.is_related_to(r, target_constraint, source_constraint, RECURSION_BOTH, report, None, 0);
+        if result == FALSE {
+            return FALSE;
+        }
+        let from = self.get_type_parameter_from_mapped_type(source);
+        let to = self.get_type_parameter_from_mapped_type(target);
+        let mapper = self.create_type_mapper(vec![from].into(), Some(vec![to].into()));
+        let source_name = self.get_name_type_from_mapped_type(source).map(|t| self.instantiate_type(t, mapper));
+        let target_name = self.get_name_type_from_mapped_type(target).map(|t| self.instantiate_type(t, mapper));
+        if source_name != target_name {
+            return FALSE;
+        }
+        let template = self.get_template_type_from_mapped_type(source);
+        let template = self.instantiate_type(template, mapper);
+        let target_template = self.get_template_type_from_mapped_type(target);
+        result & self.is_related_to(r, template, target_template, RECURSION_BOTH, report, None, 0)
+    }
+
     fn mark_variance(&mut self, only_unreliable: bool) {
         if let Some(flags) = self.outofband_variance_marker.last_mut() {
             *flags |= if only_unreliable { vf::UNRELIABLE } else { vf::UNMEASURABLE };
@@ -2178,7 +2216,10 @@ impl<'p> Checker<'p> {
                         return TRUE;
                     }
                 } else if self.is_generic_mapped_type(target_type) {
-                    self.unported("index of generic mapped type");
+                    let keys = self.get_mapped_type_target_keys(target_type, true);
+                    if self.is_related_to(r, source, keys, RECURSION_TARGET, report, None, 0) == TRUE {
+                        return TRUE;
+                    }
                 }
             }
         } else if target_flags & tf::INDEXED_ACCESS != 0 {
@@ -2232,7 +2273,60 @@ impl<'p> Checker<'p> {
                 original_error = None;
             }
         } else if self.is_generic_mapped_type(target) {
-            self.unported("generic mapped type target");
+            let declaration = self.object(target).declaration;
+            let keys_remapped = self.child(declaration, F::NameType).is_some();
+            let template = self.get_template_type_from_mapped_type(target);
+            let modifiers = self.get_mapped_type_modifiers(target);
+            if modifiers & super::mapped::modifiers::EXCLUDE_OPTIONAL == 0 {
+                if !keys_remapped {
+                    if let TypeData::IndexedAccess { object_type, index_type, .. } = self.ty(template).data {
+                        if object_type == source && index_type == self.get_type_parameter_from_mapped_type(target) {
+                            return TRUE;
+                        }
+                    }
+                }
+                if !self.is_generic_mapped_type(source) {
+                    let target_keys = match self.get_name_type_from_mapped_type(target) {
+                        Some(name_type) if keys_remapped => name_type,
+                        _ => self.get_constraint_type_from_mapped_type(target),
+                    };
+                    let source_keys = self.get_index_type_ex(source, index_flags::NO_INDEX_SIGNATURES);
+                    let include_optional = modifiers & super::mapped::modifiers::INCLUDE_OPTIONAL != 0;
+                    let filtered = include_optional.then(|| self.get_intersection_type(&[target_keys, source_keys]));
+                    let applicable = match filtered {
+                        Some(filtered) => self.flags(filtered) & tf::NEVER == 0,
+                        None => self.is_related_to(r, target_keys, source_keys, RECURSION_BOTH, false, None, 0) != FALSE,
+                    };
+                    if applicable {
+                        let parameter = self.get_type_parameter_from_mapped_type(target);
+                        let non_null = self.filter_type(template, |c, t| c.flags(t) & !tf::NULLABLE != 0);
+                        let direct = match self.ty(non_null).data {
+                            TypeData::IndexedAccess { object_type, index_type, .. }
+                                if !keys_remapped && index_type == parameter =>
+                            {
+                                Some(object_type)
+                            }
+                            _ => None,
+                        };
+                        if let Some(object_type) = direct {
+                            result = self.is_related_to(r, source, object_type, RECURSION_TARGET, report, None, 0);
+                        } else {
+                            let indexing = match filtered {
+                                _ if keys_remapped => filtered.unwrap_or(target_keys),
+                                Some(filtered) => self.get_intersection_type(&[filtered, parameter]),
+                                None => parameter,
+                            };
+                            let access = self.get_indexed_access_type(source, indexing);
+                            result = self.is_related_to(r, access, template, RECURSION_BOTH, report, None, 0);
+                        }
+                        if result != FALSE {
+                            return result;
+                        }
+                    }
+                    original_error = r.error_info.clone();
+                    self.reset_errors(r, saved);
+                }
+            }
         } else if target_flags & tf::CONDITIONAL != 0 {
             if self.is_deeply_nested_type(target, &r.target_stack, 10) {
                 return MAYBE;
@@ -2299,7 +2393,15 @@ impl<'p> Checker<'p> {
                     return result;
                 }
                 if self.is_mapped_type_generic_indexed_access(source) {
-                    self.unported("mapped generic indexed access");
+                    if let TypeData::IndexedAccess { object_type, index_type, .. } = self.ty(source).data {
+                        if let Some(index_constraint) = self.get_constraint_of_type_parameter(index_type) {
+                            let access = self.get_indexed_access_type(object_type, index_constraint);
+                            result = self.is_related_to(r, access, target, RECURSION_SOURCE, report, None, 0);
+                            if result != FALSE {
+                                return result;
+                            }
+                        }
+                    }
                 }
             }
         } else if source_flags & tf::INDEX != 0 {
@@ -2316,7 +2418,11 @@ impl<'p> Checker<'p> {
                 return result;
             }
             if deferred_mapped {
-                self.unported("index of deferred mapped type");
+                let keys = self.get_mapped_type_target_keys(operand, false);
+                result = self.is_related_to(r, keys, target, RECURSION_SOURCE, report, None, 0);
+                if result != FALSE {
+                    return result;
+                }
             }
         } else if source_flags & tf::TEMPLATE_LITERAL != 0 && target_flags & tf::OBJECT == 0 {
             if target_flags & tf::TEMPLATE_LITERAL == 0 {
@@ -2410,7 +2516,13 @@ impl<'p> Checker<'p> {
                 return TRUE;
             }
             if self.is_generic_mapped_type(target) {
-                self.unported("generic mapped type target");
+                if self.is_generic_mapped_type(source) {
+                    result = self.mapped_type_related_to(r, source, target, report);
+                    if result != FALSE {
+                        return result;
+                    }
+                }
+                return FALSE;
             }
             let source_is_primitive = source_flags & tf::PRIMITIVE != 0;
             if relation != Relation::Identity {
@@ -3797,7 +3909,8 @@ impl<'p> Checker<'p> {
             {
                 TRUE
             } else if self.is_generic_mapped_type(source) && has_string {
-                self.unported("template of mapped type");
+                let template = self.get_template_type_from_mapped_type(source);
+                self.is_related_to(r, template, target_type, RECURSION_BOTH, report, None, 0)
             } else {
                 self.type_related_to_index_info(r, source, info, report, intersection_state)
             };
@@ -4069,7 +4182,7 @@ impl<'p> Checker<'p> {
         Some(variances)
     }
 
-    fn create_marker_type(&mut self, symbol: SymbolId, source: TypeId, target: TypeId) -> TypeId {
+    pub(crate) fn create_marker_type(&mut self, symbol: SymbolId, source: TypeId, target: TypeId) -> TypeId {
         let mapper = self.create_unary_mapper(source, target);
         let t = self.get_declared_type_of_symbol(symbol);
         if self.is_error_type(t) {

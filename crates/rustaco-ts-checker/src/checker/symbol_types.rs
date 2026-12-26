@@ -7,6 +7,7 @@ use rustaco_ts_syntax::schema::F;
 use rustaco_ts_syntax::utilities as u;
 
 use super::data::*;
+use rustaco_ts_binder::FlowId;
 use super::Checker;
 use crate::generated::flags::{
     check_flags as cf, modifier_flags as mf, object_flags as of, symbol_flags as sf, type_flags as tf,
@@ -777,7 +778,7 @@ impl<'p> Checker<'p> {
             let t = if !self.has_modifier(declaration, mf::STATIC) {
                 let constructor = self.find_constructor_declaration(class);
                 if constructor.is_some() {
-                    Some(self.get_flow_type_in_constructor(symbol, constructor))
+                    self.get_flow_type_in_constructor(symbol, constructor)
                 } else if self.modifier_flags(declaration) & mf::AMBIENT != 0 {
                     self.get_type_of_property_in_base_class(symbol)
                 } else {
@@ -787,7 +788,7 @@ impl<'p> Checker<'p> {
                 let has_static_block =
                     self.members_of(class).iter().any(|&m| self.kind(m) == k::CLASS_STATIC_BLOCK_DECLARATION);
                 if has_static_block {
-                    Some(self.get_flow_type_in_static_blocks(symbol, class))
+                    self.get_flow_type_in_static_blocks(symbol, class)
                 } else if self.modifier_flags(declaration) & mf::AMBIENT != 0 {
                     self.get_type_of_property_in_base_class(symbol)
                 } else {
@@ -902,4 +903,62 @@ impl<'p> Checker<'p> {
         self.links_mut(symbol).write_type = Some(result);
         result
     }
+
+    pub(crate) fn get_flow_type_of_property(&mut self, reference: Node, property: SymbolId) -> TypeId {
+        let flow = self.flow_node_of(reference);
+        self.get_flow_type_of_property_at(reference, property, reference.file, flow)
+    }
+
+    fn get_flow_type_of_property_at(&mut self, reference: Node, property: SymbolId, file: u32, flow: FlowId) -> TypeId {
+        let mut initial = None;
+        let declaration = if property != 0 { self.symbol(property).value_declaration } else { Node::NONE };
+        if declaration.is_some() && (!self.is_auto_typed_property(property) || self.modifier_flags(declaration) & mf::AMBIENT != 0) {
+            initial = self.get_type_of_property_in_base_class(property);
+        }
+        let initial = initial.unwrap_or(self.intrinsics.undefined);
+        let auto = self.intrinsics.auto;
+        self.get_flow_type_of_reference_at(reference, auto, initial, Node::NONE, file, flow)
+    }
+
+    /// What the assignments to `this.name` before the end of `container` leave in the property.
+    fn assigned_property_type_at_end(&mut self, property: SymbolId, container: Node) -> Option<TypeId> {
+        let declaration = self.symbol(property).value_declaration;
+        let key = (declaration.id, container.id);
+        let Some(&reference) = self.program.files[declaration.file as usize].synthetic_references.get(&key) else {
+            self.unported("flow type of this property declaration");
+        };
+        let reference = self.at(declaration, reference);
+        let flow = self.bound(container).node(container.id).return_flow_node;
+        let flow_type = self.get_flow_type_of_property_at(reference, property, container.file, flow);
+        if self.program.options.no_implicit_any() && (flow_type == self.intrinsics.auto || flow_type == self.auto_array_type) {
+            let name = self.symbol_to_string(property);
+            let text = self.type_to_string(flow_type);
+            self.error(declaration, d::Member_0_implicitly_has_an_1_type, &[&name, &text]);
+        }
+        Some(flow_type)
+    }
+
+    pub(crate) fn get_flow_type_in_constructor(&mut self, property: SymbolId, constructor: Node) -> Option<TypeId> {
+        let flow_type = self.assigned_property_type_at_end(property, constructor)?;
+        if self.every_type(flow_type, |c, t| c.flags(t) & tf::NULLABLE != 0) {
+            return None;
+        }
+        Some(self.convert_auto_to_any(flow_type))
+    }
+
+    pub(crate) fn get_flow_type_in_static_blocks(&mut self, property: SymbolId, class: Node) -> Option<TypeId> {
+        for member in self.members_of(class) {
+            if self.kind(member) != k::CLASS_STATIC_BLOCK_DECLARATION {
+                continue;
+            }
+            let Some(flow_type) = self.assigned_property_type_at_end(property, member) else {
+                continue;
+            };
+            if !self.every_type(flow_type, |c, t| c.flags(t) & tf::NULLABLE != 0) {
+                return Some(self.convert_auto_to_any(flow_type));
+            }
+        }
+        None
+    }
 }
+

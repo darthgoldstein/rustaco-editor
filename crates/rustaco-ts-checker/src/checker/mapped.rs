@@ -735,6 +735,37 @@ impl<'p> Checker<'p> {
         result
     }
 
+    /// `getApparentMappedTypeKeys`: what an `as` clause makes of the keys of the type mapped over.
+    pub(crate) fn get_apparent_mapped_type_keys(&mut self, name_type: TypeId, target: TypeId) -> TypeId {
+        let modifiers = self.get_modifiers_type_from_mapped_type(target);
+        let modifiers = self.get_apparent_type(modifiers);
+        let parameter = self.get_type_parameter_from_mapped_type(target);
+        let mut keys = Vec::new();
+        for key in self.mapped_property_key_types(modifiers, tf::STRING_OR_NUMBER_LITERAL_OR_UNIQUE, false) {
+            let mapper = self.object(target).mapper;
+            let mapper = self.append_type_mapping(mapper, parameter, key);
+            keys.push(self.instantiate_type(name_type, mapper));
+        }
+        self.get_union_type(&keys)
+    }
+
+    /// The keys a relation compares for a deferred index of the mapped type `t`.
+    pub(crate) fn get_mapped_type_target_keys(&mut self, t: TypeId, with_name: bool) -> TypeId {
+        let name_type = self.get_name_type_from_mapped_type(t);
+        match name_type {
+            Some(name_type) if self.is_mapped_type_with_keyof_constraint_declaration(t) => {
+                let keys = self.get_apparent_mapped_type_keys(name_type, t);
+                if with_name {
+                    self.get_union_type(&[keys, name_type])
+                } else {
+                    keys
+                }
+            }
+            Some(name_type) => name_type,
+            None => self.get_constraint_type_from_mapped_type(t),
+        }
+    }
+
     pub(crate) fn has_distributive_name_type(&mut self, mapped: TypeId) -> bool {
         let variable = self.get_type_parameter_from_mapped_type(mapped);
         let name_type = self.get_name_type_from_mapped_type(mapped).unwrap_or(variable);

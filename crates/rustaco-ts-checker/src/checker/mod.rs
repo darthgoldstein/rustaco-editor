@@ -165,6 +165,8 @@ pub struct Checker<'p> {
     /// Flow nodes made while checking; their ids start at `flow_types::SYNTHETIC_FLOW`.
     pub(crate) synthetic_flows: Vec<rustaco_ts_binder::FlowNode>,
     pub(crate) synthetic_accesses: Vec<SyntheticAccess>,
+    /// The parameter whose variance annotation is being checked, which names the marker types.
+    pub(crate) variance_type_parameter: TypeId,
     /// `simplifiedForReading` and `simplifiedForWriting`, by (type, writing).
     pub(crate) simplified_types: HashMap<(TypeId, bool), TypeId>,
     pub(crate) instantiation_expression_types: HashMap<(Node, TypeId), TypeId>,
@@ -205,6 +207,7 @@ pub struct Checker<'p> {
     pub(crate) permissive_mapper: MapperId,
     pub(crate) restrictive_mapper: MapperId,
     pub(crate) report_unreliable_mapper: MapperId,
+    pub(crate) report_unmeasurable_mapper: MapperId,
     pub(crate) unique_literal_mapper: MapperId,
 
     pub(crate) any_array_type: TypeId,
@@ -326,6 +329,7 @@ impl<'p> Checker<'p> {
             iteration_types_cache: HashMap::new(),
             synthetic_flows: Vec::new(),
             synthetic_accesses: Vec::new(),
+            variance_type_parameter: 0,
             simplified_types: HashMap::new(),
             instantiation_expression_types: HashMap::new(),
             reported_properties: Default::default(),
@@ -363,6 +367,7 @@ impl<'p> Checker<'p> {
             restrictive_mapper: 0,
             unique_literal_mapper: 0,
             report_unreliable_mapper: 0,
+            report_unmeasurable_mapper: 0,
             any_array_type: 0,
             auto_array_type: 0,
             any_readonly_array_type: 0,
@@ -527,6 +532,7 @@ impl<'p> Checker<'p> {
         self.permissive_mapper = self.create_mapper(TypeMapper::Function(FunctionMapper::Permissive));
         self.unique_literal_mapper = self.create_mapper(TypeMapper::Function(FunctionMapper::UniqueLiteral));
         self.report_unreliable_mapper = self.create_mapper(TypeMapper::Function(FunctionMapper::ReportUnreliable));
+        self.report_unmeasurable_mapper = self.create_mapper(TypeMapper::Function(FunctionMapper::ReportUnmeasurable));
         let (number, string, any) = (self.intrinsics.number, self.intrinsics.string, self.intrinsics.any);
         self.enum_number_index_info = self.create_index_info(number, string, true, Node::NONE, 0);
         self.any_base_type_index_info = self.create_index_info(string, any, false, Node::NONE, 0);

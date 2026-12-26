@@ -920,7 +920,7 @@ impl<'p> Checker<'p> {
         self.create_tuple_type(vec![t], Some(vec![ef::VARIADIC]), false, Vec::new())
     }
 
-    fn get_spread_argument_type(&mut self, args: &[Arg], index: usize, rest: TypeId, context: u32, mode: u32) -> TypeId {
+    pub(crate) fn get_spread_argument_type(&mut self, args: &[Arg], index: usize, rest: TypeId, context: u32, mode: u32) -> TypeId {
         let count = args.len();
         let const_context = self.is_const_type_variable(rest, 0);
         if count > 0 && index >= count - 1 {
@@ -1201,7 +1201,7 @@ impl<'p> Checker<'p> {
         arguments.iter().position(|&a| matches!(a, Arg::Node(n) if n == argument))
     }
 
-    fn get_effective_call_arguments(&mut self, node: Node) -> Vec<Arg> {
+    pub(crate) fn get_effective_call_arguments(&mut self, node: Node) -> Vec<Arg> {
         if self.kind(node) == k::BINARY_EXPRESSION {
             return vec![Arg::Node(self.child(node, F::Left))];
         }

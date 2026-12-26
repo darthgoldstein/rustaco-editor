@@ -352,7 +352,7 @@ impl<'p> Checker<'p> {
         self.at(node, container) == self.get_declaring_constructor(property)
     }
 
-    fn is_auto_typed_property(&mut self, property: SymbolId) -> bool {
+    pub(crate) fn is_auto_typed_property(&mut self, property: SymbolId) -> bool {
         let declaration = self.symbol(property).value_declaration;
         declaration.is_some()
             && self.kind(declaration) == k::PROPERTY_DECLARATION

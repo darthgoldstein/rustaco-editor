@@ -108,6 +108,10 @@ impl<'p> Checker<'p> {
         if self.flags(constraint) & tf::ANY_OR_UNKNOWN != 0 || constraint == base_type || self.flags(base_type) & tf::ANY != 0 {
             return base_type;
         }
+        self.get_or_create_substitution_type(base_type, constraint)
+    }
+
+    fn get_or_create_substitution_type(&mut self, base_type: TypeId, constraint: TypeId) -> TypeId {
         if let Some(&t) = self.substitution_types.get(&(base_type, constraint)) {
             return t;
         }
@@ -115,6 +119,35 @@ impl<'p> Checker<'p> {
         self.ty_mut(t).data = TypeData::Substitution { base_type, constraint };
         self.substitution_types.insert((base_type, constraint), t);
         t
+    }
+
+    pub(crate) fn get_no_infer_type(&mut self, t: TypeId) -> TypeId {
+        if self.is_no_infer_target_type(t) {
+            let unknown = self.intrinsics.unknown;
+            self.get_or_create_substitution_type(t, unknown)
+        } else {
+            t
+        }
+    }
+
+    fn is_no_infer_target_type(&mut self, t: TypeId) -> bool {
+        let flags = self.flags(t);
+        if flags & tf::UNION_OR_INTERSECTION != 0 {
+            return self.types_of(t).iter().any(|&part| self.is_no_infer_target_type(part));
+        }
+        if let TypeData::Substitution { base_type, .. } = self.ty(t).data {
+            return !self.is_no_infer_type(t) && self.is_no_infer_target_type(base_type);
+        }
+        flags & tf::OBJECT != 0 && !self.is_empty_anonymous_object_type(t)
+            || flags & (tf::INSTANTIABLE & !tf::SUBSTITUTION) != 0 && !self.is_pattern_literal_type(t)
+    }
+
+    /// The type itself, without a `NoInfer` around it.
+    pub(crate) fn no_infer_base_type(&mut self, t: TypeId) -> TypeId {
+        match self.ty(t).data {
+            TypeData::Substitution { base_type, constraint } if self.flags(constraint) & tf::UNKNOWN != 0 => base_type,
+            _ => t,
+        }
     }
 
     fn get_conditional_flow_type_of_type(&mut self, t: TypeId, node: Node) -> TypeId {
