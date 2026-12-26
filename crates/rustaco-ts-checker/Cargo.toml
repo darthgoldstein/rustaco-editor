@@ -1,0 +1,10 @@
+[package]
+name = "rustaco-ts-checker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rustaco-ts-syntax = { path = "../rustaco-ts-syntax" }
+rustaco-ts-binder = { path = "../rustaco-ts-binder" }
+indexmap = "2"

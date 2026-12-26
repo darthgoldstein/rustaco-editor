@@ -116,6 +116,27 @@ impl Atoms {
             n => &self.strings[n as usize - 1],
         }
     }
+
+    /// [`Atoms::get`], or `None` for an atom that was never interned.
+    pub fn try_get(&self, atom: Atom) -> Option<&[u16]> {
+        match atom {
+            0 => Some(&[]),
+            n => self.strings.get(n as usize - 1).map(|s| &s[..]),
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.strings.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.strings.is_empty()
+    }
+
+    /// The atom of an interned string.
+    pub fn find(&self, text: &[u16]) -> Option<Atom> {
+        self.ids.get(text).copied()
+    }
 }
 
 #[derive(Clone, Debug)]
