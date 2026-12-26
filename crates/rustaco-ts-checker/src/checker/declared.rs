@@ -740,7 +740,7 @@ impl<'p> Checker<'p> {
         }
     }
 
-    fn add_inherited_members(&mut self, table: TableId, base_symbols: &[SymbolId]) {
+    pub(crate) fn add_inherited_members(&mut self, table: TableId, base_symbols: &[SymbolId]) {
         for &base in base_symbols {
             if self.is_static_private_identifier_property(base) {
                 continue;
@@ -859,7 +859,7 @@ impl<'p> Checker<'p> {
         self.set_structured_type_members(t, members, call_signatures.into(), construct_signatures.into(), index_infos.into());
     }
 
-    fn table_of_symbols(&mut self, symbols: &[SymbolId]) -> TableId {
+    pub(crate) fn table_of_symbols(&mut self, symbols: &[SymbolId]) -> TableId {
         let table = self.create_symbol_table();
         for &symbol in symbols {
             let name = self.symbol(symbol).name;

@@ -15,6 +15,7 @@ mod flow_types;
 mod grammar;
 mod names;
 mod instantiate;
+mod members;
 mod late;
 mod nodes;
 mod properties;
@@ -196,6 +197,7 @@ pub(crate) struct NodeLinks {
     pub enum_member_value: Option<LiteralValue>,
     pub is_visible: Option<bool>,
     pub has_reported_statement_in_ambient_context: bool,
+    pub skip_direct_inference: bool,
 }
 
 impl<'p> Checker<'p> {

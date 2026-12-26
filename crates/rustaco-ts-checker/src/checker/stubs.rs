@@ -46,7 +46,6 @@ stubs! {
     get_intersection_type_ex(&[TypeId], u32, SymbolId, Option<List<TypeId>>) -> TypeId;
     type_to_string(TypeId) -> Vec<u16>;
     type_to_string_ex(TypeId, Node, u32) -> Vec<u16>;
-    resolve_entity_name(Node, u32, bool, bool, Node) -> SymbolId;
     get_type_for_declaration_from_js_doc_comment(Node) -> Option<TypeId>;
     get_substitution_type(TypeId, TypeId) -> TypeId;
     get_string_mapping_type(SymbolId, TypeId) -> TypeId;
@@ -56,12 +55,8 @@ stubs! {
     apply_fixing_mapper(u32, TypeId, bool) -> TypeId;
     resolve_union_type_members(TypeId);
     resolve_intersection_type_members(TypeId);
-    resolve_anonymous_type_members(TypeId);
     remove_missing_type(TypeId, bool) -> TypeId;
-    is_no_infer_type(TypeId) -> bool;
     is_global_symbol_constructor(Node) -> bool;
-    is_context_sensitive(Node) -> bool;
-    is_context_sensitive_function_or_object_literal_method(Node) -> bool;
     get_type_from_template_type_node(Node) -> TypeId;
     get_type_from_mapped_type_node(Node) -> TypeId;
     get_type_from_infer_type_node(Node) -> TypeId;
@@ -72,7 +67,6 @@ stubs! {
     get_instantiated_constructors_for_type_arguments(TypeId, &[Node], Node) -> Vec<SignatureId>;
     get_infer_type_parameters(Node) -> Vec<TypeId>;
     get_indexed_access_type_ex(TypeId, TypeId, u32, Node, SymbolId, Option<List<TypeId>>) -> TypeId;
-    get_index_infos_of_symbol(SymbolId) -> List<IndexInfoId>;
     get_global_es_symbol_type() -> TypeId;
     get_global_big_int_type() -> TypeId;
     get_conditional_type_instantiation(TypeId, MapperId, bool, SymbolId, Option<List<TypeId>>) -> TypeId;
@@ -171,7 +165,6 @@ stubs! {
     get_type_from_binding_pattern(Node, bool, bool) -> TypeId;
     get_type_of_property_in_base_class(SymbolId) -> Option<TypeId>;
     get_write_type_of_symbol(SymbolId) -> TypeId;
-    has_skip_direct_inference_flag(Node) -> bool;
     instantiate_contextual_generic_function(Node, TypeId, u32) -> TypeId;
     is_const_context(Node) -> bool;
     is_js_doc_optional_parameter(Node) -> bool;
