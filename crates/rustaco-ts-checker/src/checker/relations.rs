@@ -4347,7 +4347,7 @@ impl<'p> Checker<'p> {
             return self.elaborate_tuple_elements(node, source, target, relation, chain, output);
         }
         self.push_contextual_type(node, target, false);
-        let tupleized = self.check_array_literal(node, crate::generated::flags::check_mode::CONTEXTUAL);
+        let tupleized = self.check_array_literal(node, crate::generated::flags::check_mode::CONTEXTUAL, true);
         self.pop_contextual_type();
         if self.is_tuple_like_type(tupleized) {
             return self.elaborate_tuple_elements(node, tupleized, target, relation, chain, output);

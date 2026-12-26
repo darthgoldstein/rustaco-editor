@@ -72,11 +72,8 @@ stubs! {
     get_conditional_type_instantiation(TypeId, MapperId, bool, SymbolId, Option<List<TypeId>>) -> TypeId;
     get_builtin_iterator_return_type() -> TypeId;
     get_base_type_variable_of_class(SymbolId) -> TypeId;
-    check_property_assignment(Node, u32) -> TypeId;
-    check_object_literal_method(Node, u32) -> TypeId;
     check_jsx_attribute(Node, u32) -> TypeId;
     check_expression_with_type_arguments(Node) -> TypeId;
-    check_expression_for_mutable_location(Node, u32, bool) -> TypeId;
     add_optional_type_marker(TypeId) -> TypeId;
     resolve_untyped_call(Node);
     check_with_statement(Node);
@@ -113,22 +110,17 @@ stubs! {
     check_unused_identifiers(u32);
     get_resolved_signature(Node) -> SignatureId;
     check_right_hand_side_of_for_of(Node) -> TypeId;
-    get_regular_type_of_object_literal(TypeId) -> TypeId;
     is_type_strict_subtype_related(TypeId, TypeId) -> bool;
     get_global_record_symbol() -> SymbolId;
     is_function_type(TypeId) -> bool;
     get_widened_type_of_object_literal(TypeId, Option<u32>) -> TypeId;
     create_widening_context(Vec<TypeId>) -> u32;
     should_report_errors_from_widening_with_contextual_signature(Node, u32) -> bool;
-    get_contextual_this_parameter_type(Node) -> Option<TypeId>;
-    get_contextually_typed_parameter_type(Node) -> Option<TypeId>;
-    check_array_literal(Node, u32) -> TypeId;
     check_assertion(Node, u32) -> TypeId;
     check_await_expression(Node) -> TypeId;
     check_binary_expression(Node, u32) -> TypeId;
     check_call_expression(Node, u32) -> TypeId;
     check_class_expression(Node) -> TypeId;
-    check_expression_with_contextual_type(Node, TypeId, u32) -> TypeId;
     check_function_expression_or_object_literal_method(Node, u32) -> TypeId;
     check_grammar_regular_expression_literal(Node);
     check_import_call_expression(Node) -> TypeId;
@@ -140,7 +132,6 @@ stubs! {
     check_jsx_self_closing_element(Node) -> TypeId;
     check_meta_property(Node) -> TypeId;
     check_non_null_chain(Node) -> TypeId;
-    check_object_literal(Node, u32) -> TypeId;
     check_private_identifier_expression(Node) -> TypeId;
     check_property_access_chain(Node, u32) -> TypeId;
     check_property_accessibility(Node, bool, bool, TypeId, SymbolId) -> bool;
@@ -154,7 +145,6 @@ stubs! {
     check_yield_expression(Node) -> TypeId;
     evaluate_string(Node) -> Option<Vec<u16>>;
     get_awaited_type(TypeId) -> TypeId;
-    get_contextual_type(Node, u32) -> Option<TypeId>;
     get_extract_string_type(TypeId) -> TypeId;
     get_flow_type_in_constructor(SymbolId, Node) -> TypeId;
     get_flow_type_in_static_blocks(SymbolId, Node) -> TypeId;
@@ -166,7 +156,6 @@ stubs! {
     get_type_of_property_in_base_class(SymbolId) -> Option<TypeId>;
     get_write_type_of_symbol(SymbolId) -> TypeId;
     instantiate_contextual_generic_function(Node, TypeId, u32) -> TypeId;
-    is_const_context(Node) -> bool;
     is_js_doc_optional_parameter(Node) -> bool;
     is_js_doc_optional_property_like_tag(Node) -> bool;
     is_js_literal_type(TypeId) -> bool;
@@ -176,8 +165,6 @@ stubs! {
     is_this_property_access_in_constructor(Node, SymbolId) -> bool;
     is_this_type_parameter(TypeId) -> bool;
     mark_property_as_referenced(SymbolId, Node, Node, Option<SymbolId>);
-    pop_contextual_type();
-    push_contextual_type(Node, TypeId, bool);
     report_nonexistent_property(Node, TypeId);
     no_infer_base_type(TypeId) -> TypeId;
     has_contextual_type_with_no_generic_types(Node, u32) -> bool;
@@ -185,4 +172,10 @@ stubs! {
     get_explicit_this_type(Node) -> Option<TypeId>;
     check_super_expression(Node) -> TypeId;
     compute_exhaustive_switch_statement(Node) -> bool;
+}
+
+stubs! {
+    get_iterated_type_or_element_type(u32, TypeId, TypeId, Node, bool) -> Option<TypeId>;
+    check_iterated_type_or_element_type(u32, TypeId, TypeId, Node) -> TypeId;
+    compare_signatures_identical_partial(SignatureId, SignatureId) -> bool;
 }

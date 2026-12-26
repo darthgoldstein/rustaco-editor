@@ -31,7 +31,7 @@ impl<'p> Checker<'p> {
         t
     }
 
-    fn instantiate_type_with_single_generic_call_signature(&mut self, node: Node, t: TypeId, mode: u32) -> TypeId {
+    pub(crate) fn instantiate_type_with_single_generic_call_signature(&mut self, node: Node, t: TypeId, mode: u32) -> TypeId {
         if mode & (cm::INFERENTIAL | cm::SKIP_GENERIC_FUNCTIONS) != 0 && self.kind(node) != k::QUALIFIED_NAME {
             return self.instantiate_contextual_generic_function(node, t, mode);
         }
@@ -199,7 +199,7 @@ impl<'p> Checker<'p> {
             k::FALSE_KEYWORD => self.intrinsics.false_,
             k::TEMPLATE_EXPRESSION => self.check_template_expression(node),
             k::REGULAR_EXPRESSION_LITERAL => self.check_regular_expression_literal(node),
-            k::ARRAY_LITERAL_EXPRESSION => self.check_array_literal(node, mode),
+            k::ARRAY_LITERAL_EXPRESSION => self.check_array_literal(node, mode, false),
             k::OBJECT_LITERAL_EXPRESSION => self.check_object_literal(node, mode),
             k::PROPERTY_ACCESS_EXPRESSION => self.check_property_access_expression(node, mode, false),
             k::QUALIFIED_NAME => self.check_qualified_name(node, mode),
@@ -269,7 +269,7 @@ impl<'p> Checker<'p> {
         self.get_big_int_literal_type(negative, atom)
     }
 
-    fn check_grammar_numeric_literal(&mut self, node: Node) {
+    pub(crate) fn check_grammar_numeric_literal(&mut self, node: Node) {
         let source = u::source_text_of_node(self.tree(node), self.source(node), node.id);
         let fractional = source.contains(&u16::from(b'.'));
         let scientific = self.tree(node).node(node.id).aux & 16 != 0;

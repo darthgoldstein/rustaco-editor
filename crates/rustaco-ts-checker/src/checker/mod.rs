@@ -6,6 +6,7 @@ pub mod data;
 mod check;
 mod check_decls;
 mod constraints;
+mod contextual;
 mod declaration_order;
 mod declared;
 mod expressions;
@@ -17,6 +18,7 @@ mod names;
 mod instantiate;
 mod members;
 mod late;
+mod literals;
 mod nodes;
 mod properties;
 mod resolve;
@@ -166,6 +168,13 @@ pub struct Checker<'p> {
 
     pub(crate) flow: flow::FlowState,
     pub(crate) tuple_types: HashMap<String, TypeId>,
+    /// The contextual types pushed while checking, with whether each was only a cache.
+    pub(crate) contextual_types: Vec<(Node, Option<TypeId>, bool)>,
+    pub(crate) discriminated_contextual_types: HashMap<(Node, TypeId), TypeId>,
+    /// The destructuring patterns types were made from (`type.pattern`).
+    pub(crate) binding_pattern_types: HashMap<TypeId, Node>,
+    pub(crate) array_literal_types: HashMap<TypeId, TypeId>,
+    pub(crate) regular_object_literal_types: HashMap<TypeId, TypeId>,
     /// The results of each relation, by the key of the pair.
     pub(crate) relation_caches: [HashMap<String, u32>; 5],
     /// The types made with marker type arguments to measure variances.
@@ -267,6 +276,11 @@ impl<'p> Checker<'p> {
             global_this_type: 0,
             deferred_globals: HashMap::new(),
             flow: Default::default(),
+            contextual_types: Vec::new(),
+            discriminated_contextual_types: HashMap::new(),
+            binding_pattern_types: HashMap::new(),
+            array_literal_types: HashMap::new(),
+            regular_object_literal_types: HashMap::new(),
             tuple_types: HashMap::new(),
             relation_caches: Default::default(),
             marker_types: Default::default(),

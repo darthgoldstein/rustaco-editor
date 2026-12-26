@@ -1466,7 +1466,7 @@ impl<'p> Checker<'p> {
         false
     }
 
-    fn check_grammar_method(&mut self, node: Node) -> bool {
+    pub(crate) fn check_grammar_method(&mut self, node: Node) -> bool {
         if self.check_grammar_function_like_declaration(node) {
             return true;
         }
