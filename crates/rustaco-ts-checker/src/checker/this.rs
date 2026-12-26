@@ -67,21 +67,25 @@ impl<'p> Checker<'p> {
         t.unwrap_or(self.intrinsics.any)
     }
 
+    pub(crate) fn check_super_access_after_super_call(&mut self, node: Node, container: Node) {
+        self.check_before_super(node, container, d::super_must_be_called_before_accessing_a_property_of_super_in_the_constructor_of_a_derived_class);
+    }
+
     fn check_this_before_super(&mut self, node: Node, container: Node) {
+        self.check_before_super(node, container, d::super_must_be_called_before_accessing_this_in_the_constructor_of_a_derived_class);
+    }
+
+    fn check_before_super(&mut self, node: Node, container: Node, message: rustaco_ts_syntax::diagnostic::Message) {
         let class = self.parent(container);
         if self.get_effective_base_type_node(class).is_some() && !self.class_declaration_extends_null(class) {
             let flow = self.bound(node).node(node.id).flow_node;
             if flow != 0 && !self.is_post_super_flow_node(node.file, flow) {
-                self.error(
-                    node,
-                    d::super_must_be_called_before_accessing_this_in_the_constructor_of_a_derived_class,
-                    &[],
-                );
+                self.error(node, message, &[]);
             }
         }
     }
 
-    fn class_declaration_extends_null(&mut self, class: Node) -> bool {
+    pub(crate) fn class_declaration_extends_null(&mut self, class: Node) -> bool {
         let symbol = self.get_symbol_of_declaration(class);
         let instance = self.get_declared_type_of_symbol(symbol);
         self.get_base_constructor_type_of_class(instance) == self.intrinsics.null_widening

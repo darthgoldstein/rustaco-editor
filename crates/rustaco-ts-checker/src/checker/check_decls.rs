@@ -1640,7 +1640,7 @@ impl<'p> Checker<'p> {
         self.check_type_reference_or_import(node);
     }
 
-    fn check_type_reference_or_import(&mut self, node: Node) {
+    pub(crate) fn check_type_reference_or_import(&mut self, node: Node) {
         let t = self.get_type_from_type_node(node);
         if self.is_error_type(t) || !self.has_list(node, F::TypeArguments) {
             return;

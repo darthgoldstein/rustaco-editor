@@ -824,7 +824,7 @@ impl<'p> Checker<'p> {
         self.node_links(expression).resolved_symbol.unwrap_or(0)
     }
 
-    fn resolve_es_module_symbol(&mut self, module: SymbolId, referencing: Node, dont_resolve_alias: bool, suppress: bool) -> SymbolId {
+    pub(crate) fn resolve_es_module_symbol(&mut self, module: SymbolId, referencing: Node, dont_resolve_alias: bool, suppress: bool) -> SymbolId {
         let symbol = self.resolve_external_module_symbol(module, dont_resolve_alias);
         if !dont_resolve_alias && symbol != 0 {
             if !suppress

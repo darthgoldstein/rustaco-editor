@@ -1327,13 +1327,14 @@ impl<'p> Checker<'p> {
         let name = self.atoms.get(self.symbol(symbol).name).to_vec();
         let file = self.get_declaration_of_kind(symbol, k::SOURCE_FILE);
         let quoted_name = name.len() > 1 && name.first() == Some(&34) && name.last() == Some(&34);
-        if file.is_some() {
-            if !self.is_external_or_common_js_module(file.file) {
-                return None;
-            }
-            return Some(utf16(&self.program.files[file.file as usize].file_name));
+        if file.is_some() && !self.is_external_or_common_js_module(file.file) {
+            return None;
         }
-        quoted_name.then(|| name[1..name.len() - 1].to_vec())
+        // Without a file to write it from, TypeScript takes the quoted name of the module.
+        if quoted_name {
+            return Some(name[1..name.len() - 1].to_vec());
+        }
+        file.is_some().then(|| utf16(&self.program.files[file.file as usize].file_name))
     }
 
     /// The name of a symbol with the namespaces and modules around it.

@@ -1519,7 +1519,7 @@ impl<'p> Checker<'p> {
         self.get_instantiation_expression_type(expression_type, node)
     }
 
-    fn get_instantiation_expression_type(&mut self, expression_type: TypeId, node: Node) -> TypeId {
+    pub(crate) fn get_instantiation_expression_type(&mut self, expression_type: TypeId, node: Node) -> TypeId {
         let arguments = self.elements(node, F::TypeArguments);
         if expression_type == self.intrinsics.silent_never || self.is_error_type(expression_type) || arguments.is_empty() {
             return expression_type;

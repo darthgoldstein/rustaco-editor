@@ -30,18 +30,15 @@ stubs! {
     check_jsx_attribute(Node, u32) -> TypeId;
     check_jsx_self_closing_element_deferred(Node);
     check_jsx_element_deferred(Node);
-    check_import_type(Node);
     resolve_js_doc_member_name(Node);
     check_unused_identifiers(u32);
     get_global_record_symbol() -> SymbolId;
     is_function_type(TypeId) -> bool;
-    check_import_call_expression(Node) -> TypeId;
     check_jsx_attributes(Node, u32) -> TypeId;
     check_jsx_element(Node) -> TypeId;
     check_jsx_expression(Node, u32) -> TypeId;
     check_jsx_fragment(Node) -> TypeId;
     check_jsx_self_closing_element(Node) -> TypeId;
-    check_meta_property(Node) -> TypeId;
     check_synthetic_expression(Node) -> TypeId;
     get_flow_type_in_constructor(SymbolId, Node) -> TypeId;
     get_flow_type_in_static_blocks(SymbolId, Node) -> TypeId;
@@ -51,7 +48,6 @@ stubs! {
     is_js_doc_optional_property_like_tag(Node) -> bool;
     no_infer_base_type(TypeId) -> TypeId;
     get_symbol_has_instance_method_of_object_type(TypeId) -> Option<TypeId>;
-    check_super_expression(Node) -> TypeId;
 }
 
 stubs! {

@@ -90,7 +90,7 @@ impl<'p> Checker<'p> {
             k::CONDITIONAL_TYPE => self.get_type_from_conditional_type_node(node),
             k::INFER_TYPE => self.get_type_from_infer_type_node(node),
             k::TEMPLATE_LITERAL_TYPE => self.get_type_from_template_type_node(node),
-            k::IMPORT_TYPE => self.unported("import type"),
+            k::IMPORT_TYPE => self.get_type_from_import_type_node(node),
             k::IDENTIFIER | k::QUALIFIED_NAME | k::PROPERTY_ACCESS_EXPRESSION => {
                 let symbol = self.resolve_entity_name(node, sf::TYPE, true, false, Node::NONE);
                 if symbol != 0 {
@@ -316,7 +316,7 @@ impl<'p> Checker<'p> {
         self.unknown_symbol
     }
 
-    fn get_type_reference_type(&mut self, node: Node, symbol: SymbolId) -> TypeId {
+    pub(crate) fn get_type_reference_type(&mut self, node: Node, symbol: SymbolId) -> TypeId {
         if symbol == self.unknown_symbol {
             return self.intrinsics.error;
         }

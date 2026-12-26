@@ -871,7 +871,7 @@ impl<'p> Checker<'p> {
         let symbol = self.ty(t).symbol;
         let flags = self.object_flags(t);
         symbol != 0
-            && self.symbol(symbol).flags & (sf::TYPE_LITERAL | sf::ENUM | sf::VALUE_MODULE) != 0
+            && self.symbol(symbol).flags & (sf::OBJECT_LITERAL | sf::TYPE_LITERAL | sf::ENUM | sf::VALUE_MODULE) != 0
             && self.symbol(symbol).flags & sf::CLASS == 0
             && !self.type_has_call_or_construct_signatures(t)
             || flags & of::OBJECT_REST_TYPE != 0

@@ -282,7 +282,12 @@ impl<'p> Checker<'p> {
 
     fn get_contextual_type_for_argument(&mut self, call: Node, argument: Node) -> Option<TypeId> {
         if self.kind(call) == k::CALL_EXPRESSION && self.kind(self.expression(call)) == k::IMPORT_KEYWORD {
-            self.unported("contextual types of import() arguments");
+            let index = self.elements(call, F::Arguments).iter().position(|&a| a == argument)?;
+            return Some(match index {
+                0 => self.intrinsics.string,
+                1 => self.get_global_type("ImportCallOptions", 0, false),
+                _ => self.intrinsics.any,
+            });
         }
         let index = self.effective_argument_index(call, argument)?;
         // While the call is being resolved its arguments have the resolving signature.
