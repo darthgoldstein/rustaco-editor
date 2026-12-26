@@ -1427,9 +1427,9 @@ divergences.
     completions would diverge — a different implementation, not the
     same behaviour) and the TypeScript 7 WASM build for now (~51MB
     `tsc.wasm`, experimental API, and a different TypeScript version
-    than Monaco 0.58 pins, so outputs would drift; Monaco itself keeps
-    the JavaScript TypeScript 6 client-side until the WASM package
-    leaves experimental). Desk-spike size estimate (2026-12-25, no
+    than Monaco 0.58 pins, so outputs would drift; the pinned worker is
+    the JavaScript TypeScript 5.9.3, and that is the version this port
+    matches). Desk-spike size estimate (2026-12-25, no
     build): Rustaco's ~104k lines of Rust compile to 6.18MB of WASM
     (~59 bytes/line); the TypeScript compiler is ~300k lines, so a
     naive port is ~17MB and the language-service subset Monaco needs
@@ -1460,6 +1460,48 @@ divergences.
     sequential per file; parallel across files on load. (Native tsgo
     parallelizes its checker, but Go's WASM target is single-threaded,
     so this is an advantage a Rust port can have in the browser.)
+    Slice 1, parser and binder (2026-12-26), done and not yet wired
+    into the worker. `crates/rustaco-ts-syntax` ports the scanner,
+    parser, JSDoc parser and pragmas; `tests/conformance/ts-parse-run.cjs`
+    compares every node, node array and parse diagnostic with the pinned
+    compiler: 7,678 of 7,678 cases (lib files, Monaco's sources, the
+    pinned compiler's own 9MB, snippets and seeded mutations; 1 more
+    where TypeScript itself throws), and 6 further seeds of 40,000
+    mutations each. `crates/rustaco-ts-binder` ports the binder;
+    `ts-bind-run.cjs` compares every node's symbol, locals and flow
+    node, every symbol table, the whole flow graph, the node flags the
+    binder writes and every bind diagnostic, under six sets of compiler
+    options: 9,165 of 9,165 cases (1 more where TypeScript throws), and
+    6 further seeds of 30,000 mutations.
+    One deliberate difference, for the owner to rule on: TypeScript
+    5.9.3 never returns from a JSDoc tag name that ends with `-` where
+    its comment ends (`/** @ts-*/`), because `scanJsDocToken` tests
+    `pos < end && isIdentifierPart(char) || char === '-'`. The port
+    stops at the comment's end; the two oracle runs leave such inputs
+    out and count them.
+    Gaps: the regular-expression body validator
+    (`reScanSlashToken(reportErrors)`) is called by the checker and is
+    not ported; JSON parsing (`parseJsonText`) is not ported, as the
+    worker never gives a file the JSON script kind; JSDoc parsing modes
+    other than `ParseAll` are not ported, as the worker uses only that;
+    a private name's symbol carries the file's symbol index where
+    TypeScript has its global symbol id; parser and binder recurse as
+    deeply as the source nests, so the worker's WASM stack must be sized
+    for it when they are wired in. No incremental parser is needed: the
+    worker's `getChangeRange` returns undefined, so TypeScript reparses
+    whole files.
+    What is left is larger than the file list above suggests, because
+    the worker also calls emit (`getEmitOutput`, so the transforms and
+    the printer), the three formatting methods, `getCodeFixesAtPosition`
+    and inlay hints. In the pinned file's JavaScript that is roughly
+    47,000 lines of checker, 34,000 of transforms and printer, 6,000 of
+    program and 48,000 of language service (12,000 of them code fixes).
+    Measured pace: scanner and parser (about 13,000 lines) green in
+    about 30 minutes; binder and the helpers it needs (about 4,600
+    lines) in about 53 minutes. At the binder's rate the remaining
+    135,000 lines are about 27 hours of agent time; the checker is far
+    more interdependent than the binder, so 30 to 50 hours is the
+    working estimate, and it is an extrapolation, not a measurement.
 
 ## 8. Timeline
 
@@ -1832,3 +1874,24 @@ and IconPath stay accepted-not-rendered. Conformance for the slice:
 mouse 13/13, api 203/203, view 14/14 (pixel-exact 11/11), input
 19/19, contrib2 15/15; the full suite rerun for the milestone 10
 gate and the pure-platform decision remain open.
+
+Milestone 10 gate (2026-12-26): every conformance suite run one at a
+time passes: api 203/203 and api-full 50/50, run 392/392, action
+1,881/1,881, codeaction 34/34, contrib2 15/15, cursor 705/705, diff
+28/28, enter 332/332, find 36/36, folding 25/25, format 61/61, goto
+31/31, hints 21/21, hover 35/35, input 19/19, mouse 13/13,
+quickaccess 29/29, rename 43/43, suggest 47/47, type 1,264/1,264,
+view 14/14 (pixel-exact 11/11), workers 67/67 and the rest.
+The browser was Chromium 153 from `@sparticuz/chromium`, because the
+run's network blocked Playwright's download. That browser and its
+fonts showed three differences the earlier runs had not: the message
+box was 2px taller (a hardcoded 22px line height, where Monaco's is
+`normal`), the hover sat a fraction of a pixel left (Monaco rounds a
+content widget's horizontal position), both fixed; and contrib2's
+middle-click case pasted the other editor's selection, a fault of the
+suite, which now gives both editors the same X primary selection.
+The view benchmark was rerun on this build (`tests/bench/RESULTS.md`,
+50,000 lines, 5 repetitions, a different machine from the milestone 9
+run): initial render 361ms against Monaco's 119ms, keystroke
+main-thread time (median) 67ms against 8.9ms, scroll frames over 33ms
+3 against 0. The performance gap stays open.
