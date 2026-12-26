@@ -5,6 +5,7 @@
 pub mod data;
 mod access;
 mod binary;
+mod calls;
 mod check;
 mod check_decls;
 mod classes;
@@ -15,6 +16,7 @@ mod declared;
 mod expressions;
 mod flow;
 mod index_types;
+mod inference;
 mod intersections;
 mod flow_refs;
 mod flow_types;
@@ -138,7 +140,12 @@ pub struct Checker<'p> {
     pub(crate) union_of_union_types: HashMap<String, TypeId>,
     pub(crate) intersection_types: HashMap<String, TypeId>,
     pub(crate) subtype_reductions: HashMap<String, Vec<TypeId>>,
+    pub(crate) inference_contexts: Vec<inference::InferenceContext>,
+    pub(crate) inference_context_stack: Vec<(Node, u32)>,
     pub(crate) unknown_signature: SignatureId,
+    pub(crate) any_signature: SignatureId,
+    pub(crate) resolving_signature: SignatureId,
+    pub(crate) silent_never_signature: SignatureId,
 
     pub(crate) node_links: HashMap<Node, NodeLinks>,
     pub(crate) resolution_targets: Vec<(symbol_types::Target, symbol_types::Resolving)>,
@@ -257,7 +264,13 @@ impl<'p> Checker<'p> {
             union_of_union_types: HashMap::new(),
             intersection_types: HashMap::new(),
             subtype_reductions: HashMap::new(),
+            // Context 0 stands for none.
+            inference_contexts: vec![inference::InferenceContext::none()],
+            inference_context_stack: Vec::new(),
             unknown_signature: 0,
+            any_signature: 0,
+            resolving_signature: 0,
+            silent_never_signature: 0,
             node_links: HashMap::new(),
             resolution_targets: Vec::new(),
             resolution_results: Vec::new(),
@@ -464,6 +477,13 @@ impl<'p> Checker<'p> {
         let error = self.intrinsics.error;
         self.unknown_signature =
             self.create_signature(Signature { resolved_return_type: Some(error), ..Default::default() });
+        let any = self.intrinsics.any;
+        self.any_signature = self.create_signature(Signature { resolved_return_type: Some(any), ..Default::default() });
+        self.resolving_signature =
+            self.create_signature(Signature { resolved_return_type: Some(any), ..Default::default() });
+        let silent = self.intrinsics.silent_never;
+        self.silent_never_signature =
+            self.create_signature(Signature { resolved_return_type: Some(silent), ..Default::default() });
         let undefined = self.undefined_symbol;
         self.links_mut(undefined).type_ = Some(self.intrinsics.undefined_widening);
         let arguments = self.arguments_symbol;
@@ -503,7 +523,7 @@ impl<'p> Checker<'p> {
         self.global_this_type = self.get_global_type_or_zero("ThisType", 1);
     }
 
-    fn get_global_symbol(&mut self, name: &str, meaning: u32, report: bool) -> SymbolId {
+    pub(crate) fn get_global_symbol(&mut self, name: &str, meaning: u32, report: bool) -> SymbolId {
         let name = self.atom(name);
         let message = if report {
             Some(if meaning == symbol_flags::VALUE {

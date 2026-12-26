@@ -751,7 +751,7 @@ impl<'p> Checker<'p> {
         }
     }
 
-    fn is_static_private_identifier_property(&self, symbol: SymbolId) -> bool {
+    pub(crate) fn is_static_private_identifier_property(&self, symbol: SymbolId) -> bool {
         let value = self.symbol(symbol).value_declaration;
         value.is_some()
             && self.kind(self.name_of_declaration(value)) == k::PRIVATE_IDENTIFIER

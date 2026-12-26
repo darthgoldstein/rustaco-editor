@@ -176,6 +176,23 @@ impl<'p> Checker<'p> {
         text
     }
 
+    /// `signatureToString` of a call signature, or of a construct signature.
+    pub(crate) fn signature_to_string(&mut self, signature: SignatureId, construct: bool) -> Vec<u16> {
+        let mut builder = Builder {
+            flags: tff::ALLOW_UNIQUE_ES_SYMBOL_TYPE | tff::USE_ALIAS_DEFINED_OUTSIDE_CURRENT_SCOPE,
+            length: 0,
+            truncating: false,
+            visited: HashSet::new(),
+            depth: HashMap::new(),
+        };
+        let shape = if construct { SignatureShape::Construct } else { SignatureShape::Call };
+        let mut text = self.print_signature(signature, shape, &mut builder).text;
+        if text.last() == Some(&u16::from(b';')) {
+            text.pop();
+        }
+        text
+    }
+
     fn truncation_reached(&mut self, builder: &mut Builder) -> bool {
         if !builder.truncating {
             let limit = if builder.flags & flags::NO_TRUNCATION != 0 {

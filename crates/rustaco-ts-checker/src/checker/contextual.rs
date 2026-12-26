@@ -273,8 +273,7 @@ impl<'p> Checker<'p> {
         if self.kind(call) == k::CALL_EXPRESSION && self.kind(self.expression(call)) == k::IMPORT_KEYWORD {
             self.unported("contextual types of import() arguments");
         }
-        let arguments = self.get_effective_call_arguments(call);
-        let index = arguments.iter().position(|&a| a == argument)?;
+        let index = self.effective_argument_index(call, argument)?;
         let signature = self.get_resolved_signature(call);
         let parameters = self.signatures[signature as usize].parameters.clone();
         if parameters.is_empty() {
@@ -287,19 +286,6 @@ impl<'p> Checker<'p> {
             Some(self.get_indexed_access_type(array, number))
         } else {
             Some(self.get_type_at_position(signature, index))
-        }
-    }
-
-    pub(crate) fn get_effective_call_arguments(&mut self, call: Node) -> Vec<Node> {
-        match self.kind(call) {
-            k::CALL_EXPRESSION | k::NEW_EXPRESSION => {
-                let arguments = self.elements(call, F::Arguments);
-                if arguments.iter().any(|&a| self.kind(a) == k::SPREAD_ELEMENT) {
-                    self.unported("effective arguments with spreads");
-                }
-                arguments
-            }
-            _ => self.unported("effective arguments of this call"),
         }
     }
 
@@ -395,7 +381,7 @@ impl<'p> Checker<'p> {
         }
     }
 
-    fn get_contextual_type_for_object_literal_element(&mut self, element: Node, flags: u32) -> Option<TypeId> {
+    pub(crate) fn get_contextual_type_for_object_literal_element(&mut self, element: Node, flags: u32) -> Option<TypeId> {
         let object = self.parent(element);
         if self.kind(element) == k::PROPERTY_ASSIGNMENT {
             if let Some(t) = self.get_contextual_type_for_variable_like_declaration(element, flags) {
@@ -446,7 +432,7 @@ impl<'p> Checker<'p> {
         }
     }
 
-    fn get_contextual_type_for_element_expression(
+    pub(crate) fn get_contextual_type_for_element_expression(
         &mut self,
         t: Option<TypeId>,
         index: isize,
@@ -749,17 +735,48 @@ impl<'p> Checker<'p> {
         result
     }
 
-    fn instantiate_contextual_type(&mut self, contextual: Option<TypeId>, node: Node, _flags: u32) -> Option<TypeId> {
+    fn instantiate_contextual_type(&mut self, contextual: Option<TypeId>, node: Node, flags: u32) -> Option<TypeId> {
         let t = contextual?;
-        if self.maybe_type_of_kind(t, tf::INSTANTIABLE) && self.inference_context_of(node) {
-            self.unported("instantiating a contextual type during inference");
+        if self.maybe_type_of_kind(t, tf::INSTANTIABLE) {
+            let context = self.get_inference_context(node);
+            if context != 0 {
+                if flags & context_flags::SIGNATURE != 0 && self.context_has_inference_candidates_or_default(context) {
+                    let mapper = self.inference_contexts[context as usize].non_fixing_mapper;
+                    return Some(self.instantiate_instantiable_types(t, mapper));
+                }
+                let return_mapper = self.inference_contexts[context as usize].return_mapper;
+                if return_mapper != 0 {
+                    let instantiated = self.instantiate_instantiable_types(t, return_mapper);
+                    let (no, yes) = (self.intrinsics.regular_false, self.intrinsics.regular_true);
+                    if self.flags(instantiated) & tf::UNION != 0 {
+                        let parts = self.types_of(instantiated);
+                        if parts.contains(&no) && parts.contains(&yes) {
+                            return Some(self.filter_type(instantiated, |_, t| t != no && t != yes));
+                        }
+                    }
+                    return Some(instantiated);
+                }
+            }
         }
         Some(t)
     }
 
-    /// Whether a type argument inference covering `node` is under way.
-    pub(crate) fn inference_context_of(&self, _node: Node) -> bool {
-        false
+    fn instantiate_instantiable_types(&mut self, t: TypeId, mapper: MapperId) -> TypeId {
+        let flags = self.flags(t);
+        if flags & tf::INSTANTIABLE != 0 {
+            return self.instantiate_type(t, mapper);
+        }
+        if flags & tf::UNION != 0 {
+            let types: Vec<TypeId> =
+                self.types_of(t).into_iter().map(|t| self.instantiate_instantiable_types(t, mapper)).collect();
+            return self.get_union_type_ex(&types, crate::generated::flags::union_reduction::NONE, 0, None, 0);
+        }
+        if flags & tf::INTERSECTION != 0 {
+            let types: Vec<TypeId> =
+                self.types_of(t).into_iter().map(|t| self.instantiate_instantiable_types(t, mapper)).collect();
+            return self.get_intersection_type(&types);
+        }
+        t
     }
 
     pub(crate) fn get_contextual_signature(&mut self, node: Node) -> Option<SignatureId> {
@@ -875,7 +892,7 @@ impl<'p> Checker<'p> {
         }
     }
 
-    fn is_const_type_variable(&mut self, t: TypeId, depth: u32) -> bool {
+    pub(crate) fn is_const_type_variable(&mut self, t: TypeId, depth: u32) -> bool {
         if depth >= 5 {
             return false;
         }
@@ -949,13 +966,30 @@ impl<'p> Checker<'p> {
     }
 
     pub(crate) fn check_expression_with_contextual_type(&mut self, node: Node, contextual: TypeId, mode: u32) -> TypeId {
+        self.check_expression_in_inference(node, contextual, 0, mode)
+    }
+
+    /// `checkExpressionWithContextualType` under the inference of context `context`, if not 0.
+    pub(crate) fn check_expression_in_inference(
+        &mut self,
+        node: Node,
+        contextual: TypeId,
+        context: u32,
+        mode: u32,
+    ) -> TypeId {
         self.push_contextual_type(node, contextual, false);
-        let t = self.check_expression(node, mode | check_mode::CONTEXTUAL);
+        self.push_inference_context(node, context);
+        let inferential = if context != 0 { check_mode::INFERENTIAL } else { 0 };
+        let t = self.check_expression(node, mode | check_mode::CONTEXTUAL | inferential);
+        if context != 0 {
+            self.inference_contexts[context as usize].intra_expression_sites.clear();
+        }
         let literal = self.maybe_type_of_kind(t, tf::LITERAL) && {
             let contextual = self.instantiate_contextual_type(Some(contextual), node, 0);
             self.is_literal_of_contextual_type(t, contextual)
         };
         let result = if literal { self.get_regular_type_of_literal_type(t) } else { t };
+        self.pop_inference_context();
         self.pop_contextual_type();
         result
     }

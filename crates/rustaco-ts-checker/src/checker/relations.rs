@@ -1906,7 +1906,7 @@ impl<'p> Checker<'p> {
         result
     }
 
-    fn is_non_generic_object_type(&mut self, t: TypeId) -> bool {
+    pub(crate) fn is_non_generic_object_type(&mut self, t: TypeId) -> bool {
         self.flags(t) & tf::OBJECT != 0 && !self.is_generic_mapped_type(t)
     }
 

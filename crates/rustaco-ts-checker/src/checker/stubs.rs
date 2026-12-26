@@ -29,9 +29,7 @@ stubs! {
     get_simplified_indexed_access_type(TypeId, bool) -> TypeId;
     get_simplified_conditional_type(TypeId, bool) -> TypeId;
     get_modifiers_type_from_mapped_type(TypeId) -> TypeId;
-    signature_to_string(SignatureId, bool) -> Vec<u16>;
     type_predicate_to_string(&TypePredicate) -> Vec<u16>;
-    instantiate_signature_in_context_of(SignatureId, SignatureId) -> SignatureId;
     create_promise_type(TypeId) -> TypeId;
     get_type_predicate_from_body(Node) -> Option<std::rc::Rc<TypePredicate>>;
     get_widened_type_for_assignment_declaration(SymbolId, TypeId) -> TypeId;
@@ -40,7 +38,6 @@ stubs! {
     get_string_mapping_type(SymbolId, TypeId) -> TypeId;
     get_return_type_from_body(Node, u32) -> TypeId;
     get_no_infer_type(TypeId) -> TypeId;
-    apply_fixing_mapper(u32, TypeId, bool) -> TypeId;
     is_global_symbol_constructor(Node) -> bool;
     get_type_from_template_type_node(Node) -> TypeId;
     get_type_from_mapped_type_node(Node) -> TypeId;
@@ -55,7 +52,6 @@ stubs! {
     check_jsx_attribute(Node, u32) -> TypeId;
     check_expression_with_type_arguments(Node) -> TypeId;
     add_optional_type_marker(TypeId) -> TypeId;
-    resolve_untyped_call(Node);
     check_jsx_self_closing_element_deferred(Node);
     check_jsx_element_deferred(Node);
     check_import_type(Node);
@@ -65,7 +61,6 @@ stubs! {
     check_assertion_deferred(Node);
     resolve_js_doc_member_name(Node);
     check_unused_identifiers(u32);
-    get_resolved_signature(Node) -> SignatureId;
     check_right_hand_side_of_for_of(Node) -> TypeId;
     is_type_strict_subtype_related(TypeId, TypeId) -> bool;
     get_global_record_symbol() -> SymbolId;
@@ -73,7 +68,6 @@ stubs! {
     should_report_errors_from_widening_with_contextual_signature(Node, u32) -> bool;
     check_assertion(Node, u32) -> TypeId;
     check_await_expression(Node) -> TypeId;
-    check_call_expression(Node, u32) -> TypeId;
     check_function_expression_or_object_literal_method(Node, u32) -> TypeId;
     check_grammar_regular_expression_literal(Node);
     check_import_call_expression(Node) -> TypeId;
@@ -98,7 +92,6 @@ stubs! {
     get_flow_type_in_constructor(SymbolId, Node) -> TypeId;
     get_flow_type_in_static_blocks(SymbolId, Node) -> TypeId;
     get_flow_type_of_property(Node, SymbolId) -> TypeId;
-    get_return_type_of_single_non_generic_call_signature(TypeId) -> Option<TypeId>;
     get_return_type_of_single_non_generic_signature_of_call_chain(Node) -> Option<TypeId>;
     get_type_for_binding_element(Node) -> Option<TypeId>;
     get_type_from_binding_pattern(Node, bool, bool) -> TypeId;
