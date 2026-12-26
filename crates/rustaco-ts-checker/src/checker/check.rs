@@ -126,10 +126,17 @@ impl<'p> Checker<'p> {
 
     /// `checker.getDiagnostics(sourceFile)`.
     fn checker_diagnostics(&mut self, file: usize) -> Vec<Diagnostic> {
+        // Global diagnostics belong to the file only if checking it made them.
+        let before: Vec<Diagnostic> = self.diagnostics.iter().filter(|d| d.file.is_none()).cloned().collect();
         self.check_source_file(file as u32);
         let names: Vec<&str> = self.program.files.iter().map(|f| f.file_name.as_str()).collect();
         let own: Vec<Diagnostic> = self.diagnostics.iter().filter(|d| d.file == Some(file)).cloned().collect();
-        let mut result: Vec<Diagnostic> = self.diagnostics.iter().filter(|d| d.file.is_none()).cloned().collect();
+        let mut result: Vec<Diagnostic> = self
+            .diagnostics
+            .iter()
+            .filter(|d| d.file.is_none() && !before.iter().any(|b| b.message.text == d.message.text))
+            .cloned()
+            .collect();
         result = sort_and_deduplicate(result, &names);
         result.extend(sort_and_deduplicate(own, &names));
         result

@@ -15,6 +15,7 @@ pub mod dump;
 mod generated {
     pub mod diagnostics;
     pub mod kind;
+    pub mod regex;
     pub mod schema;
     pub mod unicode;
 }

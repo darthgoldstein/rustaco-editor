@@ -518,3 +518,48 @@ impl<'p> Checker<'p> {
         }
     }
 }
+
+impl Checker<'_> {
+    /// The errors inside a regular expression literal, which the parser only reads past.
+    pub(crate) fn check_grammar_regular_expression_literal(&mut self, node: Node) {
+        let (pos, end, bits) = {
+            let data = self.tree(node).node(node.id);
+            (data.pos as usize, data.end as usize, data.bits)
+        };
+        if self.has_parse_diagnostics(node.file) || bits & rustaco_ts_syntax::ast::bits::UNTERMINATED != 0 {
+            return;
+        }
+        let program = self.program;
+        let source = &program.files[node.file as usize];
+        let jsx_variant = matches!(source.tree.script_kind, 1 | 2 | 4 | 6);
+        let errors = rustaco_ts_syntax::scanner::check_regular_expression_literal(
+            &source.text,
+            source.tree.language_version,
+            jsx_variant,
+            pos,
+            end,
+        );
+        // The last diagnostic added here, and where it is.
+        let mut last: Option<(usize, usize, usize)> = None;
+        for error in errors {
+            let args: Vec<&[u16]> = error.arg.iter().map(Vec::as_slice).collect();
+            let chain = crate::diagnostics::MessageChain::new(error.message, &args);
+            let diagnostic =
+                crate::diagnostics::Diagnostic::new(Some(node.file as usize), error.pos as u32, error.length as u32, chain);
+            match last {
+                Some((index, start, length)) if error.message.category == 3 && error.pos == start && error.length == length => {
+                    // Related information of this kind names its file without holding it.
+                    let mut related = diagnostic;
+                    related.detached = true;
+                    self.diagnostics[index].related.push(related);
+                }
+                Some((_, start, _)) if error.pos == start => {}
+                _ => {
+                    let index = self.diagnostics.len();
+                    self.add_diagnostic(diagnostic);
+                    last = Some((index, error.pos, error.length));
+                }
+            }
+        }
+    }
+}

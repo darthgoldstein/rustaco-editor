@@ -41,6 +41,27 @@ async function main() {
   }
   fs.writeFileSync(path.join(OUT, 'unicode.rs'), out);
 
+  // The Unicode properties regular expression literals are checked against, in the order spelling
+  // suggestions try them.
+  const declaration = (name) => {
+    const match = text.match(new RegExp(`var ${name} = ([\\s\\S]*?);\\r?\\n  (?:var |\\w+\\.)`));
+    if (!match) throw new Error(`no ${name}`);
+    return match[1];
+  };
+  const names = ['nonBinaryUnicodeProperties', 'binaryUnicodeProperties', 'binaryUnicodePropertiesOfStrings', 'valuesOfNonBinaryUnicodeProperties'];
+  const tables = new Function(
+    `${names.map((name) => `const ${name} = ${declaration(name)};`).join('\n')}
+    valuesOfNonBinaryUnicodeProperties.Script_Extensions = valuesOfNonBinaryUnicodeProperties.Script;
+    return { ${names.join(', ')} };`,
+  )();
+  const strings = (name, values) => `pub const ${name}: &[&str] = &[\n${[...values].map((v) => `    "${v}",`).join('\n')}\n];\n`;
+  out = HEAD;
+  out += `pub const NON_BINARY_PROPERTIES: &[(&str, &str)] = &[\n${[...tables.nonBinaryUnicodeProperties].map(([k, v]) => `    ("${k}", "${v}"),`).join('\n')}\n];\n`;
+  out += strings('BINARY_PROPERTIES', tables.binaryUnicodeProperties);
+  out += strings('BINARY_PROPERTIES_OF_STRINGS', tables.binaryUnicodePropertiesOfStrings);
+  for (const [name, values] of Object.entries(tables.valuesOfNonBinaryUnicodeProperties)) out += strings(`${name.toUpperCase()}_VALUES`, values);
+  fs.writeFileSync(path.join(OUT, 'regex.rs'), out);
+
   const schema = childSchema(text);
   const fields = [...new Set([...schema.values()].flat().map((p) => p.replace('L:', '')))];
   out = HEAD + '#![allow(dead_code)]\n\n/// A child property of a node, by the name it has in TypeScript.\n#[derive(Clone, Copy, PartialEq, Eq, Debug)]\npub enum F {\n';

@@ -583,9 +583,16 @@ impl<'p> Checker<'p> {
             }
         }
         let in_return_statement = self.kind(node) == k::RETURN_STATEMENT;
-        if flags & function_flags::ASYNC != 0 {
-            self.unported("checkAwaitedType of a return expression");
-        }
+        let expr_type = if flags & function_flags::ASYNC != 0 {
+            self.check_awaited_type(
+                expr_type,
+                false,
+                node,
+                d::The_return_type_of_an_async_function_must_either_be_a_valid_promise_or_must_not_contain_a_callable_then_member,
+            )
+        } else {
+            expr_type
+        };
         let effective = if expr.is_some() { self.get_effective_check_node(expr) } else { Node::NONE };
         let error_node = if in_return_statement && !in_conditional { node } else { effective };
         self.check_type_assignable_to_and_optionally_elaborate(expr_type, unwrapped_return_type, error_node, effective, None);

@@ -29,6 +29,13 @@ pub const TEMPLATE_LITERAL_LIKE_FLAGS: u32 = 7176;
 // EscapeSequenceScanningFlags
 const STRING: u32 = 1;
 const REPORT_ERRORS: u32 = 2;
+const REGULAR_EXPRESSION: u32 = 4;
+const ANNEX_B: u32 = 8;
+const ANY_UNICODE_MODE: u32 = 16;
+const ATOM_ESCAPE: u32 = 32;
+
+mod regular_expression;
+pub use regular_expression::check_regular_expression_literal;
 
 /// An error the scanner found; the parser turns it into a diagnostic.
 pub struct ScanError {
@@ -661,7 +668,6 @@ impl<'a> Scanner<'a> {
         out
     }
 
-    /// Only the `String` and `ReportErrors` flags occur until the regular expression scanner is ported.
     fn scan_escape_sequence(&mut self, flags: u32) -> Vec<u16> {
         let start = self.pos;
         self.pos += 1;
@@ -671,7 +677,8 @@ impl<'a> Scanner<'a> {
         }
         let ch = self.unit(self.pos);
         self.pos += 1;
-        let report = flags & REPORT_ERRORS != 0;
+        let report = flags & (REPORT_ERRORS | REGULAR_EXPRESSION) != 0;
+        let in_class = flags & REGULAR_EXPRESSION != 0 && flags & ATOM_ESCAPE == 0;
         match ch {
             48..=55 => {
                 if ch == u(b'0') && (self.pos >= self.end || !is_digit(self.unit(self.pos))) {
@@ -687,7 +694,12 @@ impl<'a> Scanner<'a> {
                 if report {
                     let code = parse_int(&self.text[start + 1..self.pos], 8) as u32;
                     let hex = format!("\\x{code:02x}");
-                    self.error_arg(d::Octal_escape_sequences_are_not_allowed_Use_the_syntax_0, start, self.pos - start, &hex);
+                    let message = if in_class && ch != u(b'0') {
+                        d::Octal_escape_sequences_and_backreferences_are_not_allowed_in_a_character_class_If_this_was_intended_as_an_escape_sequence_use_the_syntax_0_instead
+                    } else {
+                        d::Octal_escape_sequences_are_not_allowed_Use_the_syntax_0
+                    };
+                    self.error_arg(message, start, self.pos - start, &hex);
                     return vec![code as u16];
                 }
                 self.raw(start)
@@ -695,13 +707,17 @@ impl<'a> Scanner<'a> {
             56 | 57 => {
                 self.token_flags |= CONTAINS_INVALID_ESCAPE;
                 if report {
-                    let arg = self.raw(start);
-                    self.errors.push(ScanError {
-                        pos: start,
-                        length: self.pos - start,
-                        message: d::Escape_sequence_0_is_not_allowed,
-                        arg: Some(arg),
-                    });
+                    if in_class {
+                        self.error_at(d::Decimal_escape_sequences_and_backreferences_are_not_allowed_in_a_character_class, start, self.pos - start);
+                    } else {
+                        let arg = self.raw(start);
+                        self.errors.push(ScanError {
+                            pos: start,
+                            length: self.pos - start,
+                            message: d::Escape_sequence_0_is_not_allowed,
+                            arg: Some(arg),
+                        });
+                    }
                     return vec![ch as u16];
                 }
                 self.raw(start)
@@ -717,7 +733,14 @@ impl<'a> Scanner<'a> {
             117 => {
                 if self.pos < self.end && self.unit(self.pos) == u(b'{') {
                     self.pos -= 2;
-                    return self.scan_extended_unicode_escape(report);
+                    let result = self.scan_extended_unicode_escape(report);
+                    if flags & (STRING | ANY_UNICODE_MODE) == 0 {
+                        self.token_flags |= CONTAINS_INVALID_ESCAPE;
+                        if report {
+                            self.error_at(d::Unicode_escape_sequences_are_only_available_when_the_Unicode_u_flag_or_the_Unicode_Sets_v_flag_is_set, start, self.pos - start);
+                        }
+                    }
+                    return result;
                 }
                 while self.pos < start + 6 {
                     if !(self.pos < self.end && is_hex_digit(self.unit(self.pos))) {
@@ -731,6 +754,28 @@ impl<'a> Scanner<'a> {
                 }
                 self.token_flags |= UNICODE_ESCAPE;
                 let value = parse_int(&self.text[start + 2..self.pos], 16) as u16;
+                // A surrogate pair written as two escapes is one character in a Unicode expression.
+                if flags & ANY_UNICODE_MODE != 0
+                    && (0xD800..=0xDBFF).contains(&value)
+                    && self.pos + 6 < self.end
+                    && self.unit(self.pos) == u(b'\\')
+                    && self.unit(self.pos + 1) == u(b'u')
+                    && self.unit(self.pos + 2) != u(b'{')
+                {
+                    let next_start = self.pos;
+                    let mut next = self.pos + 2;
+                    while next < next_start + 6 {
+                        if !is_hex_digit(self.unit(next)) {
+                            return vec![value];
+                        }
+                        next += 1;
+                    }
+                    let low = parse_int(&self.text[next_start + 2..next], 16) as u16;
+                    if (0xDC00..=0xDFFF).contains(&low) {
+                        self.pos = next;
+                        return vec![value, low];
+                    }
+                }
                 vec![value]
             }
             120 => {
@@ -753,7 +798,14 @@ impl<'a> Scanner<'a> {
                 }
                 Vec::new()
             }
-            _ => vec![ch as u16],
+            _ => {
+                if flags & ANY_UNICODE_MODE != 0
+                    || flags & REGULAR_EXPRESSION != 0 && flags & ANNEX_B == 0 && is_identifier_part(ch, self.language_version)
+                {
+                    self.error_at(d::This_character_cannot_be_escaped_in_a_regular_expression, self.pos - 2, 2);
+                }
+                vec![ch as u16]
+            }
         }
     }
 

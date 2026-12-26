@@ -653,7 +653,23 @@ impl<'p> Checker<'p> {
     }
 
     fn error_no_module_member_symbol(&mut self, module: SymbolId, target: SymbolId, node: Node, name: Node) {
-        let module_name = self.get_fully_qualified_name(module);
+        // A file's module is named as the importing file writes it.
+        let mut statement = node;
+        while statement.is_some() && self.child(statement, F::ModuleSpecifier).is_none() {
+            statement = self.parent(statement);
+        }
+        let module_name = if statement.is_some()
+            && self.symbol(module).parent == 0
+            && self.get_declaration_of_kind(module, k::SOURCE_FILE).is_some()
+        {
+            let specifier = self.child(statement, F::ModuleSpecifier);
+            let mut quoted = vec![u16::from(b'"')];
+            quoted.extend_from_slice(&self.text_u16(specifier));
+            quoted.push(u16::from(b'"'));
+            quoted
+        } else {
+            self.get_fully_qualified_name(module)
+        };
         let declaration_name = self.declaration_name_to_string(name);
         let suggestion = if self.kind(name) == k::IDENTIFIER && self.symbol(target).flags & sf::MODULE != 0 {
             let exports = self.get_exports_of_symbol(target);

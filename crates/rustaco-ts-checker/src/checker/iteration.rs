@@ -191,6 +191,17 @@ impl<'p> Checker<'p> {
         self.check_iterated_type_or_element_type(use_, input, undefined, expression)
     }
 
+    /// The type of the elements a spread of `node` adds.
+    pub(crate) fn check_spread_expression(&mut self, node: Node, mode: u32) -> TypeId {
+        if self.program.options.emit_script_target() < 2 {
+            self.check_external_emit_helpers(node);
+        }
+        let expression = self.expression(node);
+        let spread = self.check_expression(expression, mode);
+        let undefined = self.intrinsics.undefined;
+        self.check_iterated_type_or_element_type(iu::ALLOWS_SYNC_ITERABLES | iu::SPREAD, spread, undefined, expression)
+    }
+
     pub(crate) fn check_iterated_type_or_element_type(
         &mut self,
         use_: u32,

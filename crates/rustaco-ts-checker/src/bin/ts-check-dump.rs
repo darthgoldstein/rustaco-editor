@@ -140,7 +140,7 @@ fn diagnostic(program: &Program, d: &Diagnostic, out: &mut String) {
         diagnostic(program, related, out);
     }
     out.push_str("],");
-    match d.file {
+    match d.file.filter(|_| !d.detached) {
         Some(f) => json_string(&program.files[f].file_name.encode_utf16().collect::<Vec<_>>(), out),
         None => out.push_str("null"),
     }

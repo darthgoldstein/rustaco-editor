@@ -463,7 +463,7 @@ impl<'p> Checker<'p> {
                     self.check_external_emit_helpers(e);
                 }
                 let expression = self.expression(e);
-                let spread = self.check_expression(expression, mode);
+                let spread = self.check_expression_force_tuple(expression, mode, force_tuple);
                 if self.is_array_like_type(spread) {
                     types.push(spread);
                     flags.push(ef::VARIADIC);

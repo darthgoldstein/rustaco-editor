@@ -20,10 +20,19 @@ use crate::generated::flags::{
 
 impl<'p> Checker<'p> {
     pub(crate) fn check_expression(&mut self, node: Node, mode: u32) -> TypeId {
+        self.check_expression_force_tuple(node, mode, false)
+    }
+
+    /// As `check_expression`; `force_tuple` makes an array literal a tuple.
+    pub(crate) fn check_expression_force_tuple(&mut self, node: Node, mode: u32, force_tuple: bool) -> TypeId {
         let save = self.current_node;
         self.current_node = node;
         self.instantiation_count = 0;
-        let uninstantiated = self.check_expression_worker(node, mode);
+        let uninstantiated = if force_tuple && self.kind(node) == k::ARRAY_LITERAL_EXPRESSION {
+            self.check_array_literal(node, mode, true)
+        } else {
+            self.check_expression_worker(node, mode)
+        };
         let t = self.instantiate_type_with_single_generic_call_signature(node, uninstantiated, mode);
         if self.is_const_enum_object_type(t) {
             self.check_const_enum_access(node, t);

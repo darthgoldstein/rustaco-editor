@@ -41,11 +41,13 @@ pub struct Diagnostic {
     pub related: Vec<Diagnostic>,
     pub reports_unnecessary: bool,
     pub reports_deprecated: bool,
+    /// Related information that has its file's positions without holding the file.
+    pub detached: bool,
 }
 
 impl Diagnostic {
     pub fn new(file: Option<usize>, start: u32, length: u32, message: MessageChain) -> Self {
-        Diagnostic { file, start, length, message, related: Vec::new(), reports_unnecessary: false, reports_deprecated: false }
+        Diagnostic { file, start, length, message, related: Vec::new(), reports_unnecessary: false, reports_deprecated: false, detached: false }
     }
 
     pub fn code(&self) -> u32 {

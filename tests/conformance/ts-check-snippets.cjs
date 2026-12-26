@@ -63,6 +63,12 @@ const snippets = {
   'arguments': 'function f() { arguments.length; }\nconst g = () => arguments;',
   'jsx-none': 'const a = <div />;',
   'satisfies': 'const a = { x: 1 } satisfies { x: string };\nconst b = [1] as const;\nb[0] = 2;',
+  'regex-flags': '/a/gg;\n/a/q;\n/a/uv;\n/a/dgimsuy;\n/a/v;',
+  'regex-groups': '/(?<a>x)(?<a>y)/;\n/(?<a>x)|(?<a>y)/;\n/\\k<b>(?<a>x)/;\n/\\k<ab>(?<abc>x)/;\n/(a)\\2/;\n/\\1/;\n/(?<=a)+b/;\n/(?=a)+b/;\n/(?=a)+b/u;\n/(?<>a)/;\n/(?ii:a)/;\n/(?g:a)/;\n/(?-:a)/;\n/(?i-i:a)/;\n/(?<a>.)\\k/;',
+  'regex-quantifiers': '/a{2,1}/;\n/a{,1}/;\n/a{,}/;\n/a{,}/u;\n/*a/;\n/a**/;\n/a{1/;\n/a{1/u;\n/{/u;\n/a)/;\n/a]/u;\n/(a/;\n/^*/;\n/\\b+/;',
+  'regex-escapes': '/\\q/;\n/\\q/u;\n/\\c1/u;\n/\\c1/;\n/[\\c1]/;\n/\\x4/;\n/\\u12/;\n/\\u{12}/;\n/\\u{12}/u;\n/\\u{110000}/u;\n/[\\1]/;\n/[\\8]/;\n/\\01/;\n/\\q{a}/v;\n/\\ud83d\\ude00/u;\n/\\;/u;',
+  'regex-classes': '/[z-a]/;\n/[a-z]/;\n/[\\d-z]/u;\n/[\\d-z]/;\n/[a/;\n/[[a]/v;\n/[a--b]/v;\n/[a&&b]/v;\n/[a--b&&c]/v;\n/[a&&b--c]/v;\n/[ab--c]/v;\n/[--a]/v;\n/[a&&&b]/v;\n/[a&b]/v;\n/[!!]/v;\n/[(]/v;\n/[^\\q{ab}]/v;\n/[\\q{ab}]/v;\n/[^\\q{a|b}]/v;\n/[z-a]/v;\n/[a-\\d]/v;\n/[\\d-a]/v;\n/[a-z--\\q]/v;\n/[a---]/v;',
+  'regex-properties': '/\\p{L}/u;\n/\\p{Lx}/u;\n/\\p{Letter}/;\n/\\p{Script=Greek}/u;\n/\\p{Scrip=Greek}/u;\n/\\p{sc=Gree}/u;\n/\\p{sc=}/u;\n/\\p{=a}/u;\n/\\p{}/u;\n/\\p{RGI_Emoji}/u;\n/\\p{RGI_Emoji}/v;\n/\\P{RGI_Emoji}/v;\n/\\p/u;\n/\\p{ASCII/u;\n/\\p{Alphabeti}/u;',
 };
 
 module.exports = () =>
