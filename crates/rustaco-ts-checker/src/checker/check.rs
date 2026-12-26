@@ -356,7 +356,7 @@ impl<'p> Checker<'p> {
         false
     }
 
-    fn check_block(&mut self, node: Node) {
+    pub(crate) fn check_block(&mut self, node: Node) {
         if self.kind(node) == k::BLOCK {
             self.check_grammar_statement_in_ambient_context(node);
         }
@@ -380,7 +380,7 @@ impl<'p> Checker<'p> {
         self.check_variable_declaration_list(list);
     }
 
-    fn check_variable_declaration_list(&mut self, node: Node) {
+    pub(crate) fn check_variable_declaration_list(&mut self, node: Node) {
         let block_scope = self.combined_node_flags(node) & 7;
         if (block_scope == 4 || block_scope == 6) && self.program.options.emit_script_target() < 99 {
             self.check_external_emit_helpers(node);
@@ -702,7 +702,7 @@ impl<'p> Checker<'p> {
         false
     }
 
-    fn check_grammar_variable_declaration_list(&mut self, list: Node) -> bool {
+    pub(crate) fn check_grammar_variable_declaration_list(&mut self, list: Node) -> bool {
         let slot = self.tree(list).slot(list.id, F::Declarations);
         let node_list = self.tree(list).list_of(slot);
         let (pos, end, trailing) = (node_list.pos, node_list.end, node_list.has_trailing_comma);

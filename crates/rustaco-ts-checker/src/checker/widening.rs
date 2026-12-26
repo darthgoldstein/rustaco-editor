@@ -7,6 +7,10 @@ use rustaco_ts_syntax::kind as k;
 use rustaco_ts_syntax::schema::F;
 
 use super::data::*;
+use super::data::empty_list;
+use crate::generated::flags::symbol_flags as sf;
+use rustaco_ts_syntax::ast::Atom;
+use std::collections::HashMap;
 use super::Checker;
 use crate::generated::flags::{object_flags as of, type_flags as tf, union_reduction};
 
@@ -283,5 +287,129 @@ impl<'p> Checker<'p> {
 
     pub(crate) fn report_errors_from_widening(&mut self, declaration: Node, t: TypeId) {
         self.report_errors_from_widening_kind(declaration, t, None);
+    }
+}
+
+/// What the sibling object literals of a union have at one path, so that each widens with the
+/// properties of all of them.
+pub struct WideningContext {
+    pub parent: Option<u32>,
+    pub property_name: Option<Atom>,
+    pub siblings: Option<Vec<TypeId>>,
+    pub resolved_properties: Option<Vec<SymbolId>>,
+}
+
+impl<'p> Checker<'p> {
+    pub(crate) fn create_widening_context(&mut self, siblings: Vec<TypeId>) -> u32 {
+        self.push_widening_context(WideningContext { parent: None, property_name: None, siblings: Some(siblings), resolved_properties: None })
+    }
+
+    fn push_widening_context(&mut self, context: WideningContext) -> u32 {
+        self.widening_contexts.push(context);
+        (self.widening_contexts.len() - 1) as u32
+    }
+
+    fn siblings_of_context(&mut self, context: u32) -> Vec<TypeId> {
+        if let Some(siblings) = &self.widening_contexts[context as usize].siblings {
+            return siblings.clone();
+        }
+        let parent = self.widening_contexts[context as usize].parent.expect("a context without siblings has a parent");
+        let name = self.widening_contexts[context as usize].property_name.expect("a child context names a property");
+        let mut siblings = Vec::new();
+        for t in self.siblings_of_context(parent) {
+            if self.is_object_literal_type(t) {
+                let property = self.get_property_of_object_type(t, name);
+                if property != 0 {
+                    let property_type = self.get_type_of_symbol(property);
+                    if self.flags(property_type) & tf::UNION != 0 {
+                        siblings.extend(self.types_of(property_type));
+                    } else {
+                        siblings.push(property_type);
+                    }
+                }
+            }
+        }
+        self.widening_contexts[context as usize].siblings = Some(siblings.clone());
+        siblings
+    }
+
+    fn properties_of_context(&mut self, context: u32) -> Vec<SymbolId> {
+        if let Some(properties) = &self.widening_contexts[context as usize].resolved_properties {
+            return properties.clone();
+        }
+        // In the order the names first appear, with the last symbol of each.
+        let mut order = Vec::new();
+        let mut names = HashMap::new();
+        for t in self.siblings_of_context(context) {
+            if self.is_object_literal_type(t) && self.object_flags(t) & of::CONTAINS_SPREAD == 0 {
+                for &property in self.get_properties_of_type(t).iter() {
+                    let name = self.symbol(property).name;
+                    if names.insert(name, property).is_none() {
+                        order.push(name);
+                    }
+                }
+            }
+        }
+        let properties: Vec<SymbolId> = order.iter().map(|name| names[name]).collect();
+        self.widening_contexts[context as usize].resolved_properties = Some(properties.clone());
+        properties
+    }
+
+    fn get_widened_property(&mut self, property: SymbolId, context: Option<u32>) -> SymbolId {
+        if self.symbol(property).flags & sf::PROPERTY == 0 {
+            return property;
+        }
+        let original = self.get_type_of_symbol(property);
+        let property_context = context.map(|c| {
+            let name = self.symbol(property).name;
+            self.push_widening_context(WideningContext { parent: Some(c), property_name: Some(name), siblings: None, resolved_properties: None })
+        });
+        let widened = self.get_widened_type_with_context(original, property_context);
+        if widened == original {
+            property
+        } else {
+            self.create_symbol_with_type(property, widened)
+        }
+    }
+
+    fn get_undefined_property(&mut self, property: SymbolId) -> SymbolId {
+        let name = self.symbol(property).name;
+        if let Some(&cached) = self.undefined_properties.get(&name) {
+            return cached;
+        }
+        let missing = self.intrinsics.undefined_or_missing;
+        let result = self.create_symbol_with_type(property, missing);
+        self.sym(result).flags |= sf::OPTIONAL;
+        self.undefined_properties.insert(name, result);
+        result
+    }
+
+    pub(crate) fn get_widened_type_of_object_literal(&mut self, t: TypeId, context: Option<u32>) -> TypeId {
+        let members = self.create_symbol_table();
+        for &property in self.get_properties_of_object_type(t).iter() {
+            let name = self.symbol(property).name;
+            let widened = self.get_widened_property(property, context);
+            self.table_set(members, name, widened);
+        }
+        if let Some(context) = context {
+            for property in self.properties_of_context(context) {
+                let name = self.symbol(property).name;
+                if self.table_get(members, name) == 0 {
+                    let undefined = self.get_undefined_property(property);
+                    self.table_set(members, name, undefined);
+                }
+            }
+        }
+        let mut infos = Vec::new();
+        for &info in self.index_infos_of_structured_type(t).iter() {
+            let IndexInfo { key_type, type_, is_readonly, declaration, components } = self.index_infos[info as usize];
+            let widened = self.get_widened_type(type_);
+            infos.push(self.create_index_info(key_type, widened, is_readonly, declaration, components));
+        }
+        let symbol = self.ty(t).symbol;
+        let result = self.create_anonymous_type(symbol, members, empty_list(), empty_list(), infos.into());
+        let inherited = self.object_flags(t) & (of::JS_LITERAL | of::NON_INFERRABLE_TYPE);
+        self.ty_mut(result).object_flags |= inherited;
+        result
     }
 }

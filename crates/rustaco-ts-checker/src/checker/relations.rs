@@ -2937,7 +2937,7 @@ impl<'p> Checker<'p> {
         self.is_readonly_symbol(source) == self.is_readonly_symbol(target)
     }
 
-    fn get_target_symbol(&self, s: SymbolId) -> SymbolId {
+    pub(crate) fn get_target_symbol(&self, s: SymbolId) -> SymbolId {
         if self.get_check_flags(s) & cf::INSTANTIATED != 0 {
             self.links(s).target
         } else {
@@ -4576,4 +4576,11 @@ fn concatenate_chains(head: &mut MessageChain, tail: MessageChain) {
 
 fn is_elided_in_compatibility_pyramid(message: Message) -> bool {
     matches!(message.code, 2202..=2205)
+}
+
+impl<'p> Checker<'p> {
+    /// `checkTypeAssignableTo` with a message chain to report under.
+    pub(crate) fn check_type_assignable_to_with_chain(&mut self, source: TypeId, target: TypeId, error_node: Node, chain: MessageChain) -> bool {
+        self.check_type_related_to(source, target, Relation::Assignable, error_node, None, Some(&chain), None)
+    }
 }

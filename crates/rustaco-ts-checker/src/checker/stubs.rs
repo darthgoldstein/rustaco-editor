@@ -35,7 +35,6 @@ stubs! {
     signature_to_string(SignatureId, bool) -> Vec<u16>;
     type_predicate_to_string(&TypePredicate) -> Vec<u16>;
     instantiate_signature_in_context_of(SignatureId, SignatureId) -> SignatureId;
-    is_partial_mapped_type(TypeId) -> bool;
     get_index_type_ex(TypeId, u32) -> TypeId;
     should_defer_index_type(TypeId, u32) -> bool;
     create_promise_type(TypeId) -> TypeId;
@@ -63,7 +62,6 @@ stubs! {
     get_type_from_conditional_type_node(Node) -> TypeId;
     get_template_literal_type(&[Atom], &[TypeId]) -> TypeId;
     get_symbol_of_expando(Node) -> SymbolId;
-    get_instantiated_constructors_for_type_arguments(TypeId, &[Node], Node) -> Vec<SignatureId>;
     get_infer_type_parameters(Node) -> Vec<TypeId>;
     get_indexed_access_type_ex(TypeId, TypeId, u32, Node, SymbolId, Option<List<TypeId>>) -> TypeId;
     get_global_es_symbol_type() -> TypeId;
@@ -75,28 +73,12 @@ stubs! {
     check_expression_with_type_arguments(Node) -> TypeId;
     add_optional_type_marker(TypeId) -> TypeId;
     resolve_untyped_call(Node);
-    check_with_statement(Node);
-    check_while_statement(Node);
-    check_try_statement(Node);
-    check_throw_statement(Node);
-    check_switch_statement(Node);
-    check_labeled_statement(Node);
     check_jsx_self_closing_element_deferred(Node);
     check_jsx_element_deferred(Node);
-    check_interface_declaration(Node);
     check_import_type(Node);
-    check_if_statement(Node);
-    check_grammar_binding_element(Node);
     check_function_expression_or_object_literal_method_deferred(Node);
-    check_for_statement(Node);
-    check_for_of_statement(Node);
-    check_for_in_statement(Node);
     check_enum_member(Node);
     check_enum_declaration(Node);
-    check_do_statement(Node);
-    check_class_expression_deferred(Node);
-    check_class_declaration(Node);
-    check_break_or_continue_statement(Node);
     check_assertion_deferred(Node);
     resolve_js_doc_member_name(Node);
     check_unused_identifiers(u32);
@@ -105,14 +87,11 @@ stubs! {
     is_type_strict_subtype_related(TypeId, TypeId) -> bool;
     get_global_record_symbol() -> SymbolId;
     is_function_type(TypeId) -> bool;
-    get_widened_type_of_object_literal(TypeId, Option<u32>) -> TypeId;
-    create_widening_context(Vec<TypeId>) -> u32;
     should_report_errors_from_widening_with_contextual_signature(Node, u32) -> bool;
     check_assertion(Node, u32) -> TypeId;
     check_await_expression(Node) -> TypeId;
     check_binary_expression(Node, u32) -> TypeId;
     check_call_expression(Node, u32) -> TypeId;
-    check_class_expression(Node) -> TypeId;
     check_function_expression_or_object_literal_method(Node, u32) -> TypeId;
     check_grammar_regular_expression_literal(Node);
     check_import_call_expression(Node) -> TypeId;
@@ -127,12 +106,10 @@ stubs! {
     check_private_identifier_expression(Node) -> TypeId;
     check_property_access_chain(Node, u32) -> TypeId;
     check_property_accessibility(Node, bool, bool, TypeId, SymbolId) -> bool;
-    check_property_not_used_before_declaration(SymbolId, Node, Node);
     check_satisfies_expression(Node) -> TypeId;
     check_spread_expression(Node, u32) -> TypeId;
     check_synthetic_expression(Node) -> TypeId;
     check_tagged_template_expression(Node) -> TypeId;
-    check_testing_known_truthy_callable_or_awaitable_or_enum_member_type(Node, TypeId, Node);
     check_this_expression(Node) -> TypeId;
     check_yield_expression(Node) -> TypeId;
     evaluate_string(Node) -> Option<Vec<u16>>;
@@ -173,4 +150,8 @@ stubs! {
 }
 
 stubs! {
+}
+
+stubs! {
+    get_awaited_type_of_promise(TypeId) -> Option<TypeId>;
 }

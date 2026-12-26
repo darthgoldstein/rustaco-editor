@@ -483,10 +483,6 @@ impl<'p> Checker<'p> {
         false
     }
 
-    fn is_mixin_constructor_type(&mut self, _t: TypeId) -> bool {
-        self.unported("isMixinConstructorType")
-    }
-
     pub(crate) fn get_base_types(&mut self, t: TypeId) -> List<TypeId> {
         if !self.object(t).base_types_resolved {
             if self.push_type_resolution(Target::Type(t), Resolving::ResolvedBaseTypes) {

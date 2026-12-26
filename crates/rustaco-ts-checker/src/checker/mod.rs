@@ -5,6 +5,7 @@
 pub mod data;
 mod check;
 mod check_decls;
+mod classes;
 mod constraints;
 mod contextual;
 mod declaration_order;
@@ -18,6 +19,7 @@ mod names;
 mod instantiate;
 mod members;
 mod modules;
+mod statements;
 mod late;
 mod literals;
 mod nodes;
@@ -174,6 +176,8 @@ pub struct Checker<'p> {
     pub(crate) discriminated_contextual_types: HashMap<(Node, TypeId), TypeId>,
     /// The destructuring patterns types were made from (`type.pattern`).
     pub(crate) binding_pattern_types: HashMap<TypeId, Node>,
+    pub(crate) widening_contexts: Vec<widening::WideningContext>,
+    pub(crate) undefined_properties: HashMap<rustaco_ts_syntax::ast::Atom, SymbolId>,
     pub(crate) array_literal_types: HashMap<TypeId, TypeId>,
     pub(crate) regular_object_literal_types: HashMap<TypeId, TypeId>,
     /// The results of each relation, by the key of the pair.
@@ -280,6 +284,8 @@ impl<'p> Checker<'p> {
             contextual_types: Vec::new(),
             discriminated_contextual_types: HashMap::new(),
             binding_pattern_types: HashMap::new(),
+            widening_contexts: Vec::new(),
+            undefined_properties: HashMap::new(),
             array_literal_types: HashMap::new(),
             regular_object_literal_types: HashMap::new(),
             tuple_types: HashMap::new(),

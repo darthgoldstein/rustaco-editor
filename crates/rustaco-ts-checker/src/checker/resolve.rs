@@ -3,6 +3,7 @@
 use rustaco_ts_syntax::ast::{bits, flags, Atom};
 use rustaco_ts_syntax::diagnostic::Message;
 use rustaco_ts_syntax::diagnostics as d;
+use rustaco_ts_syntax::ast::flags as node_flags;
 use rustaco_ts_syntax::kind as k;
 use rustaco_ts_syntax::schema::F;
 use rustaco_ts_syntax::utilities as u;
@@ -666,7 +667,47 @@ impl<'p> Checker<'p> {
         self.unported("addTypeOnlyDeclarationRelatedInfo")
     }
 
-    fn is_valid_type_only_alias_use_site(&mut self, _location: Node) -> bool {
-        self.unported("isValidTypeOnlyAliasUseSite")
+    fn is_valid_type_only_alias_use_site(&mut self, location: Node) -> bool {
+        let flags = self.node_flags(location);
+        flags & (node_flags::AMBIENT | node_flags::JSDOC) != 0
+            || self.is_part_of_type_query(location)
+            || self.is_identifier_in_non_emitting_heritage_clause(location)
+            || self.is_part_of_possibly_valid_computed_property_name(location)
+            || !(u::is_expression_node(self.tree(location), location.id) || self.is_shorthand_property_name_use_site(location))
+    }
+
+    fn is_identifier_in_non_emitting_heritage_clause(&self, node: Node) -> bool {
+        if self.kind(node) != k::IDENTIFIER {
+            return false;
+        }
+        let mut current = self.parent(node);
+        while current.is_some() {
+            match self.kind(current) {
+                k::HERITAGE_CLAUSE => {
+                    return self.tree(current).node(current.id).aux as u16 == k::IMPLEMENTS_KEYWORD
+                        || self.kind(self.parent(current)) == k::INTERFACE_DECLARATION;
+                }
+                k::PROPERTY_ACCESS_EXPRESSION | k::EXPRESSION_WITH_TYPE_ARGUMENTS => current = self.parent(current),
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    fn is_part_of_possibly_valid_computed_property_name(&self, mut node: Node) -> bool {
+        while matches!(self.kind(node), k::IDENTIFIER | k::PROPERTY_ACCESS_EXPRESSION) {
+            node = self.parent(node);
+        }
+        if self.kind(node) != k::COMPUTED_PROPERTY_NAME {
+            return false;
+        }
+        let member = self.parent(node);
+        self.has_modifier(member, crate::generated::flags::modifier_flags::ABSTRACT)
+            || matches!(self.kind(self.parent(member)), k::INTERFACE_DECLARATION | k::TYPE_LITERAL)
+    }
+
+    fn is_shorthand_property_name_use_site(&self, node: Node) -> bool {
+        let parent = self.parent(node);
+        self.kind(node) == k::IDENTIFIER && self.kind(parent) == k::SHORTHAND_PROPERTY_ASSIGNMENT && self.name(parent) == node
     }
 }

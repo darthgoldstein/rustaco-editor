@@ -569,7 +569,7 @@ impl<'p> Checker<'p> {
         self.check_type_assignable_to_and_optionally_elaborate(expr_type, unwrapped_return_type, error_node, effective, None);
     }
 
-    fn check_function_or_constructor_symbol(&mut self, symbol: SymbolId) {
+    pub(crate) fn check_function_or_constructor_symbol(&mut self, symbol: SymbolId) {
         const FLAGS: u32 = mf::EXPORT | mf::AMBIENT | mf::PRIVATE | mf::PROTECTED | mf::ABSTRACT;
         let mut some_flags = 0;
         let mut all_flags = FLAGS;
@@ -1242,7 +1242,7 @@ impl<'p> Checker<'p> {
 
     // Grammar of functions, signatures and members.
 
-    fn check_grammar_type_parameter_list(&mut self, node: Node) -> bool {
+    pub(crate) fn check_grammar_type_parameter_list(&mut self, node: Node) -> bool {
         if let Some((pos, end, _)) = self.list_info(node, F::TypeParameters) {
             if self.elements(node, F::TypeParameters).is_empty() {
                 let start = pos - 1;
@@ -1635,7 +1635,7 @@ impl<'p> Checker<'p> {
         None
     }
 
-    fn check_type_argument_constraints(&mut self, node: Node, type_parameters: &[TypeId]) -> bool {
+    pub(crate) fn check_type_argument_constraints(&mut self, node: Node, type_parameters: &[TypeId]) -> bool {
         let mut arguments: Option<(Vec<TypeId>, MapperId)> = None;
         let nodes = self.elements(node, F::TypeArguments);
         let mut result = true;

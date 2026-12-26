@@ -373,7 +373,7 @@ impl<'p> Checker<'p> {
         self.get_type_of_symbol(a) == self.get_type_of_symbol(b)
     }
 
-    fn is_prototype_property(&mut self, property: SymbolId) -> bool {
+    pub(crate) fn is_prototype_property(&mut self, property: SymbolId) -> bool {
         if self.symbol(property).flags & sf::METHOD != 0 || self.get_check_flags(property) & cf::SYNTHETIC_METHOD != 0 {
             return true;
         }
@@ -920,4 +920,13 @@ impl<'p> Checker<'p> {
 /// `isNumericLiteralName`: whether `(+name).toString()` is the name.
 pub(crate) fn is_numeric_literal_name(name: &[u16]) -> bool {
     rustaco_ts_syntax::scanner::number_to_string(rustaco_ts_syntax::scanner::string_to_number(name)) == name
+}
+
+impl<'p> Checker<'p> {
+    pub(crate) fn is_partial_mapped_type(&mut self, t: TypeId) -> bool {
+        if self.object_flags(t) & crate::generated::flags::object_flags::MAPPED != 0 {
+            self.unported("partial mapped types");
+        }
+        false
+    }
 }

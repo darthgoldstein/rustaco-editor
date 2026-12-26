@@ -40,6 +40,9 @@ pub struct SourceFile {
     /// The file each specifier in `imports` resolves to.
     pub resolved_imports: HashMap<String, usize>,
     pub checker_reference_files: Vec<String>,
+    /// The `this.name` references the checker asks flow analysis about, by the property
+    /// declaration and the constructor or static block where it looks.
+    pub synthetic_references: HashMap<(NodeId, NodeId), NodeId>,
 }
 
 pub struct Program {
@@ -377,6 +380,7 @@ impl Builder<'_> {
             preserve_const_enums: self.options.preserve_const_enums(),
             no_fallthrough_cases_in_switch: self.options.no_fallthrough_cases_in_switch,
         };
+        let synthetic_references = synthesize_property_references(&mut tree);
         let bound = bind_source_file(&mut tree, &text, file_name, bind_options);
         let (imports, module_augmentations, ambient_module_names) = module_references(&mut tree, &bound, self.options);
         let mut atom_map = vec![0];
@@ -397,6 +401,7 @@ impl Builder<'_> {
             ambient_module_names,
             resolved_imports: HashMap::new(),
             checker_reference_files: Vec::new(),
+            synthetic_references,
         }
     }
 }
@@ -595,4 +600,48 @@ impl Program {
     pub fn file_index(&self, file_name: &str) -> Option<usize> {
         self.by_name.get(&normalize_path(file_name)).copied()
     }
+}
+
+/// TypeScript makes up a `this.name` node to ask whether a constructor or a static block assigns a
+/// property. The tree is not changed once checking starts, so the nodes are made here. Nothing
+/// reaches them from the root.
+fn synthesize_property_references(tree: &mut Tree) -> HashMap<(NodeId, NodeId), NodeId> {
+    let mut references = HashMap::new();
+    if tree.is_declaration_file {
+        return references;
+    }
+    for class in 1..tree.nodes.len() as NodeId {
+        if !matches!(tree.kind(class), k::CLASS_DECLARATION | k::CLASS_EXPRESSION) {
+            continue;
+        }
+        let members = tree.elements(class, F::Members).to_vec();
+        let constructor = members.iter().copied().find(|&m| tree.kind(m) == k::CONSTRUCTOR && tree.child(m, F::Body) != 0);
+        let blocks: Vec<NodeId> = members.iter().copied().filter(|&m| tree.kind(m) == k::CLASS_STATIC_BLOCK_DECLARATION).collect();
+        for &member in &members {
+            if tree.kind(member) != k::PROPERTY_DECLARATION {
+                continue;
+            }
+            let name = tree.child(member, F::Name);
+            let is_static = tree.elements(member, F::Modifiers).iter().any(|&m| tree.kind(m) == k::STATIC_KEYWORD);
+            let containers: Vec<NodeId> = if is_static { blocks.clone() } else { constructor.into_iter().collect() };
+            if name == 0 || containers.is_empty() {
+                continue;
+            }
+            let (kind, field, argument) = match tree.kind(name) {
+                k::IDENTIFIER | k::PRIVATE_IDENTIFIER => (k::PROPERTY_ACCESS_EXPRESSION, F::Name, name),
+                k::COMPUTED_PROPERTY_NAME => (k::ELEMENT_ACCESS_EXPRESSION, F::ArgumentExpression, tree.child(name, F::Expression)),
+                _ => continue,
+            };
+            for container in containers {
+                let this = tree.alloc(k::THIS_KEYWORD);
+                let access = tree.alloc(kind);
+                tree.node_mut(this).parent = access;
+                tree.node_mut(access).parent = container;
+                tree.set(access, F::Expression, this);
+                tree.set(access, field, argument);
+                references.insert((member, container), access);
+            }
+        }
+    }
+    references
 }
