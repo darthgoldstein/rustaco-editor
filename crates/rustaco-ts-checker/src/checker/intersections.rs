@@ -420,7 +420,16 @@ impl<'p> Checker<'p> {
         let templates: Vec<TypeId> =
             types.clone().into_iter().filter(|&t| self.is_pattern_literal_type(t)).collect();
         if !templates.is_empty() && types.iter().any(|&t| self.flags(t) & tf::STRING_LITERAL != 0) {
-            self.unported("isTypeMatchedByTemplateLiteralOrStringMapping");
+            let mut i = types.len();
+            while i > 0 {
+                i -= 1;
+                let t = types[i];
+                if self.flags(t) & tf::STRING_LITERAL != 0
+                    && templates.iter().any(|&template| self.is_type_matched_by_template_literal_or_string_mapping(t, template))
+                {
+                    types.remove(i);
+                }
+            }
         }
     }
 

@@ -905,7 +905,7 @@ impl<'p> Checker<'p> {
                 self.infer_from_types(state, s, target);
             }
         } else if target_flags & tf::TEMPLATE_LITERAL != 0 {
-            self.unported("inferToTemplateLiteralType");
+            self.infer_to_template_literal_type(state, source, target);
         } else {
             source = self.get_reduced_type(source);
             if self.is_generic_mapped_type(source) && self.is_generic_mapped_type(target) {
@@ -923,6 +923,35 @@ impl<'p> Checker<'p> {
             if self.flags(source) & (tf::OBJECT | tf::INTERSECTION) != 0 {
                 self.infer_from_object_types_once(state, source, target);
             }
+        }
+    }
+
+    fn infer_to_template_literal_type(&mut self, state: &mut Inferring, source: TypeId, target: TypeId) {
+        let matches = self.infer_types_from_template_literal_type(source, target);
+        let TypeData::TemplateLiteral { texts, types } = &self.ty(target).data else { return };
+        let (texts, types) = (texts.clone(), types.clone());
+        if matches.is_none() && !texts.iter().all(|&t| self.atoms.get(t).is_empty()) {
+            return;
+        }
+        for (i, &to) in types.iter().enumerate() {
+            let from = matches.as_ref().map_or(self.intrinsics.never, |m| m[i]);
+            if self.flags(from) & tf::STRING_LITERAL != 0 && self.flags(to) & tf::TYPE_VARIABLE != 0 {
+                let constraint = match self.inference_index(state, to) {
+                    Some(index) => {
+                        let parameter = self.inference_contexts[state.context as usize].inferences[index].type_parameter;
+                        self.get_base_constraint_of_type(parameter)
+                    }
+                    None => 0,
+                };
+                if constraint != 0 && self.flags(constraint) & tf::ANY == 0 {
+                    let matching = self.literal_matching_constraint(from, constraint);
+                    if let Some(matching) = matching {
+                        self.infer_from_types(state, matching, to);
+                        continue;
+                    }
+                }
+            }
+            self.infer_from_types(state, from, to);
         }
     }
 

@@ -137,7 +137,7 @@ impl<'p> Checker<'p> {
         let result = match self.kind(node) {
             k::CALL_EXPRESSION => self.resolve_call_expression(node, mode),
             k::NEW_EXPRESSION => self.resolve_new_expression(node, mode),
-            k::TAGGED_TEMPLATE_EXPRESSION => self.unported("tagged template calls"),
+            k::TAGGED_TEMPLATE_EXPRESSION => self.resolve_tagged_template_expression(node, mode),
             k::DECORATOR => self.resolve_decorator(node),
             k::BINARY_EXPRESSION => self.unported("instanceof with Symbol.hasInstance"),
             _ => self.unported("JSX signatures"),
@@ -171,6 +171,10 @@ impl<'p> Checker<'p> {
                 self.check_expression(left, 0);
             }
             k::DECORATOR => {}
+            k::TAGGED_TEMPLATE_EXPRESSION => {
+                let template = self.child(node, F::Template);
+                self.check_expression(template, 0);
+            }
             _ => self.unported("untyped calls of this kind"),
         }
         self.any_signature
@@ -179,6 +183,29 @@ impl<'p> Checker<'p> {
     pub(crate) fn resolve_error_call(&mut self, node: Node) -> SignatureId {
         self.untyped_call(node);
         self.unknown_signature
+    }
+
+    fn resolve_tagged_template_expression(&mut self, node: Node, mode: u32) -> SignatureId {
+        let tag = self.child(node, F::Tag);
+        let tag_type = self.check_expression(tag, 0);
+        let apparent = self.get_apparent_type(tag_type);
+        if self.is_error_type(apparent) {
+            return self.resolve_error_call(node);
+        }
+        let calls = self.get_signatures_of_type(apparent, false).to_vec();
+        let constructs = self.get_signatures_of_type(apparent, true).len();
+        if self.is_untyped_function_call(tag_type, apparent, calls.len(), constructs) {
+            return self.untyped_call(node);
+        }
+        if calls.is_empty() {
+            if self.kind(self.parent(node)) == k::ARRAY_LITERAL_EXPRESSION {
+                self.error(tag, d::It_is_likely_that_you_are_missing_a_comma_to_separate_these_two_template_expressions_They_form_a_tagged_template_expression_which_cannot_be_invoked, &[]);
+                return self.resolve_error_call(node);
+            }
+            self.invocation_error(tag, apparent, false, None, None);
+            return self.resolve_error_call(node);
+        }
+        self.resolve_call(node, calls, mode, 0, None)
     }
 
     fn resolve_call_expression(&mut self, node: Node, mode: u32) -> SignatureId {
@@ -633,6 +660,18 @@ impl<'p> Checker<'p> {
         let minimum = self.get_min_argument_count(signature, 0);
         let (args, incomplete) = if self.kind(node) == k::DECORATOR {
             (self.decorator_argument_count(node, signature), false)
+        } else if self.kind(node) == k::TAGGED_TEMPLATE_EXPRESSION {
+            let template = self.child(node, F::Template);
+            let literal = if self.kind(template) == k::TEMPLATE_EXPRESSION {
+                let spans = self.elements(template, F::TemplateSpans);
+                spans.last().map_or(Node::NONE, |&span| self.child(span, F::Literal))
+            } else {
+                template
+            };
+            let incomplete = literal.is_none()
+                || self.node_is_missing(literal)
+                || self.tree(literal).node(literal.id).bits & rustaco_ts_syntax::ast::bits::UNTERMINATED != 0;
+            (args, incomplete)
         } else {
             if !self.has_list(node, F::Arguments) {
                 return minimum == 0;
@@ -1074,6 +1113,17 @@ impl<'p> Checker<'p> {
     fn get_effective_call_arguments(&mut self, node: Node) -> Vec<Arg> {
         if self.kind(node) == k::DECORATOR {
             return self.get_effective_decorator_arguments(node);
+        }
+        if self.kind(node) == k::TAGGED_TEMPLATE_EXPRESSION {
+            let template = self.child(node, F::Template);
+            let strings = self.get_global_type("TemplateStringsArray", 0, true);
+            let mut args = vec![Arg::Synthetic { at: template, type_: strings, spread: false, name: Node::NONE }];
+            if self.kind(template) == k::TEMPLATE_EXPRESSION {
+                for span in self.elements(template, F::TemplateSpans) {
+                    args.push(Arg::Node(self.expression(span)));
+                }
+            }
+            return args;
         }
         let arguments = self.elements(node, F::Arguments);
         let Some(spread) = arguments.iter().position(|&a| self.kind(a) == k::SPREAD_ELEMENT) else {

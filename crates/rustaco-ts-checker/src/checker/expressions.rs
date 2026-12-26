@@ -309,6 +309,42 @@ impl<'p> Checker<'p> {
         self.global_reg_exp_type
     }
 
+    fn check_tagged_template_expression(&mut self, node: Node) -> TypeId {
+        // `checkGrammarTaggedTemplateChain`.
+        let chain = self.child(node, F::QuestionDotToken).is_some()
+            || self.node_flags(node) & node_flags::OPTIONAL_CHAIN != 0;
+        if chain {
+            let template = self.child(node, F::Template);
+            self.grammar_error_on_node(template, d::Tagged_template_expressions_are_not_permitted_in_an_optional_chain, &[]);
+        }
+        if !chain {
+            self.check_grammar_type_arguments(node);
+        }
+        if self.program.options.emit_script_target() < 2 {
+            self.check_external_emit_helpers(node);
+        }
+        let signature = self.get_resolved_signature(node);
+        self.get_return_type_of_signature(signature)
+    }
+
+    fn is_template_literal_context(&self, node: Node) -> bool {
+        let parent = self.parent(node);
+        self.kind(parent) == k::PARENTHESIZED_EXPRESSION && self.is_template_literal_context(parent)
+            || self.kind(parent) == k::ELEMENT_ACCESS_EXPRESSION && self.child(parent, F::ArgumentExpression) == node
+    }
+
+    fn is_template_literal_contextual_type(&mut self, t: TypeId) -> bool {
+        let flags = self.flags(t);
+        flags & (tf::STRING_LITERAL | tf::TEMPLATE_LITERAL) != 0
+            || flags & tf::INSTANTIABLE_NON_PRIMITIVE != 0 && {
+                let mut constraint = self.get_base_constraint_of_type(t);
+                if constraint == 0 {
+                    constraint = self.intrinsics.unknown;
+                }
+                self.maybe_type_of_kind(constraint, tf::STRING_LIKE)
+            }
+    }
+
     fn check_template_expression(&mut self, node: Node) -> TypeId {
         let head = self.child(node, F::Head);
         let mut texts = vec![self.text(head)];

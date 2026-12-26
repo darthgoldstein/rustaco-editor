@@ -45,6 +45,7 @@ mod symbol_types;
 mod relations;
 mod signatures;
 mod symbols;
+mod templates;
 mod this;
 mod tuples;
 mod type_nodes;
@@ -172,6 +173,10 @@ pub struct Checker<'p> {
     pub(crate) unknown_signature: SignatureId,
     pub(crate) any_signature: SignatureId,
     /// The narrowed decorator contexts, by `private`, `static` and the name's type.
+    /// Template literal types by their placeholders and texts.
+    /// String mapping types by mapping and type.
+    pub(crate) string_mapping_types: HashMap<(SymbolId, TypeId), TypeId>,
+    pub(crate) template_literal_types: HashMap<(Vec<TypeId>, Vec<Atom>), TypeId>,
     pub(crate) decorator_context_overrides: HashMap<(bool, bool, TypeId), TypeId>,
     pub(crate) resolving_signature: SignatureId,
     pub(crate) silent_never_signature: SignatureId,
@@ -190,6 +195,7 @@ pub struct Checker<'p> {
     pub(crate) error_types: HashMap<String, TypeId>,
     pub(crate) permissive_mapper: MapperId,
     pub(crate) restrictive_mapper: MapperId,
+    pub(crate) report_unreliable_mapper: MapperId,
     pub(crate) unique_literal_mapper: MapperId,
 
     pub(crate) any_array_type: TypeId,
@@ -314,6 +320,8 @@ impl<'p> Checker<'p> {
             inference_context_stack: Vec::new(),
             unknown_signature: 0,
             any_signature: 0,
+            string_mapping_types: HashMap::new(),
+            template_literal_types: HashMap::new(),
             decorator_context_overrides: HashMap::new(),
             resolving_signature: 0,
             silent_never_signature: 0,
@@ -332,6 +340,7 @@ impl<'p> Checker<'p> {
             permissive_mapper: 0,
             restrictive_mapper: 0,
             unique_literal_mapper: 0,
+            report_unreliable_mapper: 0,
             any_array_type: 0,
             auto_array_type: 0,
             any_readonly_array_type: 0,
@@ -493,6 +502,7 @@ impl<'p> Checker<'p> {
         self.restrictive_mapper = self.create_mapper(TypeMapper::Function(FunctionMapper::Restrictive));
         self.permissive_mapper = self.create_mapper(TypeMapper::Function(FunctionMapper::Permissive));
         self.unique_literal_mapper = self.create_mapper(TypeMapper::Function(FunctionMapper::UniqueLiteral));
+        self.report_unreliable_mapper = self.create_mapper(TypeMapper::Function(FunctionMapper::ReportUnreliable));
         let (number, string, any) = (self.intrinsics.number, self.intrinsics.string, self.intrinsics.any);
         self.enum_number_index_info = self.create_index_info(number, string, true, Node::NONE, 0);
         self.any_base_type_index_info = self.create_index_info(string, any, false, Node::NONE, 0);

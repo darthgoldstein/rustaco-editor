@@ -4,7 +4,6 @@ use rustaco_ts_syntax::diagnostic::Message;
 use rustaco_ts_syntax::diagnostics as d;
 use rustaco_ts_syntax::kind as k;
 use rustaco_ts_syntax::schema::F;
-use rustaco_ts_syntax::utilities as u;
 
 use super::calls::Arg;
 use super::data::*;

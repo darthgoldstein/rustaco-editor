@@ -1969,8 +1969,26 @@ impl<'p> Checker<'p> {
                     }
                 }
             }
-            if source_flags & (tf::TEMPLATE_LITERAL | tf::STRING_MAPPING) != 0 {
-                self.unported("identity of template literal types");
+            if source_flags & tf::TEMPLATE_LITERAL != 0 {
+                if let (TypeData::TemplateLiteral { texts: st, types: sts }, TypeData::TemplateLiteral { texts: tt, types: tts }) =
+                    (&self.ty(source).data, &self.ty(target).data)
+                {
+                    if st == tt {
+                        let (sts, tts) = (sts.clone(), tts.clone());
+                        result = TRUE;
+                        for (&s, &t) in sts.iter().zip(tts.iter()) {
+                            result &= self.is_related_to(r, s, t, RECURSION_BOTH, false, None, 0);
+                            if result == FALSE {
+                                break;
+                            }
+                        }
+                        return result;
+                    }
+                }
+            }
+            if source_flags & tf::STRING_MAPPING != 0 && self.ty(source).symbol == self.ty(target).symbol {
+                let (from, to) = (self.string_mapping_operand(source), self.string_mapping_operand(target));
+                return self.is_related_to(r, from, to, RECURSION_BOTH, false, None, 0);
             }
             if source_flags & tf::OBJECT == 0 {
                 return FALSE;
@@ -2152,9 +2170,20 @@ impl<'p> Checker<'p> {
         } else if target_flags & tf::CONDITIONAL != 0 {
             self.unported("conditional type target");
         } else if target_flags & tf::TEMPLATE_LITERAL != 0 {
-            self.unported("template literal target");
-        } else if target_flags & tf::STRING_MAPPING != 0 {
-            self.unported("string mapping target");
+            if source_flags & tf::TEMPLATE_LITERAL != 0 {
+                if relation == Relation::Comparable {
+                    return if self.template_literals_definitely_unrelated(source, target) { FALSE } else { TRUE };
+                }
+                self.instantiate_type(source, self.report_unreliable_mapper);
+            }
+            if self.is_type_matched_by_template_literal_type(source, target) {
+                return TRUE;
+            }
+        } else if target_flags & tf::STRING_MAPPING != 0
+            && source_flags & tf::STRING_MAPPING == 0
+            && self.is_member_of_string_mapping(source, target)
+        {
+            return TRUE;
         }
         if source_flags & tf::TYPE_VARIABLE != 0 {
             if !(source_flags & tf::INDEXED_ACCESS != 0 && target_flags & tf::INDEXED_ACCESS != 0) {
@@ -2209,13 +2238,18 @@ impl<'p> Checker<'p> {
                 if self.ty(source).symbol != self.ty(target).symbol {
                     return FALSE;
                 }
-                self.unported("string mapping relation");
-            }
-            let constraint = self.get_base_constraint_of_type(source);
-            if constraint != 0 {
-                result = self.is_related_to(r, constraint, target, RECURSION_SOURCE, report, None, 0);
+                let (from, to) = (self.string_mapping_operand(source), self.string_mapping_operand(target));
+                result = self.is_related_to(r, from, to, RECURSION_BOTH, report, None, 0);
                 if result != FALSE {
                     return result;
+                }
+            } else {
+                let constraint = self.get_base_constraint_of_type(source);
+                if constraint != 0 {
+                    result = self.is_related_to(r, constraint, target, RECURSION_SOURCE, report, None, 0);
+                    if result != FALSE {
+                        return result;
+                    }
                 }
             }
         } else if source_flags & tf::CONDITIONAL != 0 {

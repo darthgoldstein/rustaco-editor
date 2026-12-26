@@ -7,6 +7,7 @@ use rustaco_ts_syntax::schema::F;
 use rustaco_ts_syntax::utilities as u;
 
 use super::data::*;
+use rustaco_ts_syntax::scanner::number_to_string;
 use super::Checker;
 use crate::generated::flags::{
     element_flags as ef,
@@ -803,6 +804,120 @@ impl<'p> Checker<'p> {
     pub(crate) fn create_array_type(&mut self, element_type: TypeId, readonly: bool) -> TypeId {
         let target = if readonly { self.global_readonly_array_type } else { self.global_array_type };
         self.create_type_from_generic_global_type(target, vec![element_type])
+    }
+
+    pub(crate) fn get_template_literal_type(&mut self, texts: &[Atom], types: &[TypeId]) -> TypeId {
+        if let Some(union) = types.iter().position(|&t| self.flags(t) & (tf::NEVER | tf::UNION) != 0) {
+            if !self.check_cross_product_union(types) {
+                return self.intrinsics.error;
+            }
+            return self.map_type(types[union], |c, t| {
+                let mut replaced = types.to_vec();
+                replaced[union] = t;
+                c.get_template_literal_type(texts, &replaced)
+            });
+        }
+        if types.contains(&self.intrinsics.wildcard) {
+            return self.intrinsics.wildcard;
+        }
+        let mut new_types = Vec::new();
+        let mut new_texts = Vec::new();
+        let mut text = self.atoms.get(texts[0]).to_vec();
+        if !self.add_template_spans(texts, types, &mut new_texts, &mut new_types, &mut text) {
+            return self.intrinsics.string;
+        }
+        if new_types.is_empty() {
+            let atom = self.atoms.intern(&text);
+            return self.get_string_literal_type(atom);
+        }
+        new_texts.push(self.atoms.intern(&text));
+        if new_texts.iter().all(|&t| self.atoms.get(t).is_empty()) {
+            if new_types.iter().all(|&t| self.flags(t) & tf::STRING != 0) {
+                return self.intrinsics.string;
+            }
+            if new_types.len() == 1 && self.is_pattern_literal_type(new_types[0]) {
+                return new_types[0];
+            }
+        }
+        let key = (new_types, new_texts);
+        if let Some(&t) = self.template_literal_types.get(&key) {
+            return t;
+        }
+        let t = self.create_type(tf::TEMPLATE_LITERAL);
+        self.ty_mut(t).data = TypeData::TemplateLiteral { texts: key.1.clone().into(), types: key.0.clone().into() };
+        self.template_literal_types.insert(key, t);
+        t
+    }
+
+    /// Joins the literal placeholders into the text around them; false for one a template cannot
+    /// hold.
+    fn add_template_spans(
+        &mut self,
+        texts: &[Atom],
+        types: &[TypeId],
+        new_texts: &mut Vec<Atom>,
+        new_types: &mut Vec<TypeId>,
+        text: &mut Vec<u16>,
+    ) -> bool {
+        for (i, &t) in types.iter().enumerate() {
+            let flags = self.flags(t);
+            if flags & (tf::LITERAL | tf::NULL | tf::UNDEFINED) != 0 {
+                let written = self.template_string_for_type(t);
+                text.extend(written);
+                text.extend_from_slice(self.atoms.get(texts[i + 1]));
+            } else if let TypeData::TemplateLiteral { texts: inner_texts, types: inner_types } = &self.ty(t).data {
+                let (inner_texts, inner_types) = (inner_texts.clone(), inner_types.clone());
+                text.extend_from_slice(self.atoms.get(inner_texts[0]));
+                if !self.add_template_spans(&inner_texts, &inner_types, new_texts, new_types, text) {
+                    return false;
+                }
+                text.extend_from_slice(self.atoms.get(texts[i + 1]));
+            } else if self.is_generic_index_type(t) || self.is_pattern_literal_placeholder_type(t) {
+                new_types.push(t);
+                new_texts.push(self.atoms.intern(text));
+                *text = self.atoms.get(texts[i + 1]).to_vec();
+            } else {
+                return false;
+            }
+        }
+        true
+    }
+
+    pub(crate) fn template_string_for_type(&mut self, t: TypeId) -> Vec<u16> {
+        match self.literal_value(t) {
+            Some(&LiteralValue::String(value)) => self.atoms.get(value).to_vec(),
+            Some(&LiteralValue::Number(value)) => number_to_string(value),
+            Some(&LiteralValue::BigInt(negative, digits)) => {
+                let mut out = Vec::new();
+                if negative && self.atoms.get(digits) != [u16::from(b'0')] {
+                    out.push(u16::from(b'-'));
+                }
+                out.extend_from_slice(self.atoms.get(digits));
+                out
+            }
+            None => self.intrinsic_name(t).encode_utf16().collect(),
+        }
+    }
+
+    fn get_type_from_template_type_node(&mut self, node: Node) -> TypeId {
+        if let Some(t) = self.node_links(node).resolved_type {
+            return t;
+        }
+        let head = self.child(node, F::Head);
+        let mut texts = vec![self.text(head)];
+        let mut types = Vec::new();
+        let spans = self.elements(node, F::TemplateSpans);
+        for &span in &spans {
+            let literal = self.child(span, F::Literal);
+            texts.push(self.text(literal));
+        }
+        for span in spans {
+            let type_node = self.type_node(span);
+            types.push(self.get_type_from_type_node(type_node));
+        }
+        let t = self.get_template_literal_type(&texts, &types);
+        self.node_links_mut(node).resolved_type = Some(t);
+        t
     }
 
     pub(crate) fn create_type_from_generic_global_type(&mut self, target: TypeId, arguments: Vec<TypeId>) -> TypeId {

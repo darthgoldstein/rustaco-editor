@@ -26,10 +26,7 @@ stubs! {
     get_widened_type_for_assignment_declaration(SymbolId, TypeId) -> TypeId;
     get_type_for_declaration_from_js_doc_comment(Node) -> Option<TypeId>;
     get_substitution_type(TypeId, TypeId) -> TypeId;
-    get_string_mapping_type(SymbolId, TypeId) -> TypeId;
     get_no_infer_type(TypeId) -> TypeId;
-    get_type_from_template_type_node(Node) -> TypeId;
-    get_template_literal_type(&[Atom], &[TypeId]) -> TypeId;
     check_jsx_attribute(Node, u32) -> TypeId;
     check_jsx_self_closing_element_deferred(Node);
     check_jsx_element_deferred(Node);
@@ -46,15 +43,12 @@ stubs! {
     check_jsx_self_closing_element(Node) -> TypeId;
     check_meta_property(Node) -> TypeId;
     check_synthetic_expression(Node) -> TypeId;
-    check_tagged_template_expression(Node) -> TypeId;
     get_flow_type_in_constructor(SymbolId, Node) -> TypeId;
     get_flow_type_in_static_blocks(SymbolId, Node) -> TypeId;
     get_flow_type_of_property(Node, SymbolId) -> TypeId;
     get_return_type_of_single_non_generic_signature_of_call_chain(Node) -> Option<TypeId>;
     is_js_doc_optional_parameter(Node) -> bool;
     is_js_doc_optional_property_like_tag(Node) -> bool;
-    is_template_literal_context(Node) -> bool;
-    is_template_literal_contextual_type(TypeId) -> bool;
     no_infer_base_type(TypeId) -> TypeId;
     get_symbol_has_instance_method_of_object_type(TypeId) -> Option<TypeId>;
     check_super_expression(Node) -> TypeId;
