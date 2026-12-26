@@ -1,0 +1,8 @@
+[package]
+name = "rustaco-ts-services"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rustaco-ts-syntax = { path = "../rustaco-ts-syntax" }

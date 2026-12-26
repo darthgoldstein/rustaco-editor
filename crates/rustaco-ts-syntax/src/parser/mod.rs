@@ -14,7 +14,7 @@ mod types;
 
 use std::collections::HashSet;
 
-use crate::ast::{bits, flags, NodeId, NodeList, Tree, LIST_BIT};
+use crate::ast::{FORCED_MODULE, bits, flags, NodeId, NodeList, Tree, LIST_BIT};
 use crate::chars;
 use crate::diagnostic::{Diagnostic, Message};
 use crate::diagnostics as d;
@@ -35,11 +35,25 @@ pub struct ParseOptions {
     pub language_version: u32,
     /// `ScriptKind`, or 0 to take it from the file name.
     pub script_kind: u8,
+    pub module_detection: ModuleDetection,
+}
+
+/// Which files are modules: `setExternalModuleIndicator`.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum ModuleDetection {
+    /// By their imports and exports only, as `createSourceFile` and `moduleDetection: legacy` do.
+    #[default]
+    Syntax,
+    /// `moduleDetection: auto`, the language service's default: also a JSX tag under `jsx: react-jsx`
+    /// and the extensions `.cjs`, `.cts`, `.mjs` and `.mts`.
+    Auto { react_jsx: bool },
+    /// `moduleDetection: force`: every file that is not a declaration file.
+    Force,
 }
 
 impl Default for ParseOptions {
     fn default() -> Self {
-        ParseOptions { language_version: 99, script_kind: 0 }
+        ParseOptions { language_version: 99, script_kind: 0, module_detection: ModuleDetection::Syntax }
     }
 }
 
@@ -74,6 +88,8 @@ pub fn parse_source_file(file_name: &str, text: &[u16], options: ParseOptions) -
     parser.tree.script_kind = script_kind;
     parser.tree.language_version = options.language_version;
     parser.tree.is_declaration_file = is_declaration_file_name(file_name);
+    parser.module_detection = options.module_detection;
+    parser.module_extension = [".cjs", ".cts", ".mjs", ".mts"].iter().any(|e| file_name.ends_with(e));
     parser.context_flags = match script_kind {
         SCRIPT_KIND_JS | SCRIPT_KIND_JSX => flags::JAVASCRIPT_FILE,
         SCRIPT_KIND_JSON => flags::JAVASCRIPT_FILE | flags::JSON_FILE,
@@ -94,6 +110,8 @@ pub(crate) struct Parser<'a> {
     source_flags: u32,
     jsx_variant: bool,
     language_version: u32,
+    module_detection: ModuleDetection,
+    module_extension: bool,
     not_parenthesized_arrow: HashSet<usize>,
     has_deprecated_tag: bool,
     /// The tags of the doc comment being parsed.
@@ -125,6 +143,8 @@ impl<'a> Parser<'a> {
             parse_error_before_next_finished_node: false,
             source_flags: 0,
             jsx_variant,
+            module_detection: ModuleDetection::Syntax,
+            module_extension: false,
             language_version,
             not_parenthesized_arrow: HashSet::new(),
             has_deprecated_tag: false,
@@ -170,8 +190,39 @@ impl<'a> Parser<'a> {
         self.tree.set_parents();
     }
 
-    /// `isFileProbablyExternalModule`
+    /// The `setExternalModuleIndicator` of the options.
     fn external_module_indicator(&self, root: NodeId) -> NodeId {
+        let probably = self.probably_external_module(root);
+        let may_force = probably == 0 && !self.tree.is_declaration_file;
+        match self.module_detection {
+            ModuleDetection::Auto { react_jsx } if probably == 0 => {
+                let tag = if react_jsx && !self.tree.is_declaration_file { self.find_jsx_tag(root) } else { 0 };
+                if tag == 0 && may_force && self.module_extension {
+                    FORCED_MODULE
+                } else {
+                    tag
+                }
+            }
+            ModuleDetection::Force if may_force => FORCED_MODULE,
+            _ => probably,
+        }
+    }
+
+    /// `walkTreeForJSXTags`
+    fn find_jsx_tag(&self, id: NodeId) -> NodeId {
+        if matches!(self.tree.kind(id), k::JSX_OPENING_ELEMENT | k::JSX_SELF_CLOSING_ELEMENT | k::JSX_FRAGMENT) {
+            return id;
+        }
+        let mut found = 0;
+        self.tree.for_each_child(id, &mut |child| {
+            found = self.find_jsx_tag(child);
+            found != 0
+        });
+        found
+    }
+
+    /// `isFileProbablyExternalModule`
+    fn probably_external_module(&self, root: NodeId) -> NodeId {
         for &statement in self.tree.elements(root, F::Statements) {
             let kind = self.tree.kind(statement);
             // `canHaveModifiers` leaves out these two, whatever modifiers they were given.

@@ -42,7 +42,7 @@ const HAS_ASYNC_FUNCTIONS: u32 = 4096;
 const REACHABILITY_AND_EMIT_FLAGS: u32 = 5632;
 
 /// `externalModuleIndicator === true`: a module by the compiler options, not by its syntax.
-pub const FORCED_MODULE: NodeId = u32::MAX;
+pub use rustaco_ts_syntax::ast::FORCED_MODULE;
 
 struct ActiveLabel {
     name: Atom,

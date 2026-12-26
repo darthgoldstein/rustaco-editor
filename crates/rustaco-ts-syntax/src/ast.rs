@@ -13,6 +13,8 @@ pub type NodeId = u32;
 
 /// A slot holds nothing, a node, or a node array (with this bit set).
 pub const LIST_BIT: u32 = 0x8000_0000;
+/// `externalModuleIndicator === true`: a module by the options or its extension, not by its syntax.
+pub const FORCED_MODULE: NodeId = u32::MAX;
 
 /// NodeFlags
 pub mod flags {
@@ -153,6 +155,7 @@ pub struct Tree {
     pub parse_diagnostics: Vec<Diagnostic>,
     pub js_doc_diagnostics: Vec<Diagnostic>,
     pub comment_directives: Vec<CommentDirective>,
+    /// A node, [`FORCED_MODULE`] for TypeScript's `true`, or 0.
     pub external_module_indicator: NodeId,
     pub referenced_files: Vec<FileReference>,
     pub type_reference_directives: Vec<FileReference>,

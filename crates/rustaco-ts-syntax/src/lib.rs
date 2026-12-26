@@ -25,7 +25,7 @@ pub mod spelling;
 pub mod utilities;
 
 pub use generated::{diagnostics, kind, schema};
-pub use parser::{parse_source_file, ParseOptions};
+pub use parser::{parse_source_file, ModuleDetection, ParseOptions};
 
 /// A UTF-16 copy of `text`, the form the parser reads.
 pub fn utf16(text: &str) -> Vec<u16> {

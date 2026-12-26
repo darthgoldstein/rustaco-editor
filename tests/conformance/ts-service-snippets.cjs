@@ -1,0 +1,33 @@
+// TypeScript syntax in every place a JavaScript file rejects it, decorators everywhere they can and
+// cannot be written, and the declarations the navigation tree and the formatter treat specially.
+// [extension, source]
+module.exports = [
+  ['js', 'function f(a?: number, b: string = "") : void {}'],
+  ['js', 'class C<T> extends D<T> implements I, J { a?: number; private b; static c; accessor d; readonly e = 1; m?(): void; }'],
+  ['js', 'class C { constructor(private x, public readonly y: number) {} get a(): number { return 1 } set a(v: number) {} }'],
+  ['js', 'class C { declare a; abstract b(); override c() {} public static async d() {} }'],
+  ['js', 'abstract class C { m(); constructor(); }'],
+  ['js', 'import type { A } from "a"; import { type B, C } from "c"; export type { D }; export { type E }; import type F = require("f");'],
+  ['js', 'import X = N.Y; export = X; export default interface I {}'],
+  ['js', 'interface I { a(): void } type A<T> = T; enum E { a } const enum F {} declare const c: number; namespace N.M { } module "m" {}'],
+  ['js', 'const a = b as C; const d = e satisfies F; const g = h!; const i = <const>j; f<string>(1); new C<number>(); t<A>`x`;'],
+  ['jsx', 'const a = <C<string> x="1"/>; const b = <D<number>></D>;'],
+  ['js', 'export const x: number = 1, y!: string; let z?: any; function g<T>(this: T): asserts this is T {}'],
+  ['js', 'const h = <T>(a: T): T => a; const i = function <U>(u: U): U { return u }; const o = { m<V>(v: V): V { return v }, a?: 1, b! };'],
+  ['js', 'declare function f(): void; function g(); export default function (a): void {} const enum X {}'],
+  ['js', '@dec export class C {} export @dec class D {} @a export @b class E {} export default @c class F {} export @d default class G {}'],
+  ['js', '@dec function f() {} @dec const x = 1; class C { @dec constructor() {} @dec a; @dec m() {} m2(@dec p) {} static { } @dec static {} }'],
+  ['js', '@dec interface I {} @dec enum E {} @dec import a from "b"; @dec export * from "c"; @dec namespace N {} const o = { @dec a: 1 };'],
+  ['js', 'class C { [key: string]: number; const x; in y; out z }'],
+  ['js', 'export as namespace Lib; public const q = 1; export declare let r; async interface K {}'],
+  ['ts', 'class C { m(); } function f(a?, b?) {} const a = <any>b; @dec export @dec class D {}'],
+  ['ts', 'let a = 1 +; class { } if (x) else {} "abc'],
+  ['js', '/** @type {number} */ const a = 1; /** @param {string} b */ function f(b) {}'],
+  ['js', 'var a: number; for (const b: string of c) {} try {} catch (e: any) {}'],
+  ['mjs', 'await..=.'],
+  ['mts', 'await 1; const a = await (x);'],
+  ['cjs', 'await\n(a); with (b) {}'],
+  ['ts', 'await [a]; declare let await: any;'],
+  ['jsx', 'await /x/g; const a = <div/>;'],
+  ['ts', 'await(1); import.meta; var yield, static, interface;'],
+];
