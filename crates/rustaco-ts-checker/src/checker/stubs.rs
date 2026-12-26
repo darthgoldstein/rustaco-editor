@@ -22,11 +22,8 @@ macro_rules! stubs {
 
 stubs! {
     get_constraint_of_indexed_access(TypeId) -> TypeId;
-    get_constraint_of_conditional_type(TypeId) -> TypeId;
-    get_constraint_from_conditional_type(TypeId) -> TypeId;
     substitute_indexed_mapped_type(TypeId, TypeId) -> TypeId;
     is_mapped_type_generic_indexed_access(TypeId) -> bool;
-    get_simplified_conditional_type(TypeId, bool) -> TypeId;
     get_modifiers_type_from_mapped_type(TypeId) -> TypeId;
     type_predicate_to_string(&TypePredicate) -> Vec<u16>;
     get_type_predicate_from_body(Node) -> Option<std::rc::Rc<TypePredicate>>;
@@ -38,13 +35,9 @@ stubs! {
     is_global_symbol_constructor(Node) -> bool;
     get_type_from_template_type_node(Node) -> TypeId;
     get_type_from_mapped_type_node(Node) -> TypeId;
-    get_type_from_infer_type_node(Node) -> TypeId;
-    get_type_from_conditional_type_node(Node) -> TypeId;
     get_template_literal_type(&[Atom], &[TypeId]) -> TypeId;
-    get_infer_type_parameters(Node) -> Vec<TypeId>;
     get_global_es_symbol_type() -> TypeId;
     get_global_big_int_type() -> TypeId;
-    get_conditional_type_instantiation(TypeId, MapperId, bool, SymbolId, Option<List<TypeId>>) -> TypeId;
     get_builtin_iterator_return_type() -> TypeId;
     check_jsx_attribute(Node, u32) -> TypeId;
     check_jsx_self_closing_element_deferred(Node);

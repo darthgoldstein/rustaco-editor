@@ -308,10 +308,10 @@ impl<'p> Checker<'p> {
                         return Some(outer.into());
                     } else if kind == k::CONDITIONAL_TYPE {
                         let infer = self.get_infer_type_parameters(node);
-                        if outer.is_empty() && infer.is_empty() {
+                        if outer.is_empty() && infer.is_none() {
                             return None;
                         }
-                        outer.extend(infer);
+                        outer.extend(infer.iter().flat_map(|i| i.iter().copied()));
                         return Some(outer.into());
                     }
                     let declarations = self.get_effective_type_parameter_declarations(node);

@@ -10,6 +10,7 @@ mod calls;
 mod check;
 mod check_decls;
 mod classes;
+mod conditional;
 mod constraints;
 mod contextual;
 mod declaration_order;

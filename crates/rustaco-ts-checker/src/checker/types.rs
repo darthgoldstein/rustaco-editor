@@ -546,6 +546,22 @@ impl<'p> Checker<'p> {
         self.map_type_worker(t, &mut f, false)
     }
 
+    /// `mapTypeWithAlias`.
+    pub(crate) fn map_type_with_alias(
+        &mut self,
+        t: TypeId,
+        mut f: impl FnMut(&mut Self, TypeId) -> TypeId,
+        alias_symbol: SymbolId,
+        alias_type_arguments: Option<List<TypeId>>,
+    ) -> TypeId {
+        if self.flags(t) & type_flags::UNION != 0 && alias_symbol != 0 {
+            let types: Vec<TypeId> = self.types_of(t).into_iter().map(|part| f(self, part)).collect();
+            self.get_union_type_ex(&types, union_reduction::LITERAL, alias_symbol, alias_type_arguments, 0)
+        } else {
+            self.map_type(t, f)
+        }
+    }
+
     pub(crate) fn map_type_worker(
         &mut self,
         t: TypeId,

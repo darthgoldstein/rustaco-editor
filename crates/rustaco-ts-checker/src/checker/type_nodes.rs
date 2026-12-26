@@ -97,6 +97,7 @@ impl<'p> Checker<'p> {
     fn get_conditional_flow_type_of_type(&mut self, t: TypeId, node: Node) -> TypeId {
         let mut node = node;
         let mut covariant = true;
+        let mut constraints = Vec::new();
         while node.is_some() && !u::is_statement(self.tree(node), node.id) && self.kind(node) != k::JS_DOC {
             let parent = self.parent(node);
             if parent.is_none() {
@@ -109,7 +110,11 @@ impl<'p> Checker<'p> {
                 && self.kind(parent) == k::CONDITIONAL_TYPE
                 && node == self.child(parent, F::TrueType)
             {
-                self.unported("constraint implied by a conditional type");
+                let check = self.child(parent, F::CheckType);
+                let extends = self.child(parent, F::ExtendsType);
+                if let Some(constraint) = self.get_implied_constraint(t, check, extends) {
+                    constraints.push(constraint);
+                }
             }
             if self.flags(t) & tf::TYPE_PARAMETER != 0
                 && self.kind(parent) == k::MAPPED_TYPE
@@ -120,7 +125,26 @@ impl<'p> Checker<'p> {
             }
             node = parent;
         }
-        t
+        if constraints.is_empty() {
+            return t;
+        }
+        let constraint = self.get_intersection_type(&constraints);
+        self.get_substitution_type(t, constraint)
+    }
+
+    fn get_implied_constraint(&mut self, t: TypeId, check: Node, extends: Node) -> Option<TypeId> {
+        let unary = |c: &Self, n: Node| c.kind(n) == k::TUPLE_TYPE && c.elements(n, F::Elements).len() == 1;
+        if unary(self, check) && unary(self, extends) {
+            let check = self.elements(check, F::Elements)[0];
+            let extends = self.elements(extends, F::Elements)[0];
+            return self.get_implied_constraint(t, check, extends);
+        }
+        let checked = self.get_type_from_type_node(check);
+        if self.get_actual_type_variable(checked) == self.get_actual_type_variable(t) {
+            Some(self.get_type_from_type_node(extends))
+        } else {
+            None
+        }
     }
 
     fn get_type_from_this_type_node(&mut self, node: Node) -> TypeId {

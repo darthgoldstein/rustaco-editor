@@ -689,7 +689,7 @@ impl<'p> Checker<'p> {
         self.inference_contexts[state.context as usize].inferences.iter().position(|i| i.type_parameter == t)
     }
 
-    fn get_actual_type_variable(&mut self, t: TypeId) -> TypeId {
+    pub(crate) fn get_actual_type_variable(&mut self, t: TypeId) -> TypeId {
         match self.ty(t).data {
             TypeData::Substitution { base_type, .. } => self.get_actual_type_variable(base_type),
             TypeData::IndexedAccess { object_type, index_type, .. }
