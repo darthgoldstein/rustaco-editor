@@ -4,6 +4,7 @@
 
 pub mod data;
 mod access;
+mod awaited;
 mod binary;
 mod calls;
 mod check;
@@ -38,6 +39,7 @@ mod symbol_types;
 mod relations;
 mod signatures;
 mod symbols;
+mod this;
 mod tuples;
 mod type_nodes;
 mod union_members;
@@ -141,6 +143,9 @@ pub struct Checker<'p> {
     pub(crate) union_of_union_types: HashMap<String, TypeId>,
     pub(crate) intersection_types: HashMap<String, TypeId>,
     pub(crate) subtype_reductions: HashMap<String, Vec<TypeId>>,
+    pub(crate) promised_types: HashMap<TypeId, TypeId>,
+    pub(crate) awaited_types: HashMap<TypeId, TypeId>,
+    pub(crate) awaited_type_stack: Vec<TypeId>,
     pub(crate) inference_contexts: Vec<inference::InferenceContext>,
     pub(crate) inference_context_stack: Vec<(Node, u32)>,
     pub(crate) unknown_signature: SignatureId,
@@ -265,6 +270,9 @@ impl<'p> Checker<'p> {
             union_of_union_types: HashMap::new(),
             intersection_types: HashMap::new(),
             subtype_reductions: HashMap::new(),
+            promised_types: HashMap::new(),
+            awaited_types: HashMap::new(),
+            awaited_type_stack: Vec::new(),
             // Context 0 stands for none.
             inference_contexts: vec![inference::InferenceContext::none()],
             inference_context_stack: Vec::new(),

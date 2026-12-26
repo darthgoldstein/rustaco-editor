@@ -495,12 +495,37 @@ impl<'p> Checker<'p> {
             return t;
         }
         let value = self.symbol(symbol).value_declaration;
-        if value.is_some() && self.get_symbol_of_expando(value) != 0 {
-            self.unported("expando merges");
-        }
-        let t = self.get_type_of_func_class_enum_module_worker(symbol);
+        let expando = if value.is_some() { self.get_symbol_of_expando(value) } else { 0 };
+        let merged = if expando != 0 { self.merge_js_symbols(symbol, expando) } else { symbol };
+        let t = self.get_type_of_func_class_enum_module_worker(merged);
+        self.links_mut(merged).type_ = Some(t);
         self.links_mut(symbol).type_ = Some(t);
         t
+    }
+
+    /// The symbol of a function with the properties assigned to the variable it initializes.
+    fn merge_js_symbols(&mut self, target: SymbolId, source: SymbolId) -> SymbolId {
+        let inferred = if self.symbol(target).flags & sf::TRANSIENT != 0 { target } else { self.clone_symbol(target) };
+        if self.symbol(inferred).exports == 0 {
+            let table = self.create_symbol_table();
+            self.sym(inferred).exports = table;
+        }
+        if self.symbol(inferred).members == 0 {
+            let table = self.create_symbol_table();
+            self.sym(inferred).members = table;
+        }
+        let class = self.symbol(source).flags & sf::CLASS;
+        self.sym(inferred).flags |= class;
+        let (exports, members) = (self.symbol(source).exports, self.symbol(source).members);
+        if exports != 0 && self.table_len(exports) > 0 {
+            let into = self.symbol(inferred).exports;
+            self.merge_symbol_table(into, exports, false, 0);
+        }
+        if members != 0 && self.table_len(members) > 0 {
+            let into = self.symbol(inferred).members;
+            self.merge_symbol_table(into, members, false, 0);
+        }
+        inferred
     }
 
     fn get_type_of_func_class_enum_module_worker(&mut self, symbol: SymbolId) -> TypeId {

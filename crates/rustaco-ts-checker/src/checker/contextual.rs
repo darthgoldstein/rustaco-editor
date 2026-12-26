@@ -208,24 +208,6 @@ impl<'p> Checker<'p> {
         }
     }
 
-    pub(crate) fn get_contextual_this_parameter_type(&mut self, func: Node) -> Option<TypeId> {
-        if self.kind(func) == k::ARROW_FUNCTION {
-            return None;
-        }
-        if self.is_context_sensitive_function_or_object_literal_method(func) {
-            if let Some(signature) = self.get_contextual_signature(func) {
-                let this_parameter = self.signatures[signature as usize].this_parameter;
-                if this_parameter != 0 {
-                    return Some(self.get_type_of_symbol(this_parameter));
-                }
-            }
-        }
-        let in_js = self.is_in_js_file(func);
-        if self.program.options.no_implicit_this() || in_js {
-            self.unported("this types of object literal methods");
-        }
-        None
-    }
 
     fn get_contextual_type_for_return_expression(&mut self, node: Node, flags: u32) -> Option<TypeId> {
         let func = u::containing_function(self.tree(node), node.id);

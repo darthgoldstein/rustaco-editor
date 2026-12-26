@@ -30,7 +30,6 @@ stubs! {
     get_simplified_conditional_type(TypeId, bool) -> TypeId;
     get_modifiers_type_from_mapped_type(TypeId) -> TypeId;
     type_predicate_to_string(&TypePredicate) -> Vec<u16>;
-    create_promise_type(TypeId) -> TypeId;
     get_type_predicate_from_body(Node) -> Option<std::rc::Rc<TypePredicate>>;
     get_widened_type_for_assignment_declaration(SymbolId, TypeId) -> TypeId;
     get_type_for_declaration_from_js_doc_comment(Node) -> Option<TypeId>;
@@ -64,7 +63,6 @@ stubs! {
     get_global_record_symbol() -> SymbolId;
     is_function_type(TypeId) -> bool;
     check_assertion(Node, u32) -> TypeId;
-    check_await_expression(Node) -> TypeId;
     check_grammar_regular_expression_literal(Node);
     check_import_call_expression(Node) -> TypeId;
     check_indexed_access(Node, u32) -> TypeId;
@@ -81,10 +79,8 @@ stubs! {
     check_spread_expression(Node, u32) -> TypeId;
     check_synthetic_expression(Node) -> TypeId;
     check_tagged_template_expression(Node) -> TypeId;
-    check_this_expression(Node) -> TypeId;
     check_yield_expression(Node) -> TypeId;
     evaluate_string(Node) -> Option<Vec<u16>>;
-    get_awaited_type(TypeId) -> TypeId;
     get_flow_type_in_constructor(SymbolId, Node) -> TypeId;
     get_flow_type_in_static_blocks(SymbolId, Node) -> TypeId;
     get_flow_type_of_property(Node, SymbolId) -> TypeId;
@@ -108,13 +104,6 @@ stubs! {
 stubs! {
     get_iterated_type_or_element_type(u32, TypeId, TypeId, Node, bool) -> Option<TypeId>;
     check_iterated_type_or_element_type(u32, TypeId, TypeId, Node) -> TypeId;
-}
-
-stubs! {
-}
-
-stubs! {
-    get_awaited_type_of_promise(TypeId) -> Option<TypeId>;
 }
 
 stubs! {

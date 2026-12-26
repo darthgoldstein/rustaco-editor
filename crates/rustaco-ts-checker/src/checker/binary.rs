@@ -646,7 +646,7 @@ impl<'p> Checker<'p> {
         boolean
     }
 
-    fn all_types_assignable_to_kind(&mut self, t: TypeId, kind: u32) -> bool {
+    pub(crate) fn all_types_assignable_to_kind(&mut self, t: TypeId, kind: u32) -> bool {
         if self.flags(t) & tf::UNION != 0 {
             for part in self.types_of(t) {
                 if !self.all_types_assignable_to_kind(part, kind) {

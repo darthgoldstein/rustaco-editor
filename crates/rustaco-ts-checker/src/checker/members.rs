@@ -290,10 +290,35 @@ impl<'p> Checker<'p> {
             self.unported("resolveEntityName of this kind");
         };
         let flags = self.symbol(symbol).flags;
+        let parent = self.parent(name);
+        if flags & sf::ALIAS != 0 || parent.is_some() && self.kind(parent) == k::EXPORT_ASSIGNMENT {
+            let declaration = self.get_alias_declaration_from_name(name);
+            self.mark_symbol_of_alias_declaration_if_type_only(declaration, symbol, 0, true);
+        }
         if flags & meaning != 0 || dont_resolve_alias {
             symbol
         } else {
             self.resolve_alias(symbol)
+        }
+    }
+
+    fn get_alias_declaration_from_name(&self, mut node: Node) -> Node {
+        loop {
+            let parent = self.parent(node);
+            if parent.is_none() {
+                return Node::NONE;
+            }
+            match self.kind(parent) {
+                k::IMPORT_CLAUSE
+                | k::IMPORT_SPECIFIER
+                | k::NAMESPACE_IMPORT
+                | k::EXPORT_SPECIFIER
+                | k::EXPORT_ASSIGNMENT
+                | k::IMPORT_EQUALS_DECLARATION
+                | k::NAMESPACE_EXPORT => return parent,
+                k::QUALIFIED_NAME => node = parent,
+                _ => return Node::NONE,
+            }
         }
     }
 

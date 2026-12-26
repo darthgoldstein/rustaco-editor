@@ -185,6 +185,15 @@ impl<'p> Checker<'p> {
     // What aliases stand for.
 
     pub(crate) fn get_target_of_alias_declaration(&mut self, node: Node, dont_resolve_alias: bool) -> SymbolId {
+        let target = self.get_target_of_alias_declaration_worker(node, dont_resolve_alias);
+        // TypeScript records at each of these whether the alias passed through a type-only one.
+        if !matches!(self.kind(node), k::PROPERTY_ASSIGNMENT | k::SHORTHAND_PROPERTY_ASSIGNMENT) {
+            self.mark_symbol_of_alias_declaration_if_type_only(node, 0, target, false);
+        }
+        target
+    }
+
+    fn get_target_of_alias_declaration_worker(&mut self, node: Node, dont_resolve_alias: bool) -> SymbolId {
         match self.kind(node) {
             k::IMPORT_EQUALS_DECLARATION | k::VARIABLE_DECLARATION => self.get_target_of_import_equals_declaration(node, dont_resolve_alias),
             k::IMPORT_CLAUSE => {
@@ -251,7 +260,120 @@ impl<'p> Checker<'p> {
             }
             return resolved;
         }
-        self.get_symbol_of_part_of_right_hand_side_of_import_equals(reference, dont_resolve_alias)
+        let resolved = self.get_symbol_of_part_of_right_hand_side_of_import_equals(reference, dont_resolve_alias);
+        if self.mark_symbol_of_alias_declaration_if_type_only(node, 0, resolved, false)
+            && !self.is_type_only_import_or_export_declaration(node)
+        {
+            let symbol = self.get_symbol_of_declaration(node);
+            let type_only = self.get_type_only_alias_declaration(symbol, 0);
+            if type_only.is_some() {
+                let kind = self.kind(type_only);
+                let export = matches!(kind, k::EXPORT_SPECIFIER | k::EXPORT_DECLARATION);
+                let message = if export {
+                    d::An_import_alias_cannot_reference_a_declaration_that_was_exported_using_export_type
+                } else {
+                    d::An_import_alias_cannot_reference_a_declaration_that_was_imported_using_import_type
+                };
+                let related = if export { d::_0_was_exported_here } else { d::_0_was_imported_here };
+                let name = if kind == k::EXPORT_DECLARATION {
+                    utf16("*")
+                } else {
+                    let name = self.name(type_only);
+                    self.atoms.get(self.text(name)).to_vec()
+                };
+                let index = self.error(reference, message, &[]);
+                let related = self.diagnostic_for_node(type_only, related, &[&name]);
+                self.diagnostics[index].related.push(related);
+            }
+        }
+        resolved
+    }
+
+    pub(crate) fn is_type_only_import_or_export_declaration(&self, node: Node) -> bool {
+        let type_only = |n: Node| self.tree(n).node(n.id).bits & rustaco_ts_syntax::ast::bits::TYPE_ONLY != 0;
+        match self.kind(node) {
+            k::IMPORT_SPECIFIER => type_only(node) || type_only(self.parent(self.parent(node))),
+            k::NAMESPACE_IMPORT => type_only(self.parent(node)),
+            k::IMPORT_CLAUSE | k::IMPORT_EQUALS_DECLARATION => type_only(node),
+            k::EXPORT_SPECIFIER => type_only(node) || type_only(self.parent(self.parent(node))),
+            k::EXPORT_DECLARATION => {
+                type_only(node)
+                    && self.child(node, F::ModuleSpecifier).is_some()
+                    && self.child(node, F::ExportClause).is_none()
+            }
+            k::NAMESPACE_EXPORT => type_only(self.parent(node)),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn mark_symbol_of_alias_declaration_if_type_only(
+        &mut self,
+        declaration: Node,
+        immediate: SymbolId,
+        target: SymbolId,
+        overwrite_empty: bool,
+    ) -> bool {
+        if declaration.is_none() || self.kind(declaration) == k::PROPERTY_ACCESS_EXPRESSION {
+            return false;
+        }
+        let source = self.get_symbol_of_declaration(declaration);
+        if source == 0 {
+            return false;
+        }
+        if self.is_type_only_import_or_export_declaration(declaration) {
+            self.links_mut(source).type_only_declaration = Some(declaration);
+            return true;
+        }
+        self.mark_type_only_from(source, immediate, overwrite_empty)
+            || self.mark_type_only_from(source, target, overwrite_empty)
+    }
+
+    fn mark_type_only_from(&mut self, source: SymbolId, target: SymbolId, overwrite_empty: bool) -> bool {
+        let current = self.links(source).type_only_declaration;
+        if target != 0 && (current.is_none() || overwrite_empty && current == Some(Node::NONE)) {
+            let exports = self.symbol(target).exports;
+            let equals = if exports != 0 { self.table_get(exports, self.names.export_equals) } else { 0 };
+            let export = if equals != 0 { equals } else { target };
+            let declarations = self.symbol(export).declarations.clone();
+            let type_only = declarations
+                .into_iter()
+                .find(|&d| self.is_type_only_import_or_export_declaration(d))
+                .or_else(|| self.links(export).type_only_declaration)
+                .unwrap_or(Node::NONE);
+            self.links_mut(source).type_only_declaration = Some(type_only);
+        }
+        self.links(source).type_only_declaration.is_some_and(|n| n.is_some())
+    }
+
+    /// The type-only declaration an alias passes through; with `include`, only if what it stands
+    /// for has one of those meanings.
+    pub(crate) fn get_type_only_alias_declaration(&mut self, symbol: SymbolId, include: u32) -> Node {
+        if self.symbol(symbol).flags & sf::ALIAS == 0 {
+            return Node::NONE;
+        }
+        if self.links(symbol).type_only_declaration.is_none() {
+            self.links_mut(symbol).type_only_declaration = Some(Node::NONE);
+            let resolved = self.resolve_symbol(symbol);
+            let first = self.symbol(symbol).declarations.first().copied().unwrap_or(Node::NONE);
+            let alias = self.get_declaration_of_alias_symbol(symbol);
+            let immediate = if alias.is_some() { self.get_target_of_alias_declaration(alias, true) } else { 0 };
+            self.mark_symbol_of_alias_declaration_if_type_only(first, immediate, resolved, true);
+        }
+        let declaration = self.links(symbol).type_only_declaration.unwrap_or(Node::NONE);
+        if include == 0 || declaration.is_none() {
+            return declaration;
+        }
+        let target = if self.kind(declaration) == k::EXPORT_DECLARATION {
+            self.unported("type-only export stars")
+        } else {
+            let symbol = self.get_symbol_of_declaration(declaration);
+            self.resolve_alias(symbol)
+        };
+        if self.get_symbol_flags(target) & include != 0 {
+            declaration
+        } else {
+            Node::NONE
+        }
     }
 
     fn get_symbol_of_part_of_right_hand_side_of_import_equals(&mut self, name: Node, dont_resolve_alias: bool) -> SymbolId {

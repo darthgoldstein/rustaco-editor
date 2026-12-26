@@ -17,6 +17,7 @@ use crate::generated::flags::{symbol_flags as sf, type_flags as tf};
 #[derive(Default)]
 pub(crate) struct FlowState {
     reachable: HashMap<(u32, FlowId), bool>,
+    post_super: HashMap<(u32, FlowId), bool>,
     last: Option<((u32, FlowId), bool)>,
     /// The antecedents a label has while a reduce label is being followed.
     pub(super) reduced: HashMap<(u32, FlowId), Vec<FlowId>>,
@@ -129,6 +130,65 @@ impl<'p> Checker<'p> {
                 return result;
             } else {
                 return flags & ff::UNREACHABLE == 0;
+            }
+        }
+    }
+
+    /// Whether every path to `flow` has called `super()`.
+    pub(crate) fn is_post_super_flow_node(&mut self, file: u32, flow: FlowId) -> bool {
+        self.is_post_super_flow_node_worker(file, flow, false)
+    }
+
+    fn is_post_super_flow_node_worker(&mut self, file: u32, mut flow: FlowId, mut no_cache_check: bool) -> bool {
+        loop {
+            let node = &self.program.files[file as usize].bound.flow_nodes[flow as usize];
+            let flags = node.flags;
+            if flags & ff::SHARED != 0 {
+                if !no_cache_check {
+                    if let Some(&result) = self.flow.post_super.get(&(file, flow)) {
+                        return result;
+                    }
+                    let result = self.is_post_super_flow_node_worker(file, flow, true);
+                    self.flow.post_super.insert((file, flow), result);
+                    return result;
+                }
+                no_cache_check = false;
+            }
+            if flags & (ff::ASSIGNMENT | ff::CONDITION | ff::ARRAY_MUTATION | ff::SWITCH_CLAUSE) != 0 {
+                flow = node.antecedent;
+            } else if flags & ff::CALL != 0 {
+                let antecedent = node.antecedent;
+                let FlowData::Node(id) = node.data else { return false };
+                let call = Node { file, id };
+                let expression = self.expression(call);
+                if self.kind(expression) == k::SUPER_KEYWORD {
+                    return true;
+                }
+                flow = antecedent;
+            } else if flags & ff::BRANCH_LABEL != 0 {
+                for antecedent in self.label_antecedents(file, flow) {
+                    if !self.is_post_super_flow_node_worker(file, antecedent, false) {
+                        return false;
+                    }
+                }
+                return true;
+            } else if flags & ff::LOOP_LABEL != 0 {
+                match self.label_antecedents(file, flow).first() {
+                    Some(&first) => flow = first,
+                    None => return false,
+                }
+            } else if flags & ff::REDUCE_LABEL != 0 {
+                let antecedent = node.antecedent;
+                let FlowData::Reduce { target, antecedents } = node.data.clone() else { return false };
+                let save = self.flow.reduced.insert((file, target), antecedents);
+                let result = self.is_post_super_flow_node_worker(file, antecedent, false);
+                match save {
+                    Some(save) => self.flow.reduced.insert((file, target), save),
+                    None => self.flow.reduced.remove(&(file, target)),
+                };
+                return result;
+            } else {
+                return flags & ff::UNREACHABLE != 0;
             }
         }
     }

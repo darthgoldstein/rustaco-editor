@@ -1,6 +1,7 @@
 //! Function expressions, arrow functions and object literal methods, and the return types
 //! inferred from function bodies.
 
+use rustaco_ts_syntax::diagnostics as d;
 use rustaco_ts_syntax::kind as k;
 use rustaco_ts_syntax::schema::F;
 
@@ -298,15 +299,24 @@ impl<'p> Checker<'p> {
         if flags & GENERATOR != 0 {
             self.unported("generator return types");
         }
-        if is_async {
-            self.unported("async return types");
-        }
         let fallback = self.intrinsics.void;
         let return_type = if self.kind(body) != k::BLOCK {
-            self.check_expression_cached(body, mode & !check_mode::SKIP_GENERIC_FUNCTIONS)
+            let t = self.check_expression_cached(body, mode & !check_mode::SKIP_GENERIC_FUNCTIONS);
+            if is_async {
+                let awaited = self.check_awaited_type(
+                    t,
+                    false,
+                    func,
+                    d::The_return_type_of_an_async_function_must_either_be_a_valid_promise_or_must_not_contain_a_callable_then_member,
+                );
+                self.unwrap_awaited_type(awaited)
+            } else {
+                t
+            }
         } else {
             let Some(types) = self.check_and_aggregate_return_expression_types(func, mode) else {
-                return self.intrinsics.never;
+                let never = self.intrinsics.never;
+                return if is_async { self.create_promise_return_type(func, never) } else { never };
             };
             if types.is_empty() {
                 let contextual = self.get_contextual_return_type(func, 0);
@@ -315,7 +325,8 @@ impl<'p> Checker<'p> {
                     let unwrapped = if unwrapped != 0 { unwrapped } else { self.intrinsics.void };
                     self.flags(unwrapped) & tf::UNDEFINED != 0
                 });
-                return if undefined { self.intrinsics.undefined } else { self.intrinsics.void };
+                let t = if undefined { self.intrinsics.undefined } else { self.intrinsics.void };
+                return if is_async { self.create_promise_return_type(func, t) } else { t };
             }
             self.get_union_type_ex(&types, union_reduction::SUBTYPE, 0, None, 0)
         };
@@ -332,14 +343,20 @@ impl<'p> Checker<'p> {
                         self.instantiate_contextual_type(Some(returned), func, 0).unwrap_or(returned)
                     }
                 });
+                let contextual = if is_async {
+                    contextual.and_then(|t| self.get_promised_type_of_promise(t, Node::NONE))
+                } else {
+                    contextual
+                };
                 return_type = self.get_widened_literal_like_type_for_contextual_type(return_type, contextual);
             }
             return_type = self.get_widened_type(return_type);
         }
-        if return_type != 0 {
-            return_type
+        let result = if return_type != 0 { return_type } else { fallback };
+        if is_async {
+            self.create_promise_type(result)
         } else {
-            fallback
+            result
         }
     }
 
@@ -366,9 +383,19 @@ impl<'p> Checker<'p> {
         };
         let return_type = self.get_return_type_of_signature(signature);
         let flags = self.function_flags(declaration);
-        if widening_kind != 1 || flags & (ASYNC | GENERATOR) != 0 {
+        if widening_kind != 1 || flags & GENERATOR != 0 {
             self.unported("widening errors in async functions and generators");
         }
+        let return_type = if flags & ASYNC != 0 {
+            let awaited = self.awaited_type_no_alias(return_type, None);
+            if awaited != 0 {
+                awaited
+            } else {
+                return_type
+            }
+        } else {
+            return_type
+        };
         self.is_generic_type(return_type)
     }
 
@@ -479,7 +506,16 @@ impl<'p> Checker<'p> {
                     }
                 }
             }
-            let t = self.check_expression_cached(expression, mode & !check_mode::SKIP_GENERIC_FUNCTIONS);
+            let mut t = self.check_expression_cached(expression, mode & !check_mode::SKIP_GENERIC_FUNCTIONS);
+            if flags & ASYNC != 0 {
+                let awaited = self.check_awaited_type(
+                    t,
+                    false,
+                    func,
+                    d::The_return_type_of_an_async_function_must_either_be_a_valid_promise_or_must_not_contain_a_callable_then_member,
+                );
+                t = self.unwrap_awaited_type(awaited);
+            }
             if self.flags(t) & tf::NEVER != 0 {
                 of_type_never = true;
             }

@@ -333,7 +333,7 @@ impl<'p> Checker<'p> {
                     self.unported("checkGeneratorInstantiationAssignabilityToReturnType");
                 }
             } else if flags & 3 == function_flags::ASYNC {
-                self.unported("checkAsyncFunctionReturnType");
+                self.check_async_function_return_type(node, return_type_node, return_type_node);
             }
         }
         if kind != k::INDEX_SIGNATURE && kind != k::JS_DOC_FUNCTION_TYPE {

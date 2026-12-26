@@ -640,7 +640,7 @@ impl<'p> Checker<'p> {
             && self.symbol(result).flags & sf::VALUE == 0
             && !self.is_valid_type_only_alias_use_site(location)
         {
-            let type_only = self.get_type_only_alias_declaration_excluding(result, sf::VALUE);
+            let type_only = self.get_type_only_alias_declaration(result, sf::VALUE);
             if type_only.is_some() {
                 let kind = self.kind(type_only);
                 let message = if matches!(kind, k::EXPORT_SPECIFIER | k::EXPORT_DECLARATION | k::NAMESPACE_EXPORT) {
@@ -659,12 +659,11 @@ impl<'p> Checker<'p> {
         let _ = bits::TYPE_ONLY;
     }
 
-    fn get_type_only_alias_declaration_excluding(&mut self, _symbol: SymbolId, _include: u32) -> Node {
-        self.unported("getTypeOnlyAliasDeclaration")
-    }
-
-    fn add_type_only_declaration_related_info(&mut self, _index: usize, _declaration: Node, _name: &[u16]) {
-        self.unported("addTypeOnlyDeclarationRelatedInfo")
+    fn add_type_only_declaration_related_info(&mut self, index: usize, declaration: Node, name: &[u16]) {
+        let exported = matches!(self.kind(declaration), k::EXPORT_SPECIFIER | k::EXPORT_DECLARATION | k::NAMESPACE_EXPORT);
+        let message = if exported { d::_0_was_exported_here } else { d::_0_was_imported_here };
+        let related = self.diagnostic_for_node(declaration, message, &[name]);
+        self.diagnostics[index].related.push(related);
     }
 
     fn is_valid_type_only_alias_use_site(&mut self, location: Node) -> bool {
