@@ -1,0 +1,9 @@
+[package]
+name = "rustaco-ts-syntax"
+description = "Exact port of the TypeScript 5.9.3 scanner and parser that Monaco 0.58.0 pins"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]

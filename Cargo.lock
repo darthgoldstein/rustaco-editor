@@ -121,6 +121,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustaco-ts-syntax"
+version = "0.1.0"
+
+[[package]]
 name = "rustaco-wasm"
 version = "0.1.0"
 dependencies = [
