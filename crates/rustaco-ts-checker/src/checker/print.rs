@@ -1213,7 +1213,6 @@ impl<'p> Checker<'p> {
         }
         let symbol = self.ty(t).symbol;
         let name = self.symbol_name_as_written(symbol);
-        builder.length += name.len() + 1;
         text.extend(name);
         if let Some(constraint) = constraint {
             text.extend(utf16(" extends "));
@@ -1525,7 +1524,9 @@ impl<'p> Checker<'p> {
         } else {
             self.symbol_name_as_written(symbol)
         };
-        builder.length += name.len() + 1;
+        // TypeScript counts the first name of the chain twice.
+        let first = name.iter().position(|&c| c == u16::from(b'.')).unwrap_or(name.len());
+        builder.length += name.len() + 1 + first + 1;
         let mut named = None;
         match arguments {
             Some(arguments) if !arguments.is_empty() => {
