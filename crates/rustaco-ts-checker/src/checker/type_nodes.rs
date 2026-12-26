@@ -121,7 +121,18 @@ impl<'p> Checker<'p> {
                 && self.child(parent, F::NameType).is_none()
                 && node == self.type_node(parent)
             {
-                self.unported("constraint implied by a mapped type");
+                let mapped = self.get_type_from_type_node(parent);
+                if self.get_type_parameter_from_mapped_type(mapped) == self.get_actual_type_variable(t) {
+                    if let Some(parameter) = self.get_homomorphic_type_variable(mapped) {
+                        if let Some(constraint) = self.get_constraint_of_type_parameter(parameter) {
+                            if self.every_type(constraint, |c, p| c.is_array_or_tuple_type(p)) {
+                                let number = self.intrinsics.number;
+                                let numeric = self.intrinsics.numeric_string;
+                                constraints.push(self.get_union_type(&[number, numeric]));
+                            }
+                        }
+                    }
+                }
             }
             node = parent;
         }

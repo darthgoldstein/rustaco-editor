@@ -116,7 +116,7 @@ impl<'p> Checker<'p> {
                 links.instantiations = Some(std::iter::once((id, t)).collect());
             }
             if t == self.intrinsics.intrinsic_marker && self.atoms.get(self.symbol(symbol).name) == utf16("BuiltinIteratorReturn") {
-                t = self.get_builtin_iterator_return_type();
+                t = if self.program.options.strict_builtin_iterator_return() { self.intrinsics.undefined } else { self.intrinsics.any };
             }
         } else {
             t = self.intrinsics.error;

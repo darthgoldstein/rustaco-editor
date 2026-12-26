@@ -1368,6 +1368,29 @@ impl<'p> Checker<'p> {
         result
     }
 
+    pub(crate) fn check_satisfies_expression(&mut self, node: Node) -> TypeId {
+        let target = self.type_node(node);
+        self.check_source_element(target);
+        let expression = self.expression(node);
+        let expression_type = self.check_expression(expression, 0);
+        let target_type = self.get_type_from_type_node(target);
+        if self.is_error_type(target_type) {
+            return target_type;
+        }
+        let mut error_node = self.parent(target);
+        while error_node.is_some() && !matches!(self.kind(error_node), k::SATISFIES_EXPRESSION | k::JS_DOC_SATISFIES_TAG) {
+            error_node = self.parent(error_node);
+        }
+        self.check_type_assignable_to_and_optionally_elaborate(
+            expression_type,
+            target_type,
+            error_node,
+            expression,
+            Some(d::Type_0_does_not_satisfy_the_expected_type_1),
+        );
+        expression_type
+    }
+
     // ---- assertions --------------------------------------------------------------------------
 
     pub(crate) fn check_assertion(&mut self, node: Node, mode: u32) -> TypeId {
