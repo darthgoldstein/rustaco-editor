@@ -91,7 +91,6 @@ stubs! {
     get_return_type_of_single_non_generic_signature_of_call_chain(Node) -> Option<TypeId>;
     get_type_for_binding_element(Node) -> Option<TypeId>;
     get_type_from_binding_pattern(Node, bool, bool) -> TypeId;
-    instantiate_contextual_generic_function(Node, TypeId, u32) -> TypeId;
     is_js_doc_optional_parameter(Node) -> bool;
     is_js_doc_optional_property_like_tag(Node) -> bool;
     is_symbol_or_symbol_for_call(Node) -> bool;

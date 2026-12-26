@@ -1,14 +1,15 @@
 //! Function expressions, arrow functions and object literal methods, and the return types
 //! inferred from function bodies.
 
-use rustaco_ts_syntax::diagnostics as d;
 use rustaco_ts_syntax::kind as k;
 use rustaco_ts_syntax::schema::F;
 
 use super::data::*;
+use super::relations::Relation;
 use super::Checker;
 use crate::generated::flags::{
-    check_mode, object_flags as of, signature_flags as sg, type_flags as tf, union_reduction,
+    check_mode, context_flags, inference_flags, object_flags as of, signature_flags as sg, type_flags as tf,
+    union_reduction,
 };
 
 const ASYNC: u32 = 2;
@@ -369,6 +370,78 @@ impl<'p> Checker<'p> {
             self.unported("widening errors in async functions and generators");
         }
         self.is_generic_type(return_type)
+    }
+
+    pub(crate) fn instantiate_contextual_generic_function(&mut self, node: Node, t: TypeId, mode: u32) -> TypeId {
+        if mode & (check_mode::INFERENTIAL | check_mode::SKIP_GENERIC_FUNCTIONS) == 0 {
+            return t;
+        }
+        let call = self.get_single_signature(t, false, true);
+        let construct = self.get_single_signature(t, true, true);
+        let Some(signature) = call.or(construct) else { return t };
+        if self.signatures[signature as usize].type_parameters.is_none() {
+            return t;
+        }
+        let Some(contextual) = self.get_apparent_type_of_contextual_type(node, context_flags::NONE) else {
+            return t;
+        };
+        let contextual = self.get_non_nullable_type(contextual);
+        let Some(contextual_signature) = self.get_single_signature(contextual, call.is_none(), false) else {
+            return t;
+        };
+        if self.signatures[contextual_signature as usize].type_parameters.is_some() {
+            return t;
+        }
+        let context = self.get_inference_context(node);
+        if mode & check_mode::SKIP_GENERIC_FUNCTIONS != 0 {
+            if mode & check_mode::INFERENTIAL != 0 && context != 0 {
+                self.inference_contexts[context as usize].flags |= inference_flags::SKIPPED_GENERIC_FUNCTION;
+            }
+            return self.intrinsics.any_function;
+        }
+        if context == 0 {
+            return t;
+        }
+        let outer = self.inference_contexts[context as usize].signature;
+        if outer != 0 {
+            let returned = self.get_return_type_of_signature(outer);
+            let returned_signature = self
+                .get_single_signature(returned, false, false)
+                .or_else(|| self.get_single_signature(returned, true, false));
+            if returned_signature.is_some_and(|s| self.signatures[s as usize].type_parameters.is_none())
+                && !self.inference_contexts[context as usize]
+                    .inferences
+                    .iter()
+                    .all(|i| i.candidates.is_some() || i.contra_candidates.is_some())
+            {
+                self.unported("higher order function type inference");
+            }
+        }
+        let instantiated = self.instantiate_signature_in_context_of_ex(
+            signature,
+            contextual_signature,
+            context,
+            Relation::Assignable,
+        );
+        self.get_or_create_type_from_signature(instantiated)
+    }
+
+    pub(crate) fn get_or_create_type_from_signature(&mut self, signature: SignatureId) -> TypeId {
+        let cached = self.signatures[signature as usize].isolated_signature_type;
+        if cached != 0 {
+            return cached;
+        }
+        let declaration = self.signatures[signature as usize].declaration;
+        let constructor = declaration.is_none()
+            || matches!(self.kind(declaration), k::CONSTRUCTOR | k::CONSTRUCT_SIGNATURE | k::CONSTRUCTOR_TYPE);
+        let symbol = if declaration.is_some() { self.node_symbol(declaration) } else { 0 };
+        let calls: List<SignatureId> = if constructor { empty_list() } else { vec![signature].into() };
+        let constructs: List<SignatureId> = if constructor { vec![signature].into() } else { empty_list() };
+        let members = self.empty_symbols;
+        let t = self.create_anonymous_type(symbol, members, calls, constructs, empty_list());
+        self.ty_mut(t).object_flags |= of::SINGLE_SIGNATURE_TYPE;
+        self.signatures[signature as usize].isolated_signature_type = t;
+        t
     }
 
     /// `None` where the function never returns.
