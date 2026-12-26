@@ -1011,12 +1011,6 @@ impl<'p> Checker<'p> {
         self.current_node = save;
     }
 
-    pub(crate) fn check_decorators(&mut self, node: Node) {
-        if self.elements(node, F::Modifiers).iter().any(|&m| self.kind(m) == k::DECORATOR) {
-            self.unported("checkDecorators");
-        }
-    }
-
     fn check_missing_declaration(&mut self, node: Node) {
         self.check_decorators(node);
     }

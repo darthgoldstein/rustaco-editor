@@ -20,7 +20,7 @@ use crate::generated::flags::{
 /// An effective argument of a call. TypeScript makes synthetic expression nodes for the arguments
 /// that have no node of their own.
 #[derive(Clone, Copy)]
-enum Arg {
+pub(crate) enum Arg {
     Node(Node),
     Synthetic { at: Node, type_: TypeId, spread: bool, name: Node },
 }
@@ -138,7 +138,7 @@ impl<'p> Checker<'p> {
             k::CALL_EXPRESSION => self.resolve_call_expression(node, mode),
             k::NEW_EXPRESSION => self.resolve_new_expression(node, mode),
             k::TAGGED_TEMPLATE_EXPRESSION => self.unported("tagged template calls"),
-            k::DECORATOR => self.unported("decorator calls"),
+            k::DECORATOR => self.resolve_decorator(node),
             k::BINARY_EXPRESSION => self.unported("instanceof with Symbol.hasInstance"),
             _ => self.unported("JSX signatures"),
         };
@@ -154,7 +154,7 @@ impl<'p> Checker<'p> {
         self.untyped_call(node);
     }
 
-    fn untyped_call(&mut self, node: Node) -> SignatureId {
+    pub(crate) fn untyped_call(&mut self, node: Node) -> SignatureId {
         if matches!(self.kind(node), k::CALL_EXPRESSION | k::NEW_EXPRESSION) {
             for argument in self.elements(node, F::TypeArguments) {
                 self.check_source_element(argument);
@@ -170,12 +170,13 @@ impl<'p> Checker<'p> {
                 let left = self.child(node, F::Left);
                 self.check_expression(left, 0);
             }
+            k::DECORATOR => {}
             _ => self.unported("untyped calls of this kind"),
         }
         self.any_signature
     }
 
-    fn resolve_error_call(&mut self, node: Node) -> SignatureId {
+    pub(crate) fn resolve_error_call(&mut self, node: Node) -> SignatureId {
         self.untyped_call(node);
         self.unknown_signature
     }
@@ -245,7 +246,7 @@ impl<'p> Checker<'p> {
                         related = Some(self.diagnostic_for_node(expression, d::Are_you_missing_a_semicolon, &[]));
                     }
                 }
-                self.invocation_error(expression, apparent, false, related);
+                self.invocation_error(expression, apparent, false, related, None);
             }
             return self.resolve_error_call(node);
         }
@@ -264,7 +265,7 @@ impl<'p> Checker<'p> {
         self.resolve_call(node, calls, mode, chain_flags, None)
     }
 
-    fn is_untyped_function_call(&mut self, func_type: TypeId, apparent: TypeId, calls: usize, constructs: usize) -> bool {
+    pub(crate) fn is_untyped_function_call(&mut self, func_type: TypeId, apparent: TypeId, calls: usize, constructs: usize) -> bool {
         self.flags(func_type) & tf::ANY != 0
             || self.flags(apparent) & tf::ANY != 0 && self.flags(func_type) & tf::TYPE_PARAMETER != 0
             || calls == 0
@@ -332,7 +333,7 @@ impl<'p> Checker<'p> {
             }
             return signature;
         }
-        self.invocation_error(expression, t, true, None);
+        self.invocation_error(expression, t, true, None, None);
         self.resolve_error_call(node)
     }
 
@@ -393,7 +394,14 @@ impl<'p> Checker<'p> {
         self.ty(first).symbol == target || self.type_has_protected_accessible_base(target, first)
     }
 
-    fn invocation_error(&mut self, target: Node, apparent: TypeId, construct: bool, related: Option<Diagnostic>) {
+    pub(crate) fn invocation_error(
+        &mut self,
+        target: Node,
+        apparent: TypeId,
+        construct: bool,
+        related: Option<Diagnostic>,
+        outer: Option<Message>,
+    ) {
         let call = !construct;
         let then = self.atoms.intern(&"then".encode_utf16().collect::<Vec<u16>>());
         let maybe_missing_await = if self.get_property_of_type(apparent, then) != 0 {
@@ -459,7 +467,10 @@ impl<'p> Checker<'p> {
                 head = d::This_expression_is_not_callable_because_it_is_a_get_accessor_Did_you_mean_to_use_it_without;
             }
         }
-        let chain = MessageChain::chain(info, head, &[]);
+        let mut chain = MessageChain::chain(info, head, &[]);
+        if let Some(outer) = outer {
+            chain = MessageChain::chain(Some(chain), outer, &[]);
+        }
         let mut diagnostic = self.diagnostic_for_node_from_chain(target, chain);
         if maybe_missing_await {
             let await_hint = self.diagnostic_for_node(target, d::Did_you_forget_to_use_await, &[]);
@@ -590,6 +601,14 @@ impl<'p> Checker<'p> {
         }
     }
 
+    /// `getEffectiveCheckNode`: a made-up argument is its own node.
+    fn argument_check_node(&mut self, arg: Arg) -> Node {
+        match arg {
+            Arg::Node(n) => self.at(n, u::skip_outer_expressions(self.tree(n), n.id, u::outer::PARENTHESES | u::outer::SATISFIES)),
+            Arg::Synthetic { at, .. } => at,
+        }
+    }
+
     fn check_argument(&mut self, arg: Arg, contextual: TypeId, context: u32, mode: u32) -> TypeId {
         match arg {
             Arg::Node(n) => self.check_expression_in_inference(n, contextual, context, mode),
@@ -612,12 +631,17 @@ impl<'p> Checker<'p> {
         let args = call.args.len();
         let parameters = self.get_parameter_count(signature);
         let minimum = self.get_min_argument_count(signature, 0);
-        if !self.has_list(node, F::Arguments) {
-            return minimum == 0;
-        }
-        let incomplete = self
-            .list_info(node, F::Arguments)
-            .is_some_and(|(_, end, _)| end == self.tree(node).node(node.id).end as usize);
+        let (args, incomplete) = if self.kind(node) == k::DECORATOR {
+            (self.decorator_argument_count(node, signature), false)
+        } else {
+            if !self.has_list(node, F::Arguments) {
+                return minimum == 0;
+            }
+            let incomplete = self
+                .list_info(node, F::Arguments)
+                .is_some_and(|(_, end, _)| end == self.tree(node).node(node.id).end as usize);
+            (args, incomplete)
+        };
         if let Some(spread) = self.spread_argument_index(&call.args) {
             return spread >= minimum && (self.has_effective_rest_parameter(signature) || spread < parameters);
         }
@@ -960,8 +984,7 @@ impl<'p> Checker<'p> {
             } else {
                 t
             };
-            let at = self.arg_node(arg);
-            let at = self.at(at, u::skip_outer_expressions(self.tree(at), at.id, u::outer::PARENTHESES | u::outer::SATISFIES));
+            let at = self.argument_check_node(arg);
             let error_node = if report { at } else { Node::NONE };
             if !self.check_type_related_to_and_optionally_elaborate(
                 checked,
@@ -988,7 +1011,7 @@ impl<'p> Checker<'p> {
                 } else {
                     let first = self.arg_node(call.args[count]);
                     error_node = if remaining == 1 {
-                        self.at(first, u::skip_outer_expressions(self.tree(first), first.id, u::outer::PARENTHESES | u::outer::SATISFIES))
+                        self.argument_check_node(call.args[count])
                     } else {
                         // A synthetic expression spanning the remaining arguments.
                         let last = self.arg_node(call.args[call.args.len() - 1]);
@@ -1049,6 +1072,9 @@ impl<'p> Checker<'p> {
     }
 
     fn get_effective_call_arguments(&mut self, node: Node) -> Vec<Arg> {
+        if self.kind(node) == k::DECORATOR {
+            return self.get_effective_decorator_arguments(node);
+        }
         let arguments = self.elements(node, F::Arguments);
         let Some(spread) = arguments.iter().position(|&a| self.kind(a) == k::SPREAD_ELEMENT) else {
             return arguments.into_iter().map(Arg::Node).collect();
@@ -1126,7 +1152,13 @@ impl<'p> Checker<'p> {
         }
         let range = if has_rest || min >= max { min.to_string() } else { format!("{min}-{max}") };
         let void_promise = !has_rest && range == "1" && args == 0 && self.is_promise_resolve_arity_error(node);
-        let message = if has_rest {
+        let message = if self.kind(node) == k::DECORATOR {
+            if has_rest {
+                d::The_runtime_will_invoke_the_decorator_with_1_arguments_but_the_decorator_expects_at_least_0
+            } else {
+                d::The_runtime_will_invoke_the_decorator_with_1_arguments_but_the_decorator_expects_0
+            }
+        } else if has_rest {
             d::Expected_at_least_0_arguments_but_got_1
         } else if void_promise {
             d::Expected_0_arguments_but_got_1_Did_you_forget_to_include_void_in_your_type_argument_to_Promise
@@ -1283,7 +1315,7 @@ impl<'p> Checker<'p> {
         diagnostic
     }
 
-    fn resolve_call(
+    pub(crate) fn resolve_call(
         &mut self,
         node: Node,
         signatures: Vec<SignatureId>,

@@ -559,12 +559,35 @@ impl<'p> Checker<'p> {
                 && self.child(declaration, F::DotDotDotToken).is_none()
             {
                 let function = self.parent(declaration);
-                if self.parameters_of(function).len() >= 2 && self.is_context_sensitive_function_or_object_literal_method(function) {
+                if self.parameters_of(function).len() >= 2
+                    && self.is_context_sensitive_function_or_object_literal_method(function)
+                    && self.has_contextual_rest_tuple_union(function)
+                {
                     self.unported("narrowing parameters of a contextual rest tuple");
                 }
             }
         }
         t
+    }
+
+    /// Whether the parameters are the elements of one rest parameter typed as a union of tuples,
+    /// which narrows them together.
+    fn has_contextual_rest_tuple_union(&mut self, function: Node) -> bool {
+        let Some(contextual) = self.get_contextual_signature(function) else { return false };
+        let parameters = self.signatures[contextual as usize].parameters.clone();
+        if parameters.len() != 1 || !self.has_rest_parameter_flag(contextual) {
+            return false;
+        }
+        let rest = self.get_type_of_symbol(parameters[0]);
+        let context = self.get_inference_context(function);
+        let rest = if context != 0 {
+            let mapper = self.inference_contexts[context as usize].non_fixing_mapper;
+            self.instantiate_type(rest, mapper)
+        } else {
+            rest
+        };
+        let rest = self.get_reduced_apparent_type(rest);
+        self.flags(rest) & tf::UNION != 0 && self.every_type(rest, |c, t| c.is_tuple_type(t))
     }
 
     fn check_identifier_calculate_node_check_flags(&mut self, node: Node, symbol: SymbolId) {

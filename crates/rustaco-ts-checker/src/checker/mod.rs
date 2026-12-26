@@ -15,6 +15,7 @@ mod constraints;
 mod contextual;
 mod declaration_order;
 mod declared;
+mod decorators;
 mod destructuring;
 mod enums;
 mod expressions;
@@ -170,6 +171,8 @@ pub struct Checker<'p> {
     pub(crate) inference_context_stack: Vec<(Node, u32)>,
     pub(crate) unknown_signature: SignatureId,
     pub(crate) any_signature: SignatureId,
+    /// The narrowed decorator contexts, by `private`, `static` and the name's type.
+    pub(crate) decorator_context_overrides: HashMap<(bool, bool, TypeId), TypeId>,
     pub(crate) resolving_signature: SignatureId,
     pub(crate) silent_never_signature: SignatureId,
 
@@ -241,6 +244,8 @@ pub struct Checker<'p> {
 /// `NodeLinks`.
 #[derive(Default)]
 pub(crate) struct NodeLinks {
+    /// `decoratorSignature` of a decorated declaration; the any signature stands for none.
+    pub decorator_signature: Option<SignatureId>,
     pub flags: u32,
     pub resolved_type: Option<TypeId>,
     pub resolved_symbol: Option<SymbolId>,
@@ -309,6 +314,7 @@ impl<'p> Checker<'p> {
             inference_context_stack: Vec::new(),
             unknown_signature: 0,
             any_signature: 0,
+            decorator_context_overrides: HashMap::new(),
             resolving_signature: 0,
             silent_never_signature: 0,
             node_links: HashMap::new(),
@@ -584,6 +590,12 @@ impl<'p> Checker<'p> {
         } else {
             0
         }
+    }
+
+    pub(crate) fn is_global_symbol_constructor(&mut self, node: Node) -> bool {
+        let symbol = self.node_symbol(node);
+        let global = self.get_global_symbol("SymbolConstructor", symbol_flags::TYPE, false);
+        global != 0 && symbol != 0 && symbol == global
     }
 
     pub(crate) fn get_global_type_alias_symbol(&mut self, name: &str, arity: usize) -> SymbolId {

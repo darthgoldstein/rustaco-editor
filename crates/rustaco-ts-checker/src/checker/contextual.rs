@@ -68,7 +68,7 @@ impl<'p> Checker<'p> {
                 Some(self.get_union_type(&[awaited, like]))
             }
             k::CALL_EXPRESSION | k::NEW_EXPRESSION => self.get_contextual_type_for_argument(parent, node),
-            k::DECORATOR => self.unported("contextual type of a decorator"),
+            k::DECORATOR => self.get_contextual_type_for_decorator(parent),
             k::TYPE_ASSERTION_EXPRESSION | k::AS_EXPRESSION => {
                 let type_node = self.type_node(parent);
                 if self.is_const_type_reference(type_node) {

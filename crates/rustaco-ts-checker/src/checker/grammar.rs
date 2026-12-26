@@ -38,7 +38,7 @@ impl<'p> Checker<'p> {
         self.grammar_error_on_node(node, message, &args)
     }
 
-    fn node_can_be_decorated(&mut self, node: Node) -> bool {
+    pub(crate) fn node_can_be_decorated(&mut self, node: Node) -> bool {
         let legacy = self.program.options.experimental_decorators;
         if legacy {
             let name = self.name(node);

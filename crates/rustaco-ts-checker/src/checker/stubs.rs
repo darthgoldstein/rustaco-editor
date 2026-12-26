@@ -28,7 +28,6 @@ stubs! {
     get_substitution_type(TypeId, TypeId) -> TypeId;
     get_string_mapping_type(SymbolId, TypeId) -> TypeId;
     get_no_infer_type(TypeId) -> TypeId;
-    is_global_symbol_constructor(Node) -> bool;
     get_type_from_template_type_node(Node) -> TypeId;
     get_template_literal_type(&[Atom], &[TypeId]) -> TypeId;
     check_jsx_attribute(Node, u32) -> TypeId;
