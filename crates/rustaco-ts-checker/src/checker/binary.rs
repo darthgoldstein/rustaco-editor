@@ -58,8 +58,7 @@ impl<'p> Checker<'p> {
                     {
                         let right = self.child(node, F::Right);
                         let source = self.check_expression(right, mode);
-                        let this = self.kind(right) == k::THIS_KEYWORD;
-                        last = self.check_destructuring_assignment(left, source, mode, this);
+                        last = self.check_destructuring_assignment(left, source, mode);
                         stack.pop();
                         continue;
                     }
@@ -122,8 +121,7 @@ impl<'p> Checker<'p> {
         let operator = self.kind(token);
         if operator == k::EQUALS_TOKEN && matches!(self.kind(left), k::OBJECT_LITERAL_EXPRESSION | k::ARRAY_LITERAL_EXPRESSION) {
             let source = self.check_expression(right, mode);
-            let this = self.kind(right) == k::THIS_KEYWORD;
-            return self.check_destructuring_assignment(left, source, mode, this);
+            return self.check_destructuring_assignment(left, source, mode);
         }
         let left_type = if is_binary_logical_operator(operator) {
             self.check_truthiness_expression(left, mode)

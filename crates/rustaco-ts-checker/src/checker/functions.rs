@@ -285,7 +285,12 @@ impl<'p> Checker<'p> {
         if declaration.is_some() {
             let name = self.name(declaration);
             if self.kind(name) != k::IDENTIFIER {
-                self.unported("contextually typed binding patterns");
+                if self.links(parameter).type_ == Some(self.intrinsics.unknown) {
+                    let from_pattern = self.get_type_from_binding_pattern(name, false, false);
+                    self.links_mut(parameter).type_ = Some(from_pattern);
+                }
+                let t = self.links(parameter).type_.expect("the type of the parameter");
+                self.assign_binding_element_types(name, t);
             }
         }
     }

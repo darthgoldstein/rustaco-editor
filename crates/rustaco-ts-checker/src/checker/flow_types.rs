@@ -57,7 +57,7 @@ fn typeof_ne_facts(name: &str) -> u32 {
 }
 
 impl<'p> Checker<'p> {
-    fn flow_node_of(&self, node: Node) -> FlowId {
+    pub(crate) fn flow_node_of(&self, node: Node) -> FlowId {
         self.bound(node).node(node.id).flow_node
     }
 

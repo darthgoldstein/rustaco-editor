@@ -330,7 +330,7 @@ impl<'p> Checker<'p> {
                 if return_type == self.intrinsics.void {
                     self.error(return_type_node, d::A_generator_cannot_have_a_void_type_annotation, &[]);
                 } else {
-                    self.unported("checkGeneratorInstantiationAssignabilityToReturnType");
+                    self.check_generator_instantiation_assignability_to_return_type(return_type, flags, return_type_node);
                 }
             } else if flags & 3 == function_flags::ASYNC {
                 self.check_async_function_return_type(node, return_type_node, return_type_node);
@@ -480,10 +480,32 @@ impl<'p> Checker<'p> {
     }
 
     pub(crate) fn unwrap_return_type(&mut self, return_type: TypeId, flags: u32) -> TypeId {
-        if flags & (function_flags::GENERATOR | function_flags::ASYNC) != 0 {
-            self.unported("unwrapReturnType of generators and async functions");
+        let is_async = flags & function_flags::ASYNC != 0;
+        if flags & function_flags::GENERATOR != 0 {
+            let Some(returned) = self.get_iteration_type_of_generator_function_return_type(
+                super::iteration::IterationKind::Return,
+                return_type,
+                is_async,
+            ) else {
+                return self.intrinsics.error;
+            };
+            return if is_async {
+                let unwrapped = self.unwrap_awaited_type(returned);
+                self.awaited_type_no_alias(unwrapped, None)
+            } else {
+                returned
+            };
         }
-        return_type
+        if is_async {
+            let awaited = self.awaited_type_no_alias(return_type, None);
+            if awaited != 0 {
+                awaited
+            } else {
+                self.intrinsics.error
+            }
+        } else {
+            return_type
+        }
     }
 
     fn is_unwrapped_return_type_undefined_void_or_any(&mut self, func: Node, return_type: TypeId) -> bool {

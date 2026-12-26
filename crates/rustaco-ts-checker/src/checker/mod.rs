@@ -15,6 +15,7 @@ mod constraints;
 mod contextual;
 mod declaration_order;
 mod declared;
+mod destructuring;
 mod enums;
 mod expressions;
 mod flow;
@@ -153,6 +154,9 @@ pub struct Checker<'p> {
     pub(crate) computed_enum_types: HashMap<TypeId, (TypeId, TypeId)>,
     pub(crate) enum_member_origin: HashMap<Node, (bool, bool)>,
     pub(crate) assertion_expression_types: HashMap<Node, TypeId>,
+    /// The patterns that contextual types are being made from.
+    pub(crate) contextual_binding_patterns: Vec<Node>,
+    pub(crate) renamed_binding_elements_in_types: Vec<Node>,
     pub(crate) iteration_types_cache: HashMap<(TypeId, iteration::IterationCache), Option<iteration::IterationTypes>>,
     /// Flow nodes made while checking; their ids start at `flow_types::SYNTHETIC_FLOW`.
     pub(crate) synthetic_flows: Vec<rustaco_ts_binder::FlowNode>,
@@ -291,6 +295,8 @@ impl<'p> Checker<'p> {
             computed_enum_types: HashMap::new(),
             enum_member_origin: HashMap::new(),
             assertion_expression_types: HashMap::new(),
+            contextual_binding_patterns: Vec::new(),
+            renamed_binding_elements_in_types: Vec::new(),
             iteration_types_cache: HashMap::new(),
             synthetic_flows: Vec::new(),
             simplified_types: HashMap::new(),

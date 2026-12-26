@@ -55,8 +55,6 @@ stubs! {
     get_flow_type_in_static_blocks(SymbolId, Node) -> TypeId;
     get_flow_type_of_property(Node, SymbolId) -> TypeId;
     get_return_type_of_single_non_generic_signature_of_call_chain(Node) -> Option<TypeId>;
-    get_type_for_binding_element(Node) -> Option<TypeId>;
-    get_type_from_binding_pattern(Node, bool, bool) -> TypeId;
     is_js_doc_optional_parameter(Node) -> bool;
     is_js_doc_optional_property_like_tag(Node) -> bool;
     is_template_literal_context(Node) -> bool;
@@ -71,5 +69,4 @@ stubs! {
 }
 
 stubs! {
-    check_destructuring_assignment(Node, TypeId, u32, bool) -> TypeId;
 }

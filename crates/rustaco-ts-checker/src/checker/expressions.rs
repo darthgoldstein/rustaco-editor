@@ -367,7 +367,16 @@ impl<'p> Checker<'p> {
         let mut declaration = self.symbol(local).value_declaration;
         let immediate = declaration;
         if declaration.is_some() && self.kind(declaration) == k::BINDING_ELEMENT {
-            self.unported("references to binding elements");
+            let pattern = self.parent(declaration);
+            if self.contextual_binding_patterns.contains(&pattern) {
+                let mut ancestor = node;
+                while ancestor.is_some() && ancestor != pattern {
+                    ancestor = self.parent(ancestor);
+                }
+                if ancestor == pattern {
+                    return self.intrinsics.non_inferrable_any;
+                }
+            }
         }
         let mut t = self.get_narrowed_type_of_symbol(local, node);
         let assignment = self.assignment_target_kind(node);
@@ -504,12 +513,36 @@ impl<'p> Checker<'p> {
         }
     }
 
+    /// A sibling of a destructured union may narrow it; that is not ported.
+    fn check_narrowing_of_destructured_symbol(&mut self, declaration: Node) {
+        let parent = self.parent(self.parent(declaration));
+        let root = self.walk_up_binding_elements_and_patterns(parent);
+        let constant = self.kind(root) == k::VARIABLE_DECLARATION && self.combined_node_flags(root) & 6 != 0;
+        if !(constant || self.kind(root) == k::PARAMETER) {
+            return;
+        }
+        if self.node_links(parent).flags & ncf::IN_CHECK_IDENTIFIER != 0 {
+            return;
+        }
+        self.node_links_mut(parent).flags |= ncf::IN_CHECK_IDENTIFIER;
+        let parent_type = self.get_type_for_binding_element_parent(parent, 0);
+        let constraint = parent_type.map(|t| self.map_type(t, |c, t| c.get_base_constraint_or_type(t)));
+        self.node_links_mut(parent).flags &= !ncf::IN_CHECK_IDENTIFIER;
+        if constraint.is_some_and(|t| self.flags(t) & tf::UNION != 0) {
+            self.unported("narrowing a destructured symbol");
+        }
+    }
+
     fn get_narrowed_type_of_symbol(&mut self, symbol: SymbolId, _location: Node) -> TypeId {
         let t = self.get_type_of_symbol(symbol);
         let declaration = self.symbol(symbol).value_declaration;
         if declaration.is_some() {
-            if self.kind(declaration) == k::BINDING_ELEMENT {
-                self.unported("narrowing a destructured symbol");
+            if self.kind(declaration) == k::BINDING_ELEMENT
+                && self.initializer(declaration).is_none()
+                && self.child(declaration, F::DotDotDotToken).is_none()
+                && self.elements(self.parent(declaration), F::Elements).len() >= 2
+            {
+                self.check_narrowing_of_destructured_symbol(declaration);
             }
             if self.kind(declaration) == k::PARAMETER
                 && self.type_node(declaration).is_none()

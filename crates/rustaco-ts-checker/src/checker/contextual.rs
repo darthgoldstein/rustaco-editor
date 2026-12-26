@@ -153,14 +153,14 @@ impl<'p> Checker<'p> {
         None
     }
 
-    fn get_contextual_type_for_variable_like_declaration(&mut self, declaration: Node, flags: u32) -> Option<TypeId> {
+    pub(crate) fn get_contextual_type_for_variable_like_declaration(&mut self, declaration: Node, flags: u32) -> Option<TypeId> {
         let type_node = self.get_effective_type_annotation_node(declaration);
         if type_node.is_some() {
             return Some(self.get_type_from_type_node(type_node));
         }
         match self.kind(declaration) {
             k::PARAMETER => self.get_contextually_typed_parameter_type(declaration),
-            k::BINDING_ELEMENT => self.unported("contextual type of a binding element"),
+            k::BINDING_ELEMENT => self.get_contextual_type_for_binding_element(declaration, flags),
             k::PROPERTY_DECLARATION => {
                 if u::is_static(self.tree(declaration), declaration.id) {
                     let class = self.parent(declaration);

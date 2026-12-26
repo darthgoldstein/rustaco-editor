@@ -260,7 +260,8 @@ impl<'p> Checker<'p> {
         } else {
             let iterated = self.check_right_hand_side_of_for_of(node);
             if matches!(self.kind(initializer), k::ARRAY_LITERAL_EXPRESSION | k::OBJECT_LITERAL_EXPRESSION) {
-                self.unported("destructuring assignment");
+                let source = if iterated != 0 { iterated } else { self.intrinsics.error };
+                self.check_destructuring_assignment(initializer, source, 0);
             } else {
                 let left = self.check_expression(initializer, 0);
                 self.check_reference_expression(

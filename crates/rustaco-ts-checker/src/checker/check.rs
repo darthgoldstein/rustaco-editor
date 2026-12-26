@@ -433,11 +433,98 @@ impl<'p> Checker<'p> {
                 self.check_expression_cached(initializer, 0);
             }
         }
+        let is_pattern = u::is_binding_pattern(self.tree(name), name.id);
         if self.kind(node) == k::BINDING_ELEMENT {
-            self.unported("binding elements");
+            let property_name = self.child(node, F::PropertyName);
+            if property_name.is_some() && self.kind(name) == k::IDENTIFIER && self.is_part_of_parameter_declaration(node) {
+                let function = u::containing_function(self.tree(node), node.id);
+                let function = self.at(node, function);
+                if function.is_some() && self.child(function, F::Body).is_none() {
+                    self.renamed_binding_elements_in_types.push(node);
+                    return;
+                }
+            }
+            let parent_pattern = self.parent(node);
+            if self.kind(parent_pattern) == k::OBJECT_BINDING_PATTERN
+                && self.child(node, F::DotDotDotToken).is_some()
+                && self.program.options.emit_script_target() < 5
+            {
+                self.check_external_emit_helpers(node);
+            }
+            if property_name.is_some() && self.kind(property_name) == k::COMPUTED_PROPERTY_NAME {
+                self.check_computed_property_name(property_name);
+            }
+            let container = self.parent(parent_pattern);
+            let mode = if self.child(node, F::DotDotDotToken).is_some() { crate::generated::flags::check_mode::REST_BINDING_ELEMENT } else { 0 };
+            let parent_type = self.get_type_for_binding_element_parent(container, mode);
+            let used_name = if property_name.is_some() { property_name } else { name };
+            if let Some(parent_type) = parent_type {
+                if !u::is_binding_pattern(self.tree(used_name), used_name.id) {
+                    let name_type = self.get_literal_type_from_property_name(used_name);
+                    if self.is_type_usable_as_property_name(name_type) {
+                        let text = self.get_property_name_from_type(name_type);
+                        let property = self.get_property_of_type(parent_type, text);
+                        if property != 0 {
+                            self.mark_property_as_referenced(property, Node::NONE, Node::NONE, None);
+                            let from_super = self.has_only_expression_initializer(container)
+                                && self.initializer(container).is_some()
+                                && self.kind(self.initializer(container)) == k::SUPER_KEYWORD;
+                            self.check_property_accessibility(node, from_super, false, parent_type, property);
+                        }
+                    }
+                }
+            }
         }
-        if u::is_binding_pattern(self.tree(name), name.id) {
-            self.unported("binding patterns");
+        if is_pattern {
+            if self.kind(name) == k::ARRAY_BINDING_PATTERN
+                && self.program.options.emit_script_target() < 2
+                && self.program.options.downlevel_iteration
+            {
+                self.check_external_emit_helpers(node);
+            }
+            for element in self.elements(name, F::Elements) {
+                self.check_source_element(element);
+            }
+        }
+        if self.has_only_expression_initializer(node) && self.initializer(node).is_some() && self.is_part_of_parameter_declaration(node) {
+            let function = u::containing_function(self.tree(node), node.id);
+            let function = self.at(node, function);
+            if function.is_some() && self.child(function, F::Body).is_none() {
+                self.error(node, d::A_parameter_initializer_is_only_allowed_in_a_function_or_constructor_implementation, &[]);
+                return;
+            }
+        }
+        if is_pattern {
+            if self.is_in_ambient_or_type_node(node) {
+                return;
+            }
+            let container = self.parent(self.parent(node));
+            let need_initializer = self.has_only_expression_initializer(node)
+                && self.initializer(node).is_some()
+                && self.kind(container) != k::FOR_IN_STATEMENT;
+            let need_widened = !self.elements(name, F::Elements).iter().any(|&e| self.kind(e) != k::OMITTED_EXPRESSION);
+            if need_initializer || need_widened {
+                let widened = self.get_widened_type_for_variable_like_declaration(node, false);
+                if need_initializer {
+                    let initializer = self.initializer(node);
+                    let initializer_type = self.check_expression_cached(initializer, 0);
+                    if self.strict_null_checks() && need_widened {
+                        self.check_non_null_non_void_type(initializer_type, node);
+                    } else {
+                        let target = self.get_widened_type_for_variable_like_declaration(node, false);
+                        self.check_type_assignable_to_and_optionally_elaborate(initializer_type, target, node, initializer, None);
+                    }
+                }
+                if need_widened {
+                    if self.kind(name) == k::ARRAY_BINDING_PATTERN {
+                        let undefined = self.intrinsics.undefined;
+                        self.check_iterated_type_or_element_type(65, widened, undefined, node);
+                    } else if self.strict_null_checks() {
+                        self.check_non_null_non_void_type(widened, node);
+                    }
+                }
+            }
+            return;
         }
         let symbol = self.get_symbol_of_declaration(node);
         if self.symbol(symbol).flags & sf::ALIAS != 0 && self.is_variable_declaration_initialized_to_require(node) {
@@ -501,6 +588,11 @@ impl<'p> Checker<'p> {
             }
             self.check_collisions_for_declaration_name(node, name);
         }
+    }
+
+    pub(crate) fn is_part_of_parameter_declaration(&self, node: Node) -> bool {
+        let root = self.walk_up_binding_elements_and_patterns(node);
+        self.kind(root) == k::PARAMETER
     }
 
     pub(crate) fn is_variable_like(&self, node: Node) -> bool {

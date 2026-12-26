@@ -551,7 +551,7 @@ impl<'p> Checker<'p> {
         literal
     }
 
-    fn clone_type_reference(&mut self, source: TypeId) -> TypeId {
+    pub(crate) fn clone_type_reference(&mut self, source: TypeId) -> TypeId {
         let symbol = self.ty(source).symbol;
         let object_flags = self.ty(source).object_flags;
         let flags = self.flags(source);
@@ -679,7 +679,7 @@ impl<'p> Checker<'p> {
         }
     }
 
-    fn is_spreadable_property(&mut self, prop: SymbolId) -> bool {
+    pub(crate) fn is_spreadable_property(&mut self, prop: SymbolId) -> bool {
         let declarations = self.symbol(prop).declarations.clone();
         if declarations.iter().any(|&d| self.is_private_identifier_class_element_declaration(d)) {
             return false;
@@ -688,7 +688,7 @@ impl<'p> Checker<'p> {
             || !declarations.iter().any(|&d| self.is_class_like(self.parent(d)))
     }
 
-    fn get_spread_symbol(&mut self, prop: SymbolId, readonly: bool) -> SymbolId {
+    pub(crate) fn get_spread_symbol(&mut self, prop: SymbolId, readonly: bool) -> SymbolId {
         let flags = self.symbol(prop).flags;
         let setter_only = flags & sf::SET_ACCESSOR != 0 && flags & sf::GET_ACCESSOR == 0;
         if !setter_only && readonly == self.is_readonly_symbol(prop) {
