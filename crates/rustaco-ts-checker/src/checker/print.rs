@@ -9,6 +9,8 @@ use rustaco_ts_syntax::kind as k;
 use rustaco_ts_syntax::scanner::number_to_string;
 use rustaco_ts_syntax::schema::F;
 
+mod reuse;
+
 use super::data::*;
 use super::declared::utf16;
 use super::properties::is_numeric_literal_name;
@@ -103,6 +105,10 @@ struct Builder {
     depth: HashMap<(u8, u32), u32>,
     /// The `infer` parameters of the conditional type whose `extends` type is being written.
     infer_parameters: Vec<TypeId>,
+    /// The mapper of the instantiated signature being written.
+    mapper: MapperId,
+    /// Where the text is shown, when that is somewhere in a file.
+    enclosing: Node,
 }
 
 fn join(parts: Vec<Vec<u16>>, separator: &str) -> Vec<u16> {
@@ -173,6 +179,8 @@ impl<'p> Checker<'p> {
             visited: HashSet::new(),
             depth: HashMap::new(),
             infer_parameters: Vec::new(),
+            mapper: 0,
+            enclosing: Node::NONE,
         };
         let mut text = self.print_type(t, &mut builder).text;
         let limit = 2 * if no_truncation { NO_TRUNCATION_MAXIMUM_TRUNCATION_LENGTH } else { MAXIMUM_TRUNCATION_LENGTH };
@@ -192,6 +200,8 @@ impl<'p> Checker<'p> {
             visited: HashSet::new(),
             depth: HashMap::new(),
             infer_parameters: Vec::new(),
+            mapper: 0,
+            enclosing: Node::NONE,
         };
         let shape = if construct { SignatureShape::Construct } else { SignatureShape::Call };
         let mut text = self.print_signature(signature, shape, &mut builder).text;
@@ -1203,7 +1213,14 @@ impl<'p> Checker<'p> {
 
     fn print_type_parameter(&mut self, t: TypeId, builder: &mut Builder) -> Vec<u16> {
         let constraint = self.get_constraint_of_type_parameter(t);
-        let constraint = constraint.map(|c| self.print_type(c, builder).text);
+        let constraint = constraint.map(|c| {
+            // As written, when the written node still says the same.
+            let written = match self.get_constraint_declaration(t) {
+                Some(node) if self.get_type_from_type_node(node) == c => self.try_reuse_type_node(node, builder),
+                _ => None,
+            };
+            written.unwrap_or_else(|| self.print_type(c, builder)).text
+        });
         let modifiers = self.get_type_parameter_modifiers(t);
         let mut text = Vec::new();
         for (bit, word) in [(mf::CONST, "const "), (mf::IN, "in "), (mf::OUT, "out ")] {
