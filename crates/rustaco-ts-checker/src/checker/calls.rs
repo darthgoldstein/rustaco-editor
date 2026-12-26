@@ -155,7 +155,14 @@ impl<'p> Checker<'p> {
     }
 
     pub(crate) fn untyped_call(&mut self, node: Node) -> SignatureId {
-        if matches!(self.kind(node), k::CALL_EXPRESSION | k::NEW_EXPRESSION) {
+        if matches!(
+            self.kind(node),
+            k::CALL_EXPRESSION
+                | k::NEW_EXPRESSION
+                | k::TAGGED_TEMPLATE_EXPRESSION
+                | k::JSX_OPENING_ELEMENT
+                | k::JSX_SELF_CLOSING_ELEMENT
+        ) {
             for argument in self.elements(node, F::TypeArguments) {
                 self.check_source_element(argument);
             }

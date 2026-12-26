@@ -115,7 +115,7 @@ impl<'p> Checker<'p> {
     /// The operator of a binary or unary expression.
     pub(crate) fn operator(&self, n: Node) -> u16 {
         match self.kind(n) {
-            k::PREFIX_UNARY_EXPRESSION | k::POSTFIX_UNARY_EXPRESSION => self.tree(n).node(n.id).aux as u16,
+            k::PREFIX_UNARY_EXPRESSION | k::POSTFIX_UNARY_EXPRESSION | k::TYPE_OPERATOR => self.tree(n).node(n.id).aux as u16,
             _ => u::binary_operator(self.tree(n), n.id),
         }
     }

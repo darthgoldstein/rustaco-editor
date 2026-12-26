@@ -164,7 +164,15 @@ impl<'p> Checker<'p> {
     }
 
     fn is_import_call(&self, node: Node) -> bool {
-        self.kind(node) == k::CALL_EXPRESSION && self.kind(self.expression(node)) == k::IMPORT_KEYWORD
+        if self.kind(node) != k::CALL_EXPRESSION {
+            return false;
+        }
+        let expression = self.expression(node);
+        // `import.defer(...)` is an import call too.
+        self.kind(expression) == k::IMPORT_KEYWORD
+            || self.kind(expression) == k::META_PROPERTY
+                && self.tree(expression).node(expression.id).aux == u32::from(k::IMPORT_KEYWORD)
+                && self.text_u16(self.name(expression)).iter().copied().eq("defer".encode_utf16())
     }
 
     pub(crate) fn get_context_free_type_of_expression(&mut self, node: Node) -> TypeId {

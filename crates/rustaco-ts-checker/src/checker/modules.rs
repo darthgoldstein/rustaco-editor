@@ -1150,6 +1150,29 @@ impl<'p> Checker<'p> {
         }
     }
 
+    /// `markExportAsReferenced` of `export import a = b.c`: an alias that is a value, or that
+    /// names nothing, uses the first name of its entity name as a value.
+    fn mark_exported_import_alias(&mut self, node: Node) {
+        use crate::generated::flags::modifier_flags as mf;
+        let reference = self.child(node, F::ModuleReference);
+        if self.kind(reference) == k::EXTERNAL_MODULE_REFERENCE
+            || !self.has_modifier(node, mf::EXPORT)
+            || self.node_flags(node) & node_flags::AMBIENT != 0
+        {
+            return;
+        }
+        let symbol = self.get_symbol_of_declaration(node);
+        let target = self.resolve_alias(symbol);
+        if target != self.unknown_symbol && self.get_symbol_flags(target) & sf::VALUE == 0 {
+            return;
+        }
+        let resolved = self.resolve_symbol(symbol);
+        if self.get_symbol_flags(resolved) & sf::VALUE != 0 || resolved == self.unknown_symbol {
+            let first = self.get_first_identifier(reference);
+            self.get_resolved_symbol(first);
+        }
+    }
+
     fn check_grammar_import_clause(&mut self, node: Node) -> bool {
         let bits = self.tree(node).node(node.id).bits;
         if bits & rustaco_ts_syntax::ast::bits::TYPE_ONLY != 0 {
@@ -1160,6 +1183,18 @@ impl<'p> Checker<'p> {
             }
             if bindings.is_some() && self.kind(bindings) == k::NAMED_IMPORTS {
                 return self.check_grammar_named_imports_or_exports(bindings);
+            }
+        } else if self.tree(node).node(node.id).aux == u32::from(k::DEFER_KEYWORD) {
+            if self.name(node).is_some() {
+                return self.grammar_error_on_node(node, d::Default_imports_are_not_allowed_in_a_deferred_import, &[]);
+            }
+            let bindings = self.child(node, F::NamedBindings);
+            if bindings.is_some() && self.kind(bindings) == k::NAMED_IMPORTS {
+                return self.grammar_error_on_node(node, d::Named_imports_are_not_allowed_in_a_deferred_import, &[]);
+            }
+            let module_kind = self.program.options.emit_module_kind();
+            if module_kind != 99 && module_kind != 200 {
+                return self.grammar_error_on_node(node, d::Deferred_imports_are_only_supported_when_the_module_flag_is_set_to_esnext_or_preserve, &[]);
             }
         }
         false
@@ -1193,6 +1228,7 @@ impl<'p> Checker<'p> {
             return;
         }
         self.check_import_binding(node);
+        self.mark_exported_import_alias(node);
         if internal {
             let symbol = self.get_symbol_of_declaration(node);
             let target = self.resolve_alias(symbol);
