@@ -2,6 +2,8 @@
 //! calls, on top of `rustaco-ts-syntax`. Each module is one feature, so that the wasm build can load
 //! them apart.
 
+pub mod cst;
 pub mod dump;
+pub mod formatting;
 pub mod navigation;
 pub mod syntactic;

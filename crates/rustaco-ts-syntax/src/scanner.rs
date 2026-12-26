@@ -71,6 +71,8 @@ pub struct Scanner<'a> {
     skip_js_doc_leading_asterisks: u32,
     pub language_version: u32,
     pub jsx_variant: bool,
+    /// Off for the formatter, whose scanner returns whitespace, line breaks and comments as tokens.
+    pub skip_trivia: bool,
 }
 
 pub fn token_to_string(token: u16) -> &'static str {
@@ -261,6 +263,7 @@ impl<'a> Scanner<'a> {
             skip_js_doc_leading_asterisks: 0,
             language_version,
             jsx_variant,
+            skip_trivia: true,
         }
     }
 
@@ -977,7 +980,11 @@ impl<'a> Scanner<'a> {
             if self.pos == 0 && ch == u(b'#') {
                 if let Some(end) = shebang_end(self.text) {
                     self.pos = end;
-                    continue;
+                    if self.skip_trivia {
+                        continue;
+                    }
+                    self.token = k::SHEBANG_TRIVIA;
+                    return self.token;
                 }
             }
             let next = self.unit(self.pos + 1);
@@ -994,19 +1001,35 @@ impl<'a> Scanner<'a> {
                     if is_conflict_marker_trivia(self.text, self.pos) {
                         self.error_at(d::Merge_conflict_marker_encountered, self.pos, 7);
                         self.pos = scan_conflict_marker_trivia(self.text, self.pos);
-                        continue;
+                        if self.skip_trivia {
+                            continue;
+                        }
+                        self.token = k::CONFLICT_MARKER_TRIVIA;
+                        return self.token;
                     }
                 };
             }
             match ch {
                 10 | 13 => {
                     self.token_flags |= PRECEDING_LINE_BREAK;
-                    self.pos += 1;
-                    continue;
+                    if self.skip_trivia {
+                        self.pos += 1;
+                        continue;
+                    }
+                    self.pos += if ch == 13 && self.pos + 1 < self.end && self.unit(self.pos + 1) == u(b'\n') { 2 } else { 1 };
+                    self.token = k::NEW_LINE_TRIVIA;
+                    return self.token;
                 }
                 9 | 11 | 12 | 32 | 160 | 5760 | 8192..=8203 | 8239 | 8287 | 12288 | 65279 => {
                     self.pos += 1;
-                    continue;
+                    if self.skip_trivia {
+                        continue;
+                    }
+                    while self.pos < self.end && is_white_space_single_line(i32::from(self.unit(self.pos))) {
+                        self.pos += 1;
+                    }
+                    self.token = k::WHITESPACE_TRIVIA;
+                    return self.token;
                 }
                 33 => {
                     if next == u(b'=') {
@@ -1107,7 +1130,11 @@ impl<'a> Scanner<'a> {
                             self.pos += 1;
                         }
                         self.comment_directive(self.token_start, self.pos, false);
-                        continue;
+                        if self.skip_trivia {
+                            continue;
+                        }
+                        self.token = k::SINGLE_LINE_COMMENT_TRIVIA;
+                        return self.token;
                     }
                     if next == u(b'*') {
                         self.pos += 2;
@@ -1136,7 +1163,14 @@ impl<'a> Scanner<'a> {
                         if !comment_closed {
                             self.error(d::Asterisk_Slash_expected);
                         }
-                        continue;
+                        if self.skip_trivia {
+                            continue;
+                        }
+                        if !comment_closed {
+                            self.token_flags |= UNTERMINATED;
+                        }
+                        self.token = k::MULTI_LINE_COMMENT_TRIVIA;
+                        return self.token;
                     }
                     if next == u(b'=') {
                         token!(2, k::SLASH_EQUALS_TOKEN);
@@ -1535,6 +1569,17 @@ impl<'a> Scanner<'a> {
     }
 
     pub fn scan_jsx_token(&mut self) -> u16 {
+        self.scan_jsx_token_with(true)
+    }
+
+    /// `reScanJsxToken(false)`, which ends JSX text at a line break after its first character.
+    pub fn re_scan_jsx_token_single_line(&mut self) -> u16 {
+        self.pos = self.full_start_pos;
+        self.token_start = self.full_start_pos;
+        self.scan_jsx_token_with(false)
+    }
+
+    fn scan_jsx_token_with(&mut self, allow_multiline: bool) -> u16 {
         self.full_start_pos = self.pos;
         self.token_start = self.pos;
         if self.pos >= self.end {
@@ -1580,6 +1625,8 @@ impl<'a> Scanner<'a> {
             }
             if is_line_break(ch) && first_non_whitespace == 0 {
                 first_non_whitespace = -1;
+            } else if !allow_multiline && is_line_break(ch) && first_non_whitespace > 0 {
+                break;
             } else if !is_white_space_like(ch) {
                 first_non_whitespace = self.pos as i64;
             }
@@ -1608,6 +1655,13 @@ impl<'a> Scanner<'a> {
             return self.identifier_token();
         }
         self.token
+    }
+
+    /// `reScanJsxAttributeValue`
+    pub fn re_scan_jsx_attribute_value(&mut self) -> u16 {
+        self.pos = self.full_start_pos;
+        self.token_start = self.full_start_pos;
+        self.scan_jsx_attribute_value()
     }
 
     pub fn scan_jsx_attribute_value(&mut self) -> u16 {

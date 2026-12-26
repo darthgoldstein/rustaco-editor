@@ -57,6 +57,138 @@ function diagnostic(ts, d) {
   return [d.code, d.category, d.start, d.length, ts.flattenDiagnosticMessageText(d.messageText, '\n'), (d.relatedInformation ?? []).map((r) => diagnostic(ts, r))];
 }
 
+// What Monaco's `FormatHelper._convertOptions` sends.
+function monacoSettings(tabSize, insertSpaces) {
+  return {
+    ConvertTabsToSpaces: insertSpaces,
+    TabSize: tabSize,
+    IndentSize: tabSize,
+    IndentStyle: 2,
+    NewLineCharacter: '\n',
+    InsertSpaceAfterCommaDelimiter: true,
+    InsertSpaceAfterSemicolonInForStatements: true,
+    InsertSpaceBeforeAndAfterBinaryOperators: true,
+    InsertSpaceAfterKeywordsInControlFlowStatements: true,
+    InsertSpaceAfterFunctionKeywordForAnonymousFunctions: true,
+    InsertSpaceAfterOpeningAndBeforeClosingNonemptyParenthesis: false,
+    InsertSpaceAfterOpeningAndBeforeClosingNonemptyBrackets: false,
+    InsertSpaceAfterOpeningAndBeforeClosingTemplateStringBraces: false,
+    PlaceOpenBraceOnNewLineForControlBlocks: false,
+    PlaceOpenBraceOnNewLineForFunctions: false,
+  };
+}
+
+const SWITCHES = [
+  'insertSpaceAfterCommaDelimiter',
+  'insertSpaceAfterSemicolonInForStatements',
+  'insertSpaceBeforeAndAfterBinaryOperators',
+  'insertSpaceAfterConstructor',
+  'insertSpaceAfterKeywordsInControlFlowStatements',
+  'insertSpaceAfterFunctionKeywordForAnonymousFunctions',
+  'insertSpaceAfterOpeningAndBeforeClosingNonemptyParenthesis',
+  'insertSpaceAfterOpeningAndBeforeClosingNonemptyBrackets',
+  'insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces',
+  'insertSpaceAfterOpeningAndBeforeClosingEmptyBraces',
+  'insertSpaceAfterOpeningAndBeforeClosingTemplateStringBraces',
+  'insertSpaceAfterOpeningAndBeforeClosingJsxExpressionBraces',
+  'insertSpaceAfterTypeAssertion',
+  'insertSpaceBeforeFunctionParenthesis',
+  'insertSpaceBeforeTypeAnnotation',
+  'placeOpenBraceOnNewLineForFunctions',
+  'placeOpenBraceOnNewLineForControlBlocks',
+];
+
+function settingSets() {
+  const all = (value) => Object.fromEntries(SWITCHES.map((name) => [name, value]));
+  const sizes = { convertTabsToSpaces: true, tabSize: 4, indentSize: 4 };
+  return [
+    monacoSettings(4, true),
+    monacoSettings(2, true),
+    monacoSettings(4, false),
+    { ...sizes, ...all(true), semicolons: 'insert', indentSwitchCase: true },
+    { ...sizes, indentSize: 3, ...all(false), semicolons: 'remove', indentSwitchCase: false, trimTrailingWhitespace: false },
+    { convertTabsToSpaces: false, tabSize: 8, indentSize: 4, baseIndentSize: 2, newLineCharacter: '\r\n', insertSpaceAfterCommaDelimiter: true },
+  ];
+}
+
+/** Moves the whitespace between a source's tokens about, so that the formatter has work to do. */
+function scramble(ts, source, jsx, seed) {
+  let state = seed >>> 0;
+  const next = (n) => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return Math.floor((state / 4294967296) * n);
+  };
+  const scanner = ts.createScanner(99, false, jsx ? 1 : 0, source);
+  const GAPS = ['', ' ', '  ', '\n', '\n\n', '\t', '\n      ', ' \t ', '\r\n'];
+  let out = '';
+  let previous = 0;
+  const level = 1 + next(4);
+  while (scanner.scan() !== 1) {
+    let text = scanner.getTokenText();
+    const token = scanner.getToken();
+    if (token === 4 || token === 5) {
+      if (next(5) < level) text = GAPS[next(GAPS.length)];
+    } else if (next(14) < level && previous !== 4 && previous !== 5) {
+      out += GAPS[next(GAPS.length)];
+    }
+    out += text;
+    previous = token;
+  }
+  return out;
+}
+
+// Each source as written and scrambled, formatted whole, over a selection and after typed keys.
+function formatCases({ ts, hand, libs, monaco, mutated }) {
+  const sets = settingSets();
+  let state = SEED >>> 0;
+  const next = (n) => {
+    state = (Math.imul(state, 22695477) + 1) >>> 0;
+    return Math.floor((state / 4294967296) * n);
+  };
+  const clip = (c) => {
+    if (c.source.length <= 3000) return c;
+    const lines = c.source.split('\n');
+    const from = next(Math.max(1, lines.length - 60));
+    return { ...c, source: lines.slice(from, from + 60).join('\n').slice(0, 6000) };
+  };
+  const jsx = (c) => /\.(tsx|jsx|js|mjs|cjs)$/.test(c.fileName);
+  const asJs = (c, i) => ({ ...c, name: `${c.name} as js`, fileName: `/j${i}.${c.fileName.endsWith('x') ? 'jsx' : 'js'}` });
+  const base = [
+    ...hand,
+    ...hand.filter((_, i) => i % 3 === 0).map(asJs),
+    ...libs.map(clip),
+    ...libs.map(clip),
+    ...monaco.map(clip),
+    ...mutated.map(clip),
+  ];
+  const sources = [
+    ...base,
+    ...base.map((c, i) => ({ ...c, name: `${c.name} scrambled`, source: scramble(ts, c.source, jsx(c), SEED + i) })),
+    ...[...hand, ...hand, ...hand, ...hand].map((c, i) => ({ ...c, name: `${c.name} scrambled ${i}`, source: scramble(ts, c.source, jsx(c), SEED * 7 + i) })),
+  ];
+  return sources.map((c, i) => {
+    const call = { ...c, options: {}, settings: sets[next(4) === 0 ? next(sets.length) : i % 2 === 0 ? 0 : next(sets.length)], key: 'document', start: 0, end: 0 };
+    const kind = next(10);
+    if (kind < 4) {
+      // The document.
+    } else if (kind < 5) {
+      call.key = 'selection';
+      const a = next(c.source.length + 1);
+      const b = next(c.source.length + 1);
+      [call.start, call.end] = a < b ? [a, b] : [b, a];
+    } else {
+      const key = ['}', ';', 'enter', '{'][next(4)];
+      const typed = key === 'enter' ? '\n' : key;
+      const at = [];
+      for (let p = c.source.indexOf(typed); p >= 0; p = c.source.indexOf(typed, p + 1)) at.push(p + 1);
+      call.key = key;
+      call.start = at.length && next(10) ? at[next(at.length)] : next(c.source.length + 1);
+    }
+    call.name = `${c.name} (${call.key} ${call.start} ${call.end})`;
+    return call;
+  });
+}
+
 const FEATURES = {
   syntactic: {
     // Every hand-written source as itself and as JavaScript, which checks for TypeScript syntax.
@@ -80,6 +212,19 @@ const FEATURES = {
     },
     arguments: (c) => FEATURES.syntactic.arguments(c),
     expected: (ts, file) => service(ts, file).getNavigationTree(file.fileName),
+  },
+  format: {
+    cases: formatCases,
+    arguments: (c) => FEATURES.syntactic.arguments(c),
+    call: (c) => `${c.key}:${c.start}:${c.end}:${Object.entries(c.settings).map(([k, v]) => `${k}=${String(v).replace(/\r/g, '\\r').replace(/\n/g, '\\n')}`).join('&')}`,
+    expected(ts, c) {
+      const ls = service(ts, c);
+      let edits;
+      if (c.key === 'document') edits = ls.getFormattingEditsForDocument(c.fileName, { ...c.settings });
+      else if (c.key === 'selection') edits = ls.getFormattingEditsForRange(c.fileName, c.start, c.end, { ...c.settings });
+      else edits = ls.getFormattingEditsAfterKeystroke(c.fileName, c.start, c.key === 'enter' ? '\n' : c.key, { ...c.settings });
+      return edits.map((e) => [e.span.start, e.span.length, e.newText]);
+    },
   },
 };
 
@@ -107,7 +252,7 @@ async function runFeature(ts, binary, name, feature, sources) {
       fs.writeFileSync(file, Buffer.from(c.source, 'utf16le'));
       files.set(c.source, file);
     }
-    return `${name}\t${c.fileName}\t${file}\t${feature.arguments(c).join(',')}\n`;
+    return `${name}\t${c.fileName}\t${file}\t${feature.arguments(c).join(',')}${feature.call ? `\t${feature.call(c)}` : ''}\n`;
   });
 
   let matched = 0;
@@ -158,7 +303,7 @@ async function runFeature(ts, binary, name, feature, sources) {
 
   for (const { file, difference } of failures.slice(0, SHOW)) {
     console.log(`MISMATCH ${name} ${file.name}\n  ${difference}`);
-    if (file.source.length < 300) console.log(`  source: ${JSON.stringify(file.source)} options: ${JSON.stringify(file.options)}`);
+    if (file.source.length < 300 || process.argv.includes("--sources")) console.log(`  source: ${JSON.stringify(file.source)}\n  options: ${JSON.stringify(file.options)}${file.settings ? ` settings: ${JSON.stringify(file.settings)}` : ""}`);
   }
   if (failures.length > SHOW) console.log(`... and ${failures.length - SHOW} more`);
   console.log(`${matched} of ${cases.length - skipped} ${name} cases match TypeScript${skipped ? ` (${skipped} skipped: TypeScript itself throws)` : ''}${hanging.length ? ` (${hanging.length} left out: TypeScript never returns)` : ''}`);
@@ -176,7 +321,7 @@ async function main() {
   const bind = require('./ts-bind-snippets.cjs').map(([ext, source], i) => ({ name: `bind:${i}.${ext}`, fileName: `/b${i}.${ext}`, source }));
   const hand = [...own, ...bind, ...snippets()];
   const samples = [...own, ...own, ...own, ...bind, ...snippets(), ...libs.slice(0, 20), ...monaco.slice(0, 2), ...monaco.filter((_, i) => i % 40 === 3)];
-  const sources = { hand, libs, monaco, compiler: compilerSource(), mutated: mutations(samples, SEED, MUTATIONS) };
+  const sources = { ts, hand, libs, monaco, compiler: compilerSource(), mutated: mutations(samples, SEED, MUTATIONS) };
 
   let failed = 0;
   for (const [name, feature] of Object.entries(FEATURES)) {

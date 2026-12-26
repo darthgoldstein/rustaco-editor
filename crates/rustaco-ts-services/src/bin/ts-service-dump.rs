@@ -5,6 +5,9 @@
 //!
 //! - `syntactic`: scriptKind, target, experimentalDecorators, modules
 //! - `navigation`: the same
+//! - `format`: the same, with a fifth column `key:start:end:settings`, where `key` is `document`,
+//!   `selection` or a typed character (`{`, `}`, `;` or `enter`), `start` and `end` are positions and
+//!   `settings` are `name=value` pairs joined with `&`
 //!
 //! `getNavigationTree` sorts names with the host's `Intl.Collator`. The tool asks for each comparison
 //! with a line `?[a,b]` and reads -1, 0 or 1 from its input.
@@ -16,8 +19,9 @@ use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::io::Write;
+use std::fmt::Write as _;
 
-use rustaco_ts_services::{dump, navigation, syntactic};
+use rustaco_ts_services::{dump, formatting, navigation, syntactic};
 use rustaco_ts_syntax::{parse_source_file, ModuleDetection, ParseOptions};
 
 fn read(path: &str) -> Vec<u16> {
@@ -64,6 +68,45 @@ fn run(manifest: &str) {
             "syntactic" => {
                 let diagnostics = syntactic::syntactic_diagnostics(&tree, &text, arguments[2] == 1);
                 dump::array(&mut result, &diagnostics, dump::diagnostic);
+            }
+            "format" => {
+                let mut columns = parts.next().expect("call").splitn(4, ':');
+                let mut column = || columns.next().expect("call");
+                let key = column();
+                let start: usize = column().parse().expect("start");
+                let end: usize = column().parse().expect("end");
+                let mut settings = formatting::Settings::default();
+                for pair in column().split('&') {
+                    let (name, value) = pair.split_once('=').expect("setting");
+                    settings.set(name, &value.replace("\\r", "\r").replace("\\n", "\n"));
+                }
+                let edits = match key {
+                    "document" => formatting::format_document(&mut tree, &text, &settings),
+                    "selection" => formatting::format_selection(&mut tree, &text, start, end, &settings),
+                    "enter" => formatting::format_after_keystroke(&mut tree, &text, start, "\n", &settings),
+                    typed => formatting::format_after_keystroke(&mut tree, &text, start, typed, &settings),
+                };
+                dump::array(&mut result, &edits, |out, edit| {
+                    write!(out, "[{},{},", edit.start, edit.length).unwrap();
+                    dump::string(out, &edit.new_text);
+                    out.push(']');
+                });
+            }
+            // For debugging: the concrete tree as `kind pos end` lines.
+            "cst" => {
+                fn walk(cst: &mut rustaco_ts_services::cst::Cst, node: u32, depth: usize, out: &mut String) {
+                    writeln!(out, "{}{} {} {}", "  ".repeat(depth), cst.kind(node), cst.pos(node), cst.end(node)).unwrap();
+                    for &child in cst.children(node).clone().iter() {
+                        walk(cst, child, depth + 1, out);
+                    }
+                }
+                let mut cst = rustaco_ts_services::cst::Cst::new(&mut tree, &text);
+                let root = cst.root();
+                walk(&mut cst, root, 0, &mut result);
+                let at = arguments.get(4).copied().unwrap_or(0) as usize;
+                if let Some(token) = cst.preceding_token(at, None, false) {
+                    writeln!(result, "preceding {} {} {}", cst.kind(token), cst.pos(token), cst.end(token)).unwrap();
+                }
             }
             "navigation" => {
                 let items = navigation::navigation_tree(&mut tree, &text, name, &collator);
