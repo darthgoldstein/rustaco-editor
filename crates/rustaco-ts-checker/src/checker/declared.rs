@@ -892,7 +892,7 @@ impl<'p> Checker<'p> {
             } else if object_flags_ & of::CLASS_OR_INTERFACE != 0 {
                 self.resolve_class_or_interface_members(t);
             } else if object_flags_ & of::REVERSE_MAPPED != 0 {
-                self.unported("resolveReverseMappedTypeMembers");
+                self.resolve_reverse_mapped_type_members(t);
             } else if object_flags_ & of::ANONYMOUS != 0 {
                 self.resolve_anonymous_type_members(t);
             } else if object_flags_ & of::MAPPED != 0 {

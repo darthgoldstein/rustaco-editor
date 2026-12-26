@@ -3,6 +3,8 @@
 use std::collections::HashMap;
 
 use super::data::*;
+use rustaco_ts_syntax::schema::F;
+use crate::generated::flags::{check_flags as cf, element_flags as ef};
 use super::relations::Relation;
 use super::Checker;
 use crate::generated::flags::{
@@ -641,10 +643,13 @@ impl<'p> Checker<'p> {
                 }
             }
         }
-        if depth < 3 && flags & tf::CONDITIONAL != 0 {
-            self.unported("type parameters at the top level of a conditional type");
+        depth < 3 && flags & tf::CONDITIONAL != 0 && {
+            let true_type = self.get_true_type_from_conditional_type(t);
+            self.is_type_parameter_at_top_level(true_type, parameter, depth + 1) || {
+                let false_type = self.get_false_type_from_conditional_type(t);
+                self.is_type_parameter_at_top_level(false_type, parameter, depth + 1)
+            }
         }
-        false
     }
 
     fn is_type_parameter_at_top_level_in_return_type(&mut self, signature: SignatureId, parameter: TypeId) -> bool {
@@ -844,10 +849,15 @@ impl<'p> Checker<'p> {
             let simplified = self.get_simplified_type(target, false);
             if simplified != target {
                 self.infer_from_types(state, source, simplified);
-            } else if let TypeData::IndexedAccess { index_type, .. } = self.ty(target).data {
+            } else if let TypeData::IndexedAccess { object_type, index_type, .. } = self.ty(target).data {
                 let index = self.get_simplified_type(index_type, false);
                 if self.flags(index) & tf::INSTANTIABLE != 0 {
-                    self.unported("distributeIndexOverObjectType");
+                    let object = self.get_simplified_type(object_type, false);
+                    if let Some(distributed) = self.distribute_index_over_object_type(object, index, false) {
+                        if distributed != target {
+                            self.infer_from_types(state, source, distributed);
+                        }
+                    }
                 }
             }
         }
@@ -896,7 +906,7 @@ impl<'p> Checker<'p> {
             let intersection = self.get_substitution_intersection(source);
             self.infer_with_priority(state, intersection, target, ip::SUBSTITUTE_SOURCE);
         } else if target_flags & tf::CONDITIONAL != 0 {
-            self.unported("inferring to a conditional type");
+            self.invoke_once(state, source, target, Self::infer_to_conditional_type);
         } else if target_flags & (tf::UNION | tf::INTERSECTION) != 0 {
             let targets = self.types_of(target);
             self.infer_to_multiple_types(state, source, &targets, target_flags);
@@ -909,7 +919,7 @@ impl<'p> Checker<'p> {
         } else {
             source = self.get_reduced_type(source);
             if self.is_generic_mapped_type(source) && self.is_generic_mapped_type(target) {
-                self.unported("inferFromGenericMappedTypes");
+                self.invoke_once(state, source, target, Self::infer_from_generic_mapped_types);
             }
             if !(state.priority & ip::NO_CONSTRAINTS != 0
                 && self.flags(source) & (tf::INTERSECTION | tf::INSTANTIABLE) != 0)
@@ -921,9 +931,318 @@ impl<'p> Checker<'p> {
                 source = apparent;
             }
             if self.flags(source) & (tf::OBJECT | tf::INTERSECTION) != 0 {
-                self.infer_from_object_types_once(state, source, target);
+                self.invoke_once(state, source, target, Self::infer_from_object_types);
             }
         }
+    }
+
+    fn infer_to_conditional_type(&mut self, state: &mut Inferring, source: TypeId, target: TypeId) {
+        if self.flags(source) & tf::CONDITIONAL != 0 {
+            let (check, extends) = self.conditional_check_and_extends(source);
+            let (target_check, target_extends) = self.conditional_check_and_extends(target);
+            self.infer_from_types(state, check, target_check);
+            self.infer_from_types(state, extends, target_extends);
+            let a = self.get_true_type_from_conditional_type(source);
+            let b = self.get_true_type_from_conditional_type(target);
+            self.infer_from_types(state, a, b);
+            let a = self.get_false_type_from_conditional_type(source);
+            let b = self.get_false_type_from_conditional_type(target);
+            self.infer_from_types(state, a, b);
+        } else {
+            let targets = [self.get_true_type_from_conditional_type(target), self.get_false_type_from_conditional_type(target)];
+            let flags = self.flags(target);
+            let priority = if state.contravariant { ip::CONTRAVARIANT_CONDITIONAL } else { 0 };
+            let save = state.priority;
+            state.priority |= priority;
+            self.infer_to_multiple_types(state, source, &targets, flags);
+            state.priority = save;
+        }
+    }
+
+    fn infer_from_generic_mapped_types(&mut self, state: &mut Inferring, source: TypeId, target: TypeId) {
+        let a = self.get_constraint_type_from_mapped_type(source);
+        let b = self.get_constraint_type_from_mapped_type(target);
+        self.infer_from_types(state, a, b);
+        let a = self.get_template_type_from_mapped_type(source);
+        let b = self.get_template_type_from_mapped_type(target);
+        self.infer_from_types(state, a, b);
+        let a = self.get_name_type_from_mapped_type(source);
+        let b = self.get_name_type_from_mapped_type(target);
+        if let (Some(a), Some(b)) = (a, b) {
+            self.infer_from_types(state, a, b);
+        }
+    }
+
+    fn infer_to_mapped_type(&mut self, state: &mut Inferring, source: TypeId, target: TypeId, constraint: TypeId) -> bool {
+        let flags = self.flags(constraint);
+        if flags & (tf::UNION | tf::INTERSECTION) != 0 {
+            let mut result = false;
+            for part in self.types_of(constraint) {
+                result = self.infer_to_mapped_type(state, source, target, part) || result;
+            }
+            return result;
+        }
+        if flags & tf::INDEX != 0 {
+            let operand = self.index_type_operand(constraint);
+            if let Some(index) = self.inference_index(state, operand) {
+                if !self.inference_contexts[state.context as usize].inferences[index].is_fixed
+                    && !self.is_from_inference_blocked_source(source)
+                {
+                    if let Some(inferred) = self.infer_type_for_homomorphic_mapped_type(source, target, constraint) {
+                        let parameter = self.inference_contexts[state.context as usize].inferences[index].type_parameter;
+                        let priority = if self.object_flags(source) & of::NON_INFERRABLE_TYPE != 0 {
+                            ip::PARTIAL_HOMOMORPHIC_MAPPED_TYPE
+                        } else {
+                            ip::HOMOMORPHIC_MAPPED_TYPE
+                        };
+                        self.infer_with_priority(state, inferred, parameter, priority);
+                    }
+                }
+            }
+            return true;
+        }
+        if flags & tf::TYPE_PARAMETER != 0 {
+            let flags_of_keys = if self.binding_pattern_types.contains_key(&source) { crate::generated::flags::index_flags::NO_INDEX_SIGNATURES } else { 0 };
+            let keys = self.get_index_type_ex(source, flags_of_keys);
+            self.infer_with_priority(state, keys, constraint, ip::MAPPED_TYPE_CONSTRAINT);
+            let extended = self.get_constraint_of_type(constraint);
+            if extended != 0 && self.infer_to_mapped_type(state, source, target, extended) {
+                return true;
+            }
+            let mut types = Vec::new();
+            for &property in self.get_properties_of_type(source).iter() {
+                types.push(self.get_type_of_symbol(property));
+            }
+            for &info in self.get_index_infos_of_type(source).iter() {
+                types.push(if info != self.enum_number_index_info {
+                    self.index_infos[info as usize].type_
+                } else {
+                    self.intrinsics.never
+                });
+            }
+            let union = self.get_union_type(&types);
+            let template = self.get_template_type_from_mapped_type(target);
+            self.infer_from_types(state, union, template);
+            return true;
+        }
+        false
+    }
+
+    // Reverse mapped types: the object type a homomorphic mapped type was applied to.
+
+    pub(crate) fn infer_type_for_homomorphic_mapped_type(
+        &mut self,
+        source: TypeId,
+        target: TypeId,
+        constraint: TypeId,
+    ) -> Option<TypeId> {
+        let key = (source, target, constraint);
+        if let Some(&cached) = self.reverse_homomorphic_mapped.get(&key) {
+            return cached;
+        }
+        let t = self.create_reverse_mapped_type(source, target, constraint);
+        self.reverse_homomorphic_mapped.insert(key, t);
+        t
+    }
+
+    fn is_partially_inferable_type(&mut self, t: TypeId) -> bool {
+        if self.object_flags(t) & of::NON_INFERRABLE_TYPE == 0 {
+            return true;
+        }
+        if self.is_object_literal_type(t) {
+            for &property in self.get_properties_of_type(t).iter() {
+                let property_type = self.get_type_of_symbol(property);
+                if self.is_partially_inferable_type(property_type) {
+                    return true;
+                }
+            }
+        }
+        self.is_tuple_type(t) && self.get_element_types(t).iter().any(|&e| self.is_partially_inferable_type(e))
+    }
+
+    fn create_reverse_mapped_type(&mut self, source: TypeId, target: TypeId, constraint: TypeId) -> Option<TypeId> {
+        let string = self.intrinsics.string;
+        if self.get_index_info_of_type(source, string).is_none()
+            && !(!self.get_properties_of_type(source).is_empty() && self.is_partially_inferable_type(source))
+        {
+            return None;
+        }
+        if self.is_array_type(source) {
+            let element = self.get_type_arguments(source)[0];
+            let element = self.infer_reverse_mapped_type(element, target, constraint)?;
+            let readonly = self.is_readonly_array_type(source);
+            return Some(self.create_array_type(element, readonly));
+        }
+        if self.is_tuple_type(source) {
+            let mut elements = Vec::new();
+            for &element in self.get_element_types(source).iter() {
+                elements.push(self.infer_reverse_mapped_type(element, target, constraint)?);
+            }
+            let tuple = self.get_target_type(source);
+            let mut element_flags = self.object(tuple).element_flags.clone().unwrap_or_else(empty_list).to_vec();
+            if self.get_mapped_type_modifiers(target) & super::mapped::modifiers::INCLUDE_OPTIONAL != 0 {
+                for flag in element_flags.iter_mut() {
+                    if *flag & ef::OPTIONAL != 0 {
+                        *flag = ef::REQUIRED;
+                    }
+                }
+            }
+            let readonly = self.object(tuple).readonly;
+            let names = self.object(tuple).labeled_element_declarations.clone().map(|n| n.to_vec()).unwrap_or_default();
+            return Some(self.create_tuple_type(elements, Some(element_flags), readonly, names));
+        }
+        let t = self.create_object_type(of::REVERSE_MAPPED | of::ANONYMOUS, 0);
+        let data = self.object_mut(t);
+        data.source = source;
+        data.mapped_type = target;
+        data.index_type = constraint;
+        Some(t)
+    }
+
+    pub(crate) fn infer_reverse_mapped_type(&mut self, source: TypeId, target: TypeId, constraint: TypeId) -> Option<TypeId> {
+        let key = (source, target, constraint);
+        if let Some(&cached) = self.reverse_mapped_cache.get(&key) {
+            return Some(cached.unwrap_or(self.intrinsics.unknown));
+        }
+        self.reverse_mapped_source_stack.push(source);
+        self.reverse_mapped_target_stack.push(target);
+        let save = self.reverse_expanding_flags;
+        let sources = std::mem::take(&mut self.reverse_mapped_source_stack);
+        if self.is_deeply_nested_type(source, &sources, 2) {
+            self.reverse_expanding_flags |= 1;
+        }
+        self.reverse_mapped_source_stack = sources;
+        let targets = std::mem::take(&mut self.reverse_mapped_target_stack);
+        if self.is_deeply_nested_type(target, &targets, 2) {
+            self.reverse_expanding_flags |= 2;
+        }
+        self.reverse_mapped_target_stack = targets;
+        let mut t = None;
+        if self.reverse_expanding_flags != 3 {
+            t = Some(self.infer_reverse_mapped_type_worker(source, target, constraint));
+        }
+        self.reverse_mapped_source_stack.pop();
+        self.reverse_mapped_target_stack.pop();
+        self.reverse_expanding_flags = save;
+        self.reverse_mapped_cache.insert(key, t);
+        t
+    }
+
+    fn infer_reverse_mapped_type_worker(&mut self, source: TypeId, target: TypeId, constraint: TypeId) -> TypeId {
+        let operand = self.index_type_operand(constraint);
+        let parameter = self.get_type_parameter_from_mapped_type(target);
+        let access = self.get_indexed_access_type(operand, parameter);
+        let template = self.get_template_type_from_mapped_type(target);
+        let context = self.create_inference_context(&[access], 0, 0, Relation::Assignable);
+        self.infer_types(context, source, template, 0, false);
+        let inference = std::mem::replace(
+            &mut self.inference_contexts[context as usize].inferences[0],
+            InferenceInfo::new(access),
+        );
+        let inferred = self.get_type_from_inference(&inference);
+        if inferred != 0 {
+            inferred
+        } else {
+            self.intrinsics.unknown
+        }
+    }
+
+    pub(crate) fn instantiate_reverse_mapped_type(&mut self, t: TypeId, mapper: MapperId) -> TypeId {
+        let data = self.object(t);
+        let (source, mapped, constraint) = (data.source, data.mapped_type, data.index_type);
+        let inner = self.instantiate_type(mapped, mapper);
+        if self.object_flags(inner) & of::MAPPED == 0 {
+            return t;
+        }
+        let index = self.instantiate_type(constraint, mapper);
+        if self.flags(index) & tf::INDEX == 0 {
+            return t;
+        }
+        let source = self.instantiate_type(source, mapper);
+        self.infer_type_for_homomorphic_mapped_type(source, inner, index).unwrap_or(t)
+    }
+
+    /// The limit that the other parts of an intersected key constraint put on the properties.
+    fn limited_constraint(&mut self, t: TypeId) -> Option<TypeId> {
+        let mapped = self.object(t).mapped_type;
+        let constraint = self.get_constraint_type_from_mapped_type(mapped);
+        let flags = self.flags(constraint);
+        if flags & (tf::UNION | tf::INTERSECTION) == 0 {
+            return None;
+        }
+        let origin = if flags & tf::UNION != 0 {
+            match &self.ty(constraint).data {
+                TypeData::Union(union) => union.origin,
+                _ => 0,
+            }
+        } else {
+            constraint
+        };
+        if origin == 0 || self.flags(origin) & tf::INTERSECTION == 0 {
+            return None;
+        }
+        let own = self.object(t).index_type;
+        let others: Vec<TypeId> = self.types_of(origin).into_iter().filter(|&p| p != own).collect();
+        let limited = self.get_intersection_type(&others);
+        (limited != self.intrinsics.never).then_some(limited)
+    }
+
+    pub(crate) fn resolve_reverse_mapped_type_members(&mut self, t: TypeId) {
+        let data = self.object(t);
+        let (source, mapped, constraint) = (data.source, data.mapped_type, data.index_type);
+        let string = self.intrinsics.string;
+        let index = self.get_index_info_of_type(source, string);
+        let modifiers = self.get_mapped_type_modifiers(mapped);
+        let readonly_kept = modifiers & super::mapped::modifiers::INCLUDE_READONLY == 0;
+        let optional_mask = if modifiers & super::mapped::modifiers::INCLUDE_OPTIONAL != 0 { 0 } else { sf::OPTIONAL };
+        let mut index_infos = Vec::new();
+        if let Some(index) = index {
+            let info = self.index_infos[index as usize];
+            let value = self.infer_reverse_mapped_type(info.type_, mapped, constraint).unwrap_or(self.intrinsics.unknown);
+            index_infos.push(self.create_index_info(string, value, readonly_kept && info.is_readonly, Node::NONE, 0));
+        }
+        let members = self.create_symbol_table();
+        let limited = self.limited_constraint(t);
+        for &property in self.get_properties_of_type(source).iter() {
+            if let Some(limited) = limited {
+                let name_type = self.get_literal_type_from_property(property, tf::STRING_OR_NUMBER_LITERAL_OR_UNIQUE, false);
+                if !self.is_type_assignable_to(name_type, limited) {
+                    continue;
+                }
+            }
+            let mut check_flags = cf::REVERSE_MAPPED;
+            if readonly_kept && self.is_readonly_symbol(property) {
+                check_flags |= cf::READONLY;
+            }
+            let name = self.symbol(property).name;
+            let inferred = self.create_symbol(sf::PROPERTY | self.symbol(property).flags & optional_mask, name);
+            let declarations = self.symbol(property).declarations.clone();
+            let symbol = self.sym(inferred);
+            symbol.check_flags = check_flags;
+            symbol.declarations = declarations;
+            let name_type = self.links(property).name_type;
+            let property_type = self.get_type_of_symbol(property);
+            let mut mapped_type = mapped;
+            let mut constraint_type = constraint;
+            let operand = self.index_type_operand(constraint);
+            if let TypeData::IndexedAccess { object_type, index_type, .. } = self.ty(operand).data {
+                if self.flags(object_type) & tf::TYPE_PARAMETER != 0 && self.flags(index_type) & tf::TYPE_PARAMETER != 0 {
+                    // `replaceIndexedAccess`.
+                    let zero = self.get_number_literal_type(0.0);
+                    let tuple = self.create_tuple_type(vec![object_type], None, false, Vec::new());
+                    let mapper = self.create_type_mapper(vec![index_type, object_type].into(), Some(vec![zero, tuple].into()));
+                    mapped_type = self.instantiate_type(mapped, mapper);
+                    constraint_type = self.get_index_type(object_type);
+                }
+            }
+            let links = self.links_mut(inferred);
+            links.name_type = name_type;
+            links.property_type = Some(property_type);
+            links.mapped_type = mapped_type;
+            links.constraint_type = Some(constraint_type);
+            self.table_set(members, name, inferred);
+        }
+        self.set_structured_type_members(t, members, empty_list(), empty_list(), index_infos.into());
     }
 
     fn infer_to_template_literal_type(&mut self, state: &mut Inferring, source: TypeId, target: TypeId) {
@@ -968,7 +1287,13 @@ impl<'p> Checker<'p> {
         state.contravariant = !state.contravariant;
     }
 
-    fn infer_from_object_types_once(&mut self, state: &mut Inferring, source: TypeId, target: TypeId) {
+    fn invoke_once(
+        &mut self,
+        state: &mut Inferring,
+        source: TypeId,
+        target: TypeId,
+        action: fn(&mut Self, &mut Inferring, TypeId, TypeId),
+    ) {
         let key = (source, target);
         if let Some(&status) = state.visited.get(&key) {
             state.inference_priority = state.inference_priority.min(status);
@@ -987,7 +1312,7 @@ impl<'p> Checker<'p> {
             state.expanding_flags |= 2;
         }
         if state.expanding_flags != 3 {
-            self.infer_from_object_types(state, source, target);
+            action(self, state, source, target);
         } else {
             state.inference_priority = CIRCULARITY;
         }
@@ -1184,10 +1509,16 @@ impl<'p> Checker<'p> {
             return;
         }
         if self.is_generic_mapped_type(source) && self.is_generic_mapped_type(target) {
-            self.unported("inferFromGenericMappedTypes");
+            self.infer_from_generic_mapped_types(state, source, target);
         }
         if self.object_flags(target) & of::MAPPED != 0 {
-            self.unported("inferToMappedType");
+            let declaration = self.object(target).declaration;
+            if self.child(declaration, F::NameType).is_none() {
+                let constraint = self.get_constraint_type_from_mapped_type(target);
+                if self.infer_to_mapped_type(state, source, target, constraint) {
+                    return;
+                }
+            }
         }
         if self.types_definitely_unrelated(source, target) {
             return;
@@ -1212,7 +1543,6 @@ impl<'p> Checker<'p> {
         if self.is_tuple_type(source) && self.is_tuple_type(target) {
             let (s, t) = (self.get_target_type(source), self.get_target_type(target));
             let (s, t) = (self.object(s), self.object(t));
-            use crate::generated::flags::element_flags as ef;
             t.combined_flags & ef::VARIADIC == 0 && t.min_length > s.min_length
                 || t.combined_flags & ef::VARIABLE == 0
                     && (s.combined_flags & ef::VARIABLE != 0 || t.fixed_length < s.fixed_length)
@@ -1228,7 +1558,6 @@ impl<'p> Checker<'p> {
             if self.is_static_private_identifier_property(property) {
                 continue;
             }
-            use crate::generated::flags::check_flags as cf;
             if self.symbol(property).flags & sf::OPTIONAL != 0 || self.get_check_flags(property) & cf::PARTIAL != 0 {
                 continue;
             }
@@ -1254,7 +1583,6 @@ impl<'p> Checker<'p> {
     }
 
     fn infer_from_tuple_types(&mut self, state: &mut Inferring, source: TypeId, target: TypeId) {
-        use crate::generated::flags::element_flags as ef;
         let source_arity = self.get_type_reference_arity(source);
         let target_arity = self.get_type_reference_arity(target);
         let elements = self.get_type_arguments(target);

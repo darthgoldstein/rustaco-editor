@@ -2118,7 +2118,22 @@ impl<'p> Checker<'p> {
         let mut variance_check_failed = false;
         if target_flags & tf::TYPE_PARAMETER != 0 {
             if self.object_flags(source) & of::MAPPED != 0 {
-                self.unported("mapped type to type parameter");
+                let declaration = self.object(source).declaration;
+                if self.child(declaration, F::NameType).is_none() {
+                    let keys = self.get_index_type(target);
+                    let constraint = self.get_constraint_type_from_mapped_type(source);
+                    if self.is_related_to(r, keys, constraint, RECURSION_BOTH, false, None, 0) != FALSE
+                        && self.get_mapped_type_modifiers(source) & super::mapped::modifiers::INCLUDE_OPTIONAL == 0
+                    {
+                        let template = self.get_template_type_from_mapped_type(source);
+                        let parameter = self.get_type_parameter_from_mapped_type(source);
+                        let access = self.get_indexed_access_type(target, parameter);
+                        result = self.is_related_to(r, template, access, RECURSION_BOTH, report, None, 0);
+                        if result != FALSE {
+                            return result;
+                        }
+                    }
+                }
             }
             if relation == Relation::Comparable && source_flags & tf::TYPE_PARAMETER != 0 {
                 let mut constraint = self.get_constraint_of_type_parameter(source);
@@ -2495,7 +2510,7 @@ impl<'p> Checker<'p> {
         FALSE
     }
 
-    fn index_type_operand(&self, t: TypeId) -> TypeId {
+    pub(crate) fn index_type_operand(&self, t: TypeId) -> TypeId {
         match self.ty(t).data {
             TypeData::Index { type_, .. } => type_,
             _ => t,

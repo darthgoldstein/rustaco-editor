@@ -26,7 +26,6 @@ stubs! {
     get_type_for_declaration_from_js_doc_comment(Node) -> Option<TypeId>;
     get_no_infer_type(TypeId) -> TypeId;
     check_unused_identifiers(u32);
-    get_global_record_symbol() -> SymbolId;
     is_function_type(TypeId) -> bool;
     check_synthetic_expression(Node) -> TypeId;
     get_flow_type_in_constructor(SymbolId, Node) -> TypeId;

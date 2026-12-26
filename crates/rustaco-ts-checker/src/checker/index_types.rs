@@ -649,6 +649,19 @@ impl<'p> Checker<'p> {
         Some(text)
     }
 
+    /// `getTupleElementType`.
+    pub(crate) fn get_tuple_element_type(&mut self, t: TypeId, index: usize) -> Option<TypeId> {
+        let name = self.atom(&index.to_string());
+        if let Some(element) = self.get_type_of_property_of_type(t, name) {
+            return Some(element);
+        }
+        if !self.every_type(t, |c, t| c.is_tuple_type(t)) {
+            return None;
+        }
+        let missing = self.program.options.no_unchecked_indexed_access.then_some(self.intrinsics.undefined);
+        Some(self.get_tuple_element_type_out_of_start_count(t, index, missing))
+    }
+
     fn get_tuple_element_type_out_of_start_count(&mut self, t: TypeId, index: usize, missing: Option<TypeId>) -> TypeId {
         self.map_type(t, |c, t| {
             let Some(rest) = c.get_rest_type_of_tuple_type(t) else {

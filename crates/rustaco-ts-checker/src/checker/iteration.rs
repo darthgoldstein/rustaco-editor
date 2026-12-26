@@ -215,7 +215,7 @@ impl<'p> Checker<'p> {
         self.get_iterated_type_or_element_type(use_, input, sent, error_node, true).unwrap_or(self.intrinsics.any)
     }
 
-    fn include_undefined_in_index_signature(&mut self, t: TypeId) -> TypeId {
+    pub(crate) fn include_undefined_in_index_signature(&mut self, t: TypeId) -> TypeId {
         if self.program.options.no_unchecked_indexed_access {
             let missing = self.intrinsics.missing;
             self.get_union_type(&[t, missing])

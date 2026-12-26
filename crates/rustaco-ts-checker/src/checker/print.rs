@@ -101,6 +101,8 @@ struct Builder {
     truncating: bool,
     visited: HashSet<TypeId>,
     depth: HashMap<(u8, u32), u32>,
+    /// The `infer` parameters of the conditional type whose `extends` type is being written.
+    infer_parameters: Vec<TypeId>,
 }
 
 fn join(parts: Vec<Vec<u16>>, separator: &str) -> Vec<u16> {
@@ -166,6 +168,7 @@ impl<'p> Checker<'p> {
             truncating: false,
             visited: HashSet::new(),
             depth: HashMap::new(),
+            infer_parameters: Vec::new(),
         };
         let mut text = self.print_type(t, &mut builder).text;
         let limit = 2 * if no_truncation { NO_TRUNCATION_MAXIMUM_TRUNCATION_LENGTH } else { MAXIMUM_TRUNCATION_LENGTH };
@@ -184,6 +187,7 @@ impl<'p> Checker<'p> {
             truncating: false,
             visited: HashSet::new(),
             depth: HashMap::new(),
+            infer_parameters: Vec::new(),
         };
         let shape = if construct { SignatureShape::Construct } else { SignatureShape::Call };
         let mut text = self.print_signature(signature, shape, &mut builder).text;
@@ -328,6 +332,9 @@ impl<'p> Checker<'p> {
         if type_flags & tf::TYPE_PARAMETER != 0 && self.type_parameter(t).is_this_type {
             return keyword(builder, "this", 4);
         }
+        if type_flags & tf::TYPE_PARAMETER != 0 && builder.infer_parameters.contains(&t) {
+            return self.print_infer_type(t, builder);
+        }
         if let Some(alias) = self.ty(t).alias.clone() {
             let arguments = self.print_types(alias.type_arguments.as_deref().unwrap_or(&[]), builder, false);
             if arguments.len() == 1 && self.ty(self.global_array_type).symbol == alias.symbol {
@@ -429,7 +436,7 @@ impl<'p> Checker<'p> {
             return Printed::atom(concat(&[&object, &utf16("["), &index, &utf16("]")]));
         }
         if type_flags & tf::CONDITIONAL != 0 {
-            self.unported("printing conditional types");
+            return self.visit_and_transform(t, builder, |c, t, b| c.print_conditional_type(t, b));
         }
         if type_flags & tf::SUBSTITUTION != 0 {
             let base = match self.ty(t).data {
@@ -1066,6 +1073,56 @@ impl<'p> Checker<'p> {
             SignatureShape::Get(name) => Printed::atom(concat(&[&utf16("get "), &name, &head, &colon, &result, &semicolon])),
             SignatureShape::Set(name) => Printed::atom(concat(&[&utf16("set "), &name, &head, &semicolon])),
         }
+    }
+
+    fn print_infer_type(&mut self, t: TypeId, builder: &mut Builder) -> Printed {
+        let symbol = self.ty(t).symbol;
+        let mut text = utf16("infer ");
+        let name = self.symbol_name_as_written(symbol);
+        builder.length += name.len() + 6;
+        text.extend(name);
+        if let Some(constraint) = self.get_constraint_of_type_parameter(t) {
+            let inferred = self.get_inferred_type_parameter_constraint(t);
+            if !(inferred != 0 && self.is_type_identical_to(constraint, inferred)) {
+                builder.length += 9;
+                text.extend(utf16(" extends "));
+                text.extend(self.print_type(constraint, builder).text);
+            }
+        }
+        Printed::of(Shape::Infer, text)
+    }
+
+    fn print_conditional_type(&mut self, t: TypeId, builder: &mut Builder) -> Printed {
+        let (check, extends) = self.conditional_check_and_extends(t);
+        let check = self.print_type(check, builder);
+        let needed = matches!(check.shape, Shape::Function | Shape::Conditional);
+        let check = check.wrapped(needed);
+        builder.length += 15;
+        let parameters = self.conditional_root(t).infer_type_parameters.as_ref().map(|p| p.to_vec()).unwrap_or_default();
+        let saved = std::mem::replace(&mut builder.infer_parameters, parameters);
+        let extends = self.print_type(extends, builder);
+        builder.infer_parameters = saved;
+        let needed = extends.shape == Shape::Conditional;
+        let extends = extends.wrapped(needed);
+        let true_type = self.get_true_type_from_conditional_type(t);
+        let true_type = self.print_branch(true_type, builder);
+        let false_type = self.get_false_type_from_conditional_type(t);
+        let false_type = self.print_branch(false_type, builder);
+        Printed::of(
+            Shape::Conditional,
+            concat(&[&check, &utf16(" extends "), &extends, &utf16(" ? "), &true_type, &utf16(" : "), &false_type]),
+        )
+    }
+
+    /// `typeToTypeNodeOrCircularityElision`.
+    fn print_branch(&mut self, t: TypeId, builder: &mut Builder) -> Vec<u16> {
+        if self.flags(t) & tf::UNION != 0 {
+            if builder.visited.contains(&t) {
+                return self.elided(builder).text;
+            }
+            return self.visit_and_transform(t, builder, |c, t, b| c.print_type(t, b)).text;
+        }
+        self.print_type(t, builder).text
     }
 
     fn print_type_parameter(&mut self, t: TypeId, builder: &mut Builder) -> Vec<u16> {

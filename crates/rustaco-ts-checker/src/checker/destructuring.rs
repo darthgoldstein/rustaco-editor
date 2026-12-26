@@ -89,24 +89,60 @@ impl<'p> Checker<'p> {
         if self.flags(declared) & (tf::UNION | tf::UNKNOWN | tf::INSTANTIABLE) == 0 {
             return declared;
         }
-        let access = self.parent_element_access(node);
-        if access.is_none() || self.flow_node_of(access) == 0 {
+        let reference = self.synthetic_element_access(node);
+        if reference.is_none() {
             return declared;
         }
-        if matches!(self.kind(access), k::IDENTIFIER | k::PROPERTY_ACCESS_EXPRESSION | k::ELEMENT_ACCESS_EXPRESSION | k::THIS_KEYWORD)
-        {
-            self.unported("flow narrowing of destructured values");
+        self.get_flow_type_of_reference(reference, declared, declared, Node::NONE)
+    }
+
+    /// `getSyntheticElementAccess`: `value["name"]` for the value a pattern element takes out of `value`.
+    fn synthetic_element_access(&mut self, node: Node) -> Node {
+        let base = self.parent_element_access(node);
+        if base.is_none() {
+            return Node::NONE;
         }
-        declared
+        let flow = self.flow_node_of(base);
+        if flow == 0 {
+            return Node::NONE;
+        }
+        let parent = self.parent(node);
+        let name = if self.kind(node) == k::BINDING_ELEMENT && self.kind(parent) == k::OBJECT_BINDING_PATTERN {
+            let name = self.child(node, F::PropertyName);
+            Some(if name.is_some() { name } else { self.name(node) })
+        } else if matches!(self.kind(node), k::PROPERTY_ASSIGNMENT | k::SHORTHAND_PROPERTY_ASSIGNMENT) {
+            Some(self.name(node))
+        } else {
+            None
+        };
+        let name = match name {
+            Some(name) => {
+                let t = self.get_literal_type_from_property_name(name);
+                if self.flags(t) & (tf::STRING_LITERAL | tf::NUMBER_LITERAL) == 0 {
+                    return Node::NONE;
+                }
+                let atom = self.get_property_name_from_type(t);
+                self.atoms.get(atom).to_vec()
+            }
+            None => {
+                let index = self.elements(parent, F::Elements).iter().position(|&e| e == node).unwrap_or(0);
+                super::declared::utf16(&index.to_string())
+            }
+        };
+        if name.is_empty() {
+            return Node::NONE;
+        }
+        self.synthetic_accesses.push(SyntheticAccess { base, name, flow, location: node });
+        Node { file: super::data::SYNTHETIC_NODE, id: self.synthetic_accesses.len() as u32 }
     }
 
     fn parent_element_access(&mut self, node: Node) -> Node {
         let ancestor = self.parent(self.parent(node));
         match self.kind(ancestor) {
-            k::BINDING_ELEMENT | k::PROPERTY_ASSIGNMENT => self.parent_element_access(ancestor),
+            k::BINDING_ELEMENT | k::PROPERTY_ASSIGNMENT => self.synthetic_element_access(ancestor),
             k::ARRAY_LITERAL_EXPRESSION => {
                 let parent = self.parent(node);
-                self.parent_element_access(parent)
+                self.synthetic_element_access(parent)
             }
             k::VARIABLE_DECLARATION => self.initializer(ancestor),
             k::BINARY_EXPRESSION => self.child(ancestor, F::Right),

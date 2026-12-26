@@ -1,5 +1,6 @@
 //! Reading the program's nodes, across files.
 
+use super::data::SYNTHETIC_NODE;
 use rustaco_ts_binder::Bound;
 use rustaco_ts_syntax::ast::{flags, Atom, Tree};
 use rustaco_ts_syntax::kind as k;
@@ -26,6 +27,14 @@ impl<'p> Checker<'p> {
         Node { file: n_file, id }
     }
 
+    pub(crate) fn synthetic_access(&self, n: Node) -> &SyntheticAccess {
+        &self.synthetic_accesses[n.id as usize - 1]
+    }
+
+    pub(crate) fn is_access(&self, n: Node) -> bool {
+        matches!(self.kind(n), k::PROPERTY_ACCESS_EXPRESSION | k::ELEMENT_ACCESS_EXPRESSION)
+    }
+
     /// A node of the same file, by its id there.
     pub(crate) fn at(&self, n: Node, id: u32) -> Node {
         if id == 0 {
@@ -38,6 +47,9 @@ impl<'p> Checker<'p> {
     pub(crate) fn kind(&self, n: Node) -> u16 {
         if n.is_none() {
             return k::UNKNOWN;
+        }
+        if n.file == SYNTHETIC_NODE {
+            return k::ELEMENT_ACCESS_EXPRESSION;
         }
         self.tree(n).kind(n.id)
     }
@@ -61,12 +73,18 @@ impl<'p> Checker<'p> {
         if n.is_none() {
             return Node::NONE;
         }
+        if n.file == SYNTHETIC_NODE {
+            return self.synthetic_access(n).location;
+        }
         self.at(n, self.tree(n).node(n.id).parent)
     }
 
     pub(crate) fn child(&self, n: Node, field: F) -> Node {
         if n.is_none() {
             return Node::NONE;
+        }
+        if n.file == SYNTHETIC_NODE {
+            return if matches!(field, F::Expression) { self.synthetic_access(n).base } else { Node::NONE };
         }
         self.at(n, self.tree(n).child(n.id, field))
     }

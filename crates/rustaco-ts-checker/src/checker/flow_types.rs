@@ -58,6 +58,9 @@ fn typeof_ne_facts(name: &str) -> u32 {
 
 impl<'p> Checker<'p> {
     pub(crate) fn flow_node_of(&self, node: Node) -> FlowId {
+        if node.file == super::data::SYNTHETIC_NODE {
+            return self.synthetic_access(node).flow;
+        }
         self.bound(node).node(node.id).flow_node
     }
 
@@ -69,7 +72,11 @@ impl<'p> Checker<'p> {
         container: Node,
     ) -> TypeId {
         let flow = self.flow_node_of(reference);
-        self.get_flow_type_of_reference_at(reference, declared, initial, container, reference.file, flow)
+        let mut written = reference;
+        while written.file == super::data::SYNTHETIC_NODE {
+            written = self.synthetic_access(written).base;
+        }
+        self.get_flow_type_of_reference_at(reference, declared, initial, container, written.file, flow)
     }
 
     pub(crate) fn get_flow_type_of_reference_at(
@@ -124,7 +131,8 @@ impl<'p> Checker<'p> {
     fn get_type_at_flow_node(&mut self, r: &mut Reference, file: u32, mut flow: FlowId) -> FlowType {
         if r.depth == 2000 {
             self.flow.disabled = true;
-            self.report_flow_control_error(r.node);
+            let at = if r.node.file == super::data::SYNTHETIC_NODE { self.parent(r.node) } else { r.node };
+            self.report_flow_control_error(at);
             return FlowType::complete(self.intrinsics.error);
         }
         r.depth += 1;
@@ -234,6 +242,9 @@ impl<'p> Checker<'p> {
         } else {
             self.get_assigned_type(node)
         };
+        if r.node.file == super::data::SYNTHETIC_NODE {
+            return t;
+        }
         self.get_narrowable_type_for_reference(t, r.node, 0)
     }
 
@@ -835,7 +846,7 @@ impl<'p> Checker<'p> {
                     self.unported("narrowing by a private name");
                 }
                 let target = self.get_reference_candidate(right_node);
-                if self.contains_missing_type(t) && u::is_access_expression(self.tree(r.node), r.node.id) {
+                if self.contains_missing_type(t) && self.is_access(r.node) {
                     let object = self.expression(r.node);
                     if self.is_matching_reference(object, target) {
                         let left_type = self.get_type_of_expression(left_node);
@@ -1465,7 +1476,7 @@ impl<'p> Checker<'p> {
                 }
             }
         }
-        if self.contains_missing_type(t) && u::is_access_expression(self.tree(r.node), r.node.id) {
+        if self.contains_missing_type(t) && self.is_access(r.node) {
             let access = self.expression(call);
             if self.kind(access) == k::PROPERTY_ACCESS_EXPRESSION {
                 let object = self.expression(r.node);

@@ -643,8 +643,20 @@ impl<'p> Checker<'p> {
     }
 
 
-    fn get_type_of_reverse_mapped_symbol(&mut self, _symbol: SymbolId) -> TypeId {
-        self.unported("getTypeOfReverseMappedSymbol")
+    fn get_type_of_reverse_mapped_symbol(&mut self, symbol: SymbolId) -> TypeId {
+        if let Some(t) = self.links(symbol).type_ {
+            return t;
+        }
+        let links = self.links(symbol);
+        let (property, mapped, constraint) = (links.property_type, links.mapped_type, links.constraint_type);
+        let t = match (property, constraint) {
+            (Some(property), Some(constraint)) => {
+                self.infer_reverse_mapped_type(property, mapped, constraint).unwrap_or(self.intrinsics.unknown)
+            }
+            _ => self.intrinsics.unknown,
+        };
+        self.links_mut(symbol).type_ = Some(t);
+        t
     }
 
     pub(crate) fn get_non_missing_type_of_symbol(&mut self, symbol: SymbolId) -> TypeId {

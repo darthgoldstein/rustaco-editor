@@ -285,7 +285,7 @@ impl<'p> Checker<'p> {
     }
 
     /// `getInferredTypeParameterConstraint`: of `infer T` in type positions.
-    fn get_inferred_type_parameter_constraint(&mut self, t: TypeId) -> TypeId {
+    pub(crate) fn get_inferred_type_parameter_constraint(&mut self, t: TypeId) -> TypeId {
         let symbol = self.ty(t).symbol;
         let mut inferences = Vec::new();
         if symbol != 0 {
@@ -526,6 +526,24 @@ impl<'p> Checker<'p> {
             return self.get_indexed_access_type_or_undefined(object_constraint, index_type, access_flags).unwrap_or(0);
         }
         0
+    }
+
+    pub(crate) fn distribute_index_over_object_type(&mut self, object: TypeId, index: TypeId, writing: bool) -> Option<TypeId> {
+        let flags = self.flags(object);
+        let distributes = flags & tf::UNION != 0 || flags & tf::INTERSECTION != 0 && !self.should_defer_index_type(object, 0);
+        if !distributes {
+            return None;
+        }
+        let mut types = Vec::new();
+        for part in self.types_of(object) {
+            let access = self.get_indexed_access_type(part, index);
+            types.push(self.get_simplified_type(access, writing));
+        }
+        Some(if flags & tf::INTERSECTION != 0 || writing {
+            self.get_intersection_type(&types)
+        } else {
+            self.get_union_type(&types)
+        })
     }
 
     pub(crate) fn get_simplified_type_or_constraint(&mut self, t: TypeId) -> TypeId {

@@ -194,6 +194,9 @@ impl<'p> Checker<'p> {
     }
 
     pub(crate) fn get_accessed_property_name(&mut self, access: Node) -> Option<Vec<u16>> {
+        if access.file == super::data::SYNTHETIC_NODE {
+            return Some(self.synthetic_access(access).name.clone());
+        }
         match self.kind(access) {
             k::PROPERTY_ACCESS_EXPRESSION => {
                 let name = self.name(access);
@@ -230,7 +233,7 @@ impl<'p> Checker<'p> {
     }
 
     pub(crate) fn contains_matching_reference(&mut self, mut source: Node, target: Node) -> bool {
-        while u::is_access_expression(self.tree(source), source.id) {
+        while self.is_access(source) {
             source = self.expression(source);
             if self.is_matching_reference(source, target) {
                 return true;
@@ -265,6 +268,9 @@ impl<'p> Checker<'p> {
                     }
             }
             k::PROPERTY_ACCESS_EXPRESSION | k::ELEMENT_ACCESS_EXPRESSION => {
+                if node.file == super::data::SYNTHETIC_NODE {
+                    return false;
+                }
                 let expression = self.expression(node);
                 self.is_constant_reference(expression) && {
                     let symbol = self.node_links(node).resolved_symbol.unwrap_or(self.unknown_symbol);
@@ -1078,7 +1084,69 @@ impl<'p> Checker<'p> {
             }
             return self.intrinsics.error;
         }
-        self.unported("the initial type of a binding element")
+        let pattern = self.parent(node);
+        let declaration = self.parent(pattern);
+        let parent_type = self.get_initial_type(declaration);
+        let t = if self.kind(pattern) == k::OBJECT_BINDING_PATTERN {
+            let name = self.child(node, F::PropertyName);
+            let name = if name.is_some() { name } else { self.name(node) };
+            self.destructured_property_type(parent_type, name)
+        } else if self.child(node, F::DotDotDotToken).is_none() {
+            let index = self.elements(pattern, F::Elements).iter().position(|&e| e == node).unwrap_or(0);
+            self.destructured_element_type(parent_type, index)
+        } else {
+            self.destructured_spread_type(parent_type)
+        };
+        let initializer = self.initializer(node);
+        self.type_with_default(t, initializer)
+    }
+
+    fn type_with_default(&mut self, t: TypeId, default: Node) -> TypeId {
+        if default.is_none() {
+            return t;
+        }
+        let defined = self.get_non_undefined_type(t);
+        let other = self.get_type_of_expression(default);
+        self.get_union_type(&[defined, other])
+    }
+
+    fn destructured_property_type(&mut self, t: TypeId, name: Node) -> TypeId {
+        let name_type = self.get_literal_type_from_property_name(name);
+        if !self.is_type_usable_as_property_name(name_type) {
+            return self.intrinsics.error;
+        }
+        let text = self.get_property_name_from_type(name_type);
+        if let Some(t) = self.get_type_of_property_of_type(t, text) {
+            return t;
+        }
+        match self.get_applicable_index_info_for_name(t, text) {
+            Some(info) => {
+                let value = self.index_infos[info as usize].type_;
+                self.include_undefined_in_index_signature(value)
+            }
+            None => self.intrinsics.error,
+        }
+    }
+
+    fn destructured_element_type(&mut self, t: TypeId, index: usize) -> TypeId {
+        if self.every_type(t, |c, t| c.is_tuple_like_type(t)) {
+            if let Some(element) = self.get_tuple_element_type(t, index) {
+                return element;
+            }
+        }
+        let undefined = self.intrinsics.undefined;
+        let element = self.check_iterated_type_or_element_type(65, t, undefined, Node::NONE);
+        if element == 0 {
+            return self.intrinsics.error;
+        }
+        self.include_undefined_in_index_signature(element)
+    }
+
+    fn destructured_spread_type(&mut self, t: TypeId) -> TypeId {
+        let undefined = self.intrinsics.undefined;
+        let element = self.check_iterated_type_or_element_type(65, t, undefined, Node::NONE);
+        let element = if element == 0 { self.intrinsics.error } else { element };
+        self.create_array_type(element, false)
     }
 
     pub(crate) fn get_assigned_type(&mut self, node: Node) -> TypeId {
@@ -1100,16 +1168,38 @@ impl<'p> Checker<'p> {
                     || self.kind(grandparent) == k::PROPERTY_ASSIGNMENT && self.is_destructuring_assignment_target(self.parent(grandparent));
                 let right = self.child(parent, F::Right);
                 if destructuring_default {
-                    self.unported("destructuring defaults in flow analysis");
+                    let assigned = self.get_assigned_type(parent);
+                    self.type_with_default(assigned, right)
+                } else {
+                    self.get_type_of_expression(right)
                 }
-                self.get_type_of_expression(right)
             }
             k::DELETE_EXPRESSION => self.intrinsics.undefined,
-            k::ARRAY_LITERAL_EXPRESSION | k::SPREAD_ELEMENT | k::PROPERTY_ASSIGNMENT | k::SHORTHAND_PROPERTY_ASSIGNMENT => {
-                self.unported("destructuring assignment in flow analysis")
+            k::ARRAY_LITERAL_EXPRESSION => {
+                let index = self.elements(parent, F::Elements).iter().position(|&e| e == node).unwrap_or(0);
+                let assigned = self.get_assigned_type(parent);
+                self.destructured_element_type(assigned, index)
+            }
+            k::SPREAD_ELEMENT => {
+                let array = self.parent(parent);
+                let assigned = self.get_assigned_type(array);
+                self.destructured_spread_type(assigned)
+            }
+            k::PROPERTY_ASSIGNMENT => self.assigned_property_type(parent),
+            k::SHORTHAND_PROPERTY_ASSIGNMENT => {
+                let t = self.assigned_property_type(parent);
+                let default = self.child(parent, F::ObjectAssignmentInitializer);
+                self.type_with_default(t, default)
             }
             _ => self.intrinsics.error,
         }
+    }
+
+    fn assigned_property_type(&mut self, property: Node) -> TypeId {
+        let literal = self.parent(property);
+        let assigned = self.get_assigned_type(literal);
+        let name = self.name(property);
+        self.destructured_property_type(assigned, name)
     }
 
     fn is_destructuring_assignment_target(&self, node: Node) -> bool {

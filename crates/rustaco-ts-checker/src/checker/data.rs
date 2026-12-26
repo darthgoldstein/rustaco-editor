@@ -15,6 +15,9 @@ pub struct Node {
     pub id: u32,
 }
 
+/// The `file` of a node the checker makes up: the element access that stands for a destructured value.
+pub(crate) const SYNTHETIC_NODE: u32 = u32::MAX;
+
 impl Node {
     pub const NONE: Node = Node { file: 0, id: 0 };
     pub fn is_none(self) -> bool {
@@ -381,4 +384,13 @@ pub enum TypeMapper {
     Function(FunctionMapper),
     Composite { first: MapperId, second: MapperId },
     Merged { first: MapperId, second: MapperId },
+}
+
+/// The element access `base["name"]` as the flow analysis of a destructured value sees it.
+pub(crate) struct SyntheticAccess {
+    pub base: Node,
+    pub name: Vec<u16>,
+    pub flow: rustaco_ts_binder::FlowId,
+    /// The pattern element the value is taken into.
+    pub location: Node,
 }

@@ -266,7 +266,7 @@ impl<'p> Checker<'p> {
                     };
                 }
                 if object_flags_ & of::REVERSE_MAPPED != 0 {
-                    self.unported("instantiateReverseMappedType");
+                    return self.instantiate_reverse_mapped_type(t, mapper);
                 }
                 return self.get_object_type_instantiation(t, mapper, alias_symbol, alias_type_arguments);
             }

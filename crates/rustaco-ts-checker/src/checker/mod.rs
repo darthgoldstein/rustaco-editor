@@ -164,6 +164,7 @@ pub struct Checker<'p> {
     pub(crate) iteration_types_cache: HashMap<(TypeId, iteration::IterationCache), Option<iteration::IterationTypes>>,
     /// Flow nodes made while checking; their ids start at `flow_types::SYNTHETIC_FLOW`.
     pub(crate) synthetic_flows: Vec<rustaco_ts_binder::FlowNode>,
+    pub(crate) synthetic_accesses: Vec<SyntheticAccess>,
     /// `simplifiedForReading` and `simplifiedForWriting`, by (type, writing).
     pub(crate) simplified_types: HashMap<(TypeId, bool), TypeId>,
     pub(crate) instantiation_expression_types: HashMap<(Node, TypeId), TypeId>,
@@ -180,6 +181,11 @@ pub struct Checker<'p> {
     pub(crate) string_mapping_types: HashMap<(SymbolId, TypeId), TypeId>,
     pub(crate) template_literal_types: HashMap<(Vec<TypeId>, Vec<Atom>), TypeId>,
     pub(crate) substitution_types: HashMap<(TypeId, TypeId), TypeId>,
+    pub(crate) reverse_mapped_cache: HashMap<(TypeId, TypeId, TypeId), Option<TypeId>>,
+    pub(crate) reverse_homomorphic_mapped: HashMap<(TypeId, TypeId, TypeId), Option<TypeId>>,
+    pub(crate) reverse_mapped_source_stack: Vec<TypeId>,
+    pub(crate) reverse_mapped_target_stack: Vec<TypeId>,
+    pub(crate) reverse_expanding_flags: u32,
     pub(crate) decorator_context_overrides: HashMap<(bool, bool, TypeId), TypeId>,
     pub(crate) resolving_signature: SignatureId,
     pub(crate) silent_never_signature: SignatureId,
@@ -319,6 +325,7 @@ impl<'p> Checker<'p> {
             renamed_binding_elements_in_types: Vec::new(),
             iteration_types_cache: HashMap::new(),
             synthetic_flows: Vec::new(),
+            synthetic_accesses: Vec::new(),
             simplified_types: HashMap::new(),
             instantiation_expression_types: HashMap::new(),
             reported_properties: Default::default(),
@@ -332,6 +339,11 @@ impl<'p> Checker<'p> {
             string_mapping_types: HashMap::new(),
             template_literal_types: HashMap::new(),
             substitution_types: HashMap::new(),
+            reverse_mapped_cache: HashMap::new(),
+            reverse_homomorphic_mapped: HashMap::new(),
+            reverse_mapped_source_stack: Vec::new(),
+            reverse_mapped_target_stack: Vec::new(),
+            reverse_expanding_flags: 0,
             decorator_context_overrides: HashMap::new(),
             resolving_signature: 0,
             silent_never_signature: 0,
@@ -618,6 +630,10 @@ impl<'p> Checker<'p> {
         let symbol = self.node_symbol(node);
         let global = self.get_global_symbol("SymbolConstructor", symbol_flags::TYPE, false);
         global != 0 && symbol != 0 && symbol == global
+    }
+
+    pub(crate) fn get_global_record_symbol(&mut self) -> SymbolId {
+        self.get_global_type_alias_symbol("Record", 2)
     }
 
     pub(crate) fn get_global_type_alias_symbol(&mut self, name: &str, arity: usize) -> SymbolId {
