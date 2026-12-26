@@ -1361,10 +1361,6 @@ impl<'p> Checker<'p> {
         name.is_some() && self.is_late_bindable_name(name)
     }
 
-    fn is_late_bindable_name(&mut self, _name: Node) -> bool {
-        self.unported("isLateBindableName")
-    }
-
     // Apparent and reduced types.
 
     pub(crate) fn get_apparent_type(&mut self, t: TypeId) -> TypeId {

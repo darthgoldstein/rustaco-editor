@@ -17,6 +17,7 @@ mod grammar;
 mod names;
 mod instantiate;
 mod members;
+mod modules;
 mod late;
 mod literals;
 mod nodes;

@@ -3,6 +3,7 @@
 use rustaco_ts_syntax::ast::Atom;
 use rustaco_ts_syntax::diagnostics as d;
 use rustaco_ts_syntax::kind as k;
+use rustaco_ts_syntax::utilities as u;
 use rustaco_ts_syntax::schema::F;
 
 use super::data::*;
@@ -597,12 +598,17 @@ impl<'p> Checker<'p> {
         match self.kind(n) {
             k::IMPORT_EQUALS_DECLARATION | k::NAMESPACE_EXPORT_DECLARATION | k::NAMESPACE_IMPORT | k::NAMESPACE_EXPORT | k::IMPORT_SPECIFIER | k::EXPORT_SPECIFIER => true,
             k::IMPORT_CLAUSE => self.name(n).is_some(),
-            _ => self.unported("alias declaration kind"),
+            k::EXPORT_ASSIGNMENT => {
+                let expression = self.expression(n);
+                self.kind(expression) == k::CLASS_EXPRESSION || u::is_entity_name_expression(self.tree(expression), expression.id)
+            }
+            _ => {
+                if self.is_in_js_file(n) {
+                    self.unported("alias declarations in JavaScript");
+                }
+                false
+            }
         }
-    }
-
-    fn get_target_of_alias_declaration(&mut self, _node: Node, _dont_recursively_resolve: bool) -> SymbolId {
-        self.unported("getTargetOfAliasDeclaration")
     }
 
     pub(crate) fn get_symbol_flags(&mut self, symbol: SymbolId) -> u32 {
@@ -702,7 +708,9 @@ impl<'p> Checker<'p> {
             self.links_mut(symbol).resolved_exports = empty;
             return empty;
         }
-        self.unported("getExportsOfModuleWorker")
+        let table = self.get_exports_of_module_worker(symbol);
+        self.links_mut(symbol).resolved_exports = table;
+        table
     }
 
     pub(crate) fn symbol_to_string(&mut self, s: SymbolId) -> Vec<u16> {

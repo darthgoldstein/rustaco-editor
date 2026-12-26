@@ -869,3 +869,14 @@ impl<'p> Checker<'p> {
         }
     }
 }
+
+impl<'p> Checker<'p> {
+    pub(crate) fn remove_missing_type(&mut self, t: TypeId, is_optional: bool) -> TypeId {
+        if self.strict_null_checks() && is_optional {
+            let missing = self.intrinsics.missing;
+            self.filter_type(t, |_, t| t != missing)
+        } else {
+            t
+        }
+    }
+}

@@ -55,7 +55,6 @@ stubs! {
     apply_fixing_mapper(u32, TypeId, bool) -> TypeId;
     resolve_union_type_members(TypeId);
     resolve_intersection_type_members(TypeId);
-    remove_missing_type(TypeId, bool) -> TypeId;
     is_global_symbol_constructor(Node) -> bool;
     get_type_from_template_type_node(Node) -> TypeId;
     get_type_from_mapped_type_node(Node) -> TypeId;
@@ -81,23 +80,17 @@ stubs! {
     check_try_statement(Node);
     check_throw_statement(Node);
     check_switch_statement(Node);
-    check_module_declaration(Node);
     check_labeled_statement(Node);
     check_jsx_self_closing_element_deferred(Node);
     check_jsx_element_deferred(Node);
     check_interface_declaration(Node);
     check_import_type(Node);
-    check_import_equals_declaration(Node);
-    check_import_declaration(Node);
     check_if_statement(Node);
     check_grammar_binding_element(Node);
     check_function_expression_or_object_literal_method_deferred(Node);
     check_for_statement(Node);
     check_for_of_statement(Node);
     check_for_in_statement(Node);
-    check_external_module_exports(Node);
-    check_export_declaration(Node);
-    check_export_assignment(Node);
     check_enum_member(Node);
     check_enum_declaration(Node);
     check_do_statement(Node);
@@ -105,7 +98,6 @@ stubs! {
     check_class_declaration(Node);
     check_break_or_continue_statement(Node);
     check_assertion_deferred(Node);
-    check_alias_symbol(Node);
     resolve_js_doc_member_name(Node);
     check_unused_identifiers(u32);
     get_resolved_signature(Node) -> SignatureId;
@@ -178,4 +170,7 @@ stubs! {
     get_iterated_type_or_element_type(u32, TypeId, TypeId, Node, bool) -> Option<TypeId>;
     check_iterated_type_or_element_type(u32, TypeId, TypeId, Node) -> TypeId;
     compare_signatures_identical_partial(SignatureId, SignatureId) -> bool;
+}
+
+stubs! {
 }
