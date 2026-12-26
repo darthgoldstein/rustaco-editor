@@ -31,8 +31,6 @@ stubs! {
     is_global_symbol_constructor(Node) -> bool;
     get_type_from_template_type_node(Node) -> TypeId;
     get_template_literal_type(&[Atom], &[TypeId]) -> TypeId;
-    get_global_es_symbol_type() -> TypeId;
-    get_global_big_int_type() -> TypeId;
     check_jsx_attribute(Node, u32) -> TypeId;
     check_jsx_self_closing_element_deferred(Node);
     check_jsx_element_deferred(Node);

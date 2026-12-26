@@ -351,6 +351,25 @@ impl<'p> Checker<'p> {
         resolved
     }
 
+    /// `getGlobalESSymbolType` and `getGlobalBigIntType`: the empty object type without the global.
+    pub(crate) fn get_global_es_symbol_type(&mut self) -> TypeId {
+        let t = self.get_global_type_or_zero("Symbol", 0);
+        if t != 0 {
+            t
+        } else {
+            self.intrinsics.empty_object
+        }
+    }
+
+    pub(crate) fn get_global_big_int_type(&mut self) -> TypeId {
+        let t = self.get_global_type_or_zero("BigInt", 0);
+        if t != 0 {
+            t
+        } else {
+            self.intrinsics.empty_object
+        }
+    }
+
     pub(crate) fn create_anonymous_type(
         &mut self,
         symbol: SymbolId,

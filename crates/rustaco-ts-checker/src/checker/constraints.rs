@@ -287,13 +287,92 @@ impl<'p> Checker<'p> {
     /// `getInferredTypeParameterConstraint`: of `infer T` in type positions.
     fn get_inferred_type_parameter_constraint(&mut self, t: TypeId) -> TypeId {
         let symbol = self.ty(t).symbol;
+        let mut inferences = Vec::new();
         if symbol != 0 {
-            let declarations = self.symbol(symbol).declarations.clone();
-            if declarations.iter().any(|&d| self.kind(self.parent(d)) == k::INFER_TYPE) {
-                self.unported("inferred type parameter constraints");
+            for declaration in self.symbol(symbol).declarations.clone() {
+                if self.kind(self.parent(declaration)) != k::INFER_TYPE {
+                    continue;
+                }
+                // The `infer` type and the position it is written in, outside any parentheses.
+                let mut child = self.parent(declaration);
+                let mut grand_parent = self.parent(child);
+                while self.kind(grand_parent) == k::PARENTHESIZED_TYPE {
+                    child = grand_parent;
+                    grand_parent = self.parent(grand_parent);
+                }
+                if let Some(inferred) = self.constraint_from_position(t, declaration, child, grand_parent) {
+                    inferences.push(inferred);
+                }
             }
         }
-        self.intrinsics.no_constraint
+        if inferences.is_empty() {
+            self.intrinsics.no_constraint
+        } else {
+            self.get_intersection_type(&inferences)
+        }
+    }
+
+    fn constraint_from_position(
+        &mut self,
+        t: TypeId,
+        declaration: Node,
+        child: Node,
+        grand_parent: Node,
+    ) -> Option<TypeId> {
+        let kind = self.kind(grand_parent);
+        let rest = |c: &Self| c.child(grand_parent, F::DotDotDotToken).is_some();
+        if kind == k::TYPE_REFERENCE {
+            let parameters = self.type_parameters_of_reference_node(grand_parent)?;
+            let index = self.elements(grand_parent, F::TypeArguments).iter().position(|&a| a == child)?;
+            if index >= parameters.len() {
+                return None;
+            }
+            let declared = self.get_constraint_of_type_parameter(parameters[index])?;
+            let targets = (0..parameters.len())
+                .map(|i| Thunk::TypeArgument { node: grand_parent, parameters: parameters.clone(), index: i })
+                .collect::<Vec<_>>();
+            let mapper = self.create_mapper(TypeMapper::Deferred { sources: parameters.clone(), targets: targets.into() });
+            let constraint = self.instantiate_type(declared, mapper);
+            return (constraint != t).then_some(constraint);
+        }
+        if kind == k::PARAMETER && rest(self) || kind == k::REST_TYPE || kind == k::NAMED_TUPLE_MEMBER && rest(self) {
+            let unknown = self.intrinsics.unknown;
+            return Some(self.create_array_type(unknown, false));
+        }
+        if kind == k::TEMPLATE_LITERAL_TYPE_SPAN {
+            return Some(self.intrinsics.string);
+        }
+        if kind == k::TYPE_PARAMETER && self.kind(self.parent(grand_parent)) == k::MAPPED_TYPE {
+            return Some(self.intrinsics.string_number_symbol);
+        }
+        if kind != k::MAPPED_TYPE {
+            return None;
+        }
+        let template = self.type_node(grand_parent);
+        if template.is_none() || self.skip_parentheses(template) != self.parent(declaration) {
+            return None;
+        }
+        let conditional = self.parent(grand_parent);
+        if self.kind(conditional) != k::CONDITIONAL_TYPE || self.child(conditional, F::ExtendsType) != grand_parent {
+            return None;
+        }
+        let checked = self.child(conditional, F::CheckType);
+        if self.kind(checked) != k::MAPPED_TYPE || self.type_node(checked).is_none() {
+            return None;
+        }
+        let checked_type_node = self.type_node(checked);
+        let node_type = self.get_type_from_type_node(checked_type_node);
+        let parameter = self.child(checked, F::TypeParameter);
+        let symbol = self.get_symbol_of_declaration(parameter);
+        let declared = self.get_declared_type_of_type_parameter(symbol);
+        let constraint_node = self.child(parameter, F::Constraint);
+        let constraint = if constraint_node.is_some() {
+            self.get_type_from_type_node(constraint_node)
+        } else {
+            self.intrinsics.string_number_symbol
+        };
+        let mapper = self.create_unary_mapper(declared, constraint);
+        Some(self.instantiate_type(node_type, mapper))
     }
 
     /// `getConstraintDeclaration`: the constraint node of a type parameter's declarations.

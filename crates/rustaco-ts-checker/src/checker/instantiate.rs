@@ -88,6 +88,9 @@ impl<'p> Checker<'p> {
                         return match targets[i] {
                             Thunk::Type(t) => t,
                             Thunk::InstantiatedType(t, mapper) => self.instantiate_type(t, mapper),
+                            Thunk::TypeArgument { node, ref parameters, index } => {
+                                self.effective_type_argument_at(node, parameters, index)
+                            }
                         };
                     }
                 }

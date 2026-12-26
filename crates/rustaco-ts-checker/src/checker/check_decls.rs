@@ -1621,6 +1621,27 @@ impl<'p> Checker<'p> {
         }
     }
 
+    /// `getTypeParametersForTypeReferenceOrImport`.
+    pub(crate) fn type_parameters_of_reference_node(&mut self, node: Node) -> Option<List<TypeId>> {
+        let t = self.get_type_from_type_node(node);
+        if self.is_error_type(t) {
+            return None;
+        }
+        self.get_type_parameters_for_type_reference(node, t)
+    }
+
+    /// `getEffectiveTypeArgumentAtIndex`.
+    pub(crate) fn effective_type_argument_at(&mut self, node: Node, parameters: &[TypeId], index: usize) -> TypeId {
+        let arguments = self.elements(node, F::TypeArguments);
+        if index < arguments.len() {
+            return self.get_type_from_type_node(arguments[index]);
+        }
+        let written: Vec<TypeId> = arguments.into_iter().map(|n| self.get_type_from_type_node(n)).collect();
+        let min = self.get_min_type_argument_count(parameters);
+        let js = self.is_in_js_file(node);
+        self.fill_missing_type_arguments(Some(written), parameters, min, js)[index]
+    }
+
     fn get_type_parameters_for_type_reference(&mut self, node: Node, t: TypeId) -> Option<List<TypeId>> {
         let symbol = self.node_links(node).resolved_symbol?;
         if self.symbol(symbol).flags & sf::TYPE_ALIAS != 0 {

@@ -369,6 +369,8 @@ pub enum Thunk {
     Type(TypeId),
     /// The declared type of a symbol, instantiated.
     InstantiatedType(TypeId, MapperId),
+    /// The type argument that a type reference has, written or defaulted, for one of its parameters.
+    TypeArgument { node: Node, parameters: List<TypeId>, index: usize },
 }
 
 #[derive(Clone, Debug)]
