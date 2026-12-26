@@ -1,6 +1,7 @@
 // Runs every conformance suite and the bindings test, a few at a time, each with a port of its own. Exit 1 when one fails.
 //
 //   node tests/conformance/all.cjs [suite ...]      # `action`, `type`, ... Default: all of them
+//   JOBS=1 node tests/conformance/all.cjs           # one at a time
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -48,5 +49,5 @@ async function worker() {
   while (queue.length) await runSuite(queue.shift());
 }
 
-const workers = Math.max(1, Math.min(20, os.availableParallelism() * 5));
+const workers = Number(process.env.JOBS) || Math.max(1, Math.min(20, os.availableParallelism() * 5));
 Promise.all(Array.from({ length: workers }, worker)).then(() => process.exit(failed ? 1 : 0));
