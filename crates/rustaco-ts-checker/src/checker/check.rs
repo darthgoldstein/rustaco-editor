@@ -16,7 +16,7 @@ use crate::diagnostics::{sort_and_deduplicate, Diagnostic, MessageChain};
 use crate::generated::flags::symbol_flags as sf;
 
 fn from_syntax(file: usize, d: &SyntaxDiagnostic) -> Diagnostic {
-    let chain = MessageChain { code: d.code, category: d.category, text: d.message.clone(), next: Vec::new() };
+    let chain = MessageChain { code: d.code, category: d.category, text: d.message.clone(), next: Vec::new(), canonical_head: None };
     let mut out = Diagnostic::new(Some(file), d.start, d.length, chain);
     out.related = d.related.iter().map(|r| from_syntax(file, r)).collect();
     out

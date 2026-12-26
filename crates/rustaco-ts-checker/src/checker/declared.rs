@@ -944,7 +944,7 @@ impl<'p> Checker<'p> {
         0
     }
 
-    fn get_properties_of_union_or_intersection_type(&mut self, t: TypeId) -> List<SymbolId> {
+    pub(crate) fn get_properties_of_union_or_intersection_type(&mut self, t: TypeId) -> List<SymbolId> {
         let cached = match &self.ty(t).data {
             TypeData::Union(u) => u.resolved_properties.clone(),
             TypeData::Intersection(i) => i.resolved_properties.clone(),

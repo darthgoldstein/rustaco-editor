@@ -49,7 +49,7 @@ impl<'p> Checker<'p> {
         true
     }
 
-    fn find_resolution_cycle_start_index(&mut self, target: Target, property: Resolving) -> Option<usize> {
+    pub(crate) fn find_resolution_cycle_start_index(&mut self, target: Target, property: Resolving) -> Option<usize> {
         for i in (self.resolution_start..self.resolution_targets.len()).rev() {
             let (t, p) = self.resolution_targets[i];
             if self.resolution_target_has_property(t, p) {

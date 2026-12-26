@@ -4,6 +4,7 @@
 //
 //   node tests/conformance/ts-check-run.cjs                        # report, exit 1 on any mismatch
 //   node tests/conformance/ts-check-run.cjs --feature=files --filter=imports --show=5
+//   node tests/conformance/ts-check-run.cjs --feature=diagnostics --show=0  # only the counts
 //
 // Requires: cargo.
 const fs = require('node:fs');
@@ -66,6 +67,7 @@ function diagnostic(ts, d) {
 
 const FEATURES = {
   diagnostics: {
+    cases: () => [...cases(), ...require('./ts-check-snippets.cjs')()],
     expected: (ts, c) => {
       const s = service(ts, c);
       return JSON.stringify(c.files.map(([name]) => s.getSemanticDiagnostics(name).map((d) => diagnostic(ts, d))));
@@ -136,9 +138,9 @@ async function main() {
 
   let failed = 0;
   try {
-    const all = cases().filter((c) => !FILTER || c.name.includes(FILTER));
     for (const [name, feature] of Object.entries(FEATURES)) {
       if (ONLY && ONLY !== name) continue;
+      const all = (feature.cases ?? cases)().filter((c) => !FILTER || c.name.includes(FILTER));
       const expected = [];
       const lines = [];
       const run = [];

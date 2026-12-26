@@ -826,13 +826,17 @@ pub mod outer {
     pub const SATISFIES: u32 = 32;
     pub const ASSERTIONS: u32 = TYPE_ASSERTIONS | NON_NULL_ASSERTIONS | SATISFIES;
     pub const ALL: u32 = 63;
+    pub const EXCLUDE_JSDOC_TYPE_ASSERTION: u32 = 1 << 31;
 }
 
 /// `skipOuterExpressions`
 pub fn skip_outer_expressions(tree: &Tree, mut node: NodeId, kinds: u32) -> NodeId {
     loop {
         let skips = match tree.kind(node) {
-            k::PARENTHESIZED_EXPRESSION => kinds & outer::PARENTHESES != 0,
+            k::PARENTHESIZED_EXPRESSION => {
+                kinds & outer::PARENTHESES != 0
+                    && !(kinds & outer::EXCLUDE_JSDOC_TYPE_ASSERTION != 0 && is_js_doc_type_assertion(tree, node))
+            }
             k::TYPE_ASSERTION_EXPRESSION | k::AS_EXPRESSION => kinds & outer::TYPE_ASSERTIONS != 0,
             k::SATISFIES_EXPRESSION => kinds & (outer::TYPE_ASSERTIONS | outer::SATISFIES) != 0,
             k::EXPRESSION_WITH_TYPE_ARGUMENTS => kinds & outer::EXPRESSIONS_WITH_TYPE_ARGUMENTS != 0,

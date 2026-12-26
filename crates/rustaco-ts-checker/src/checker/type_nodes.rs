@@ -9,6 +9,7 @@ use rustaco_ts_syntax::utilities as u;
 use super::data::*;
 use super::Checker;
 use crate::generated::flags::{
+    element_flags as ef,
     check_flags as cf, object_flags as of, symbol_flags as sf, type_flags as tf, type_format_flags as tff, union_reduction,
 };
 
@@ -62,15 +63,11 @@ impl<'p> Checker<'p> {
                 let inner = self.get_type_from_type_node(self.type_node(node));
                 self.add_optionality(inner, false, true)
             }
-            k::NAMED_TUPLE_MEMBER => self.unported("named tuple member"),
+            k::NAMED_TUPLE_MEMBER => self.get_type_from_named_tuple_type_node(node),
             k::PARENTHESIZED_TYPE | k::JS_DOC_NON_NULLABLE_TYPE | k::JS_DOC_TYPE_EXPRESSION => {
                 self.get_type_from_type_node(self.type_node(node))
             }
-            k::REST_TYPE => {
-                let inner = self.type_node(node);
-                let element = self.get_array_element_type_node(inner);
-                self.get_type_from_type_node(if element.is_some() { element } else { inner })
-            }
+            k::REST_TYPE => self.get_type_from_rest_type_node(node),
             k::JS_DOC_VARIADIC_TYPE => self.unported("JSDoc variadic type"),
             k::FUNCTION_TYPE
             | k::CONSTRUCTOR_TYPE
@@ -686,15 +683,29 @@ impl<'p> Checker<'p> {
             let parent = self.parent(node);
             self.kind(parent) == k::TYPE_OPERATOR && self.tree(parent).node(parent.id).aux == u32::from(k::READONLY_KEYWORD)
         };
-        let element_node = self.get_array_element_type_node(node);
-        if element_node.is_none() {
-            self.unported("tuple types");
-        }
-        let target = if readonly { self.global_readonly_array_type } else { self.global_array_type };
+        let target = if self.get_array_element_type_node(node).is_some() {
+            if readonly { self.global_readonly_array_type } else { self.global_array_type }
+        } else {
+            let members = self.elements(node, F::Elements);
+            let flags: Vec<u32> = members.iter().map(|&e| self.get_tuple_element_flags(e)).collect();
+            let named: Vec<Node> = members
+                .iter()
+                .map(|&m| if matches!(self.kind(m), k::NAMED_TUPLE_MEMBER | k::PARAMETER) { m } else { Node::NONE })
+                .collect();
+            self.get_tuple_target_type(&flags, readonly, &named)
+        };
+        let variadic = self.kind(node) == k::TUPLE_TYPE && {
+            let members = self.elements(node, F::Elements);
+            members.iter().any(|&e| self.get_tuple_element_flags(e) & ef::VARIADIC != 0)
+        };
         let t = if target == self.intrinsics.empty_generic {
             self.intrinsics.empty_object
-        } else if self.is_deferred_type_reference_node(node, false) {
-            self.create_deferred_type_reference(target, node, 0, 0, None)
+        } else if !variadic && self.is_deferred_type_reference_node(node, false) {
+            if self.kind(node) == k::TUPLE_TYPE && self.elements(node, F::Elements).is_empty() {
+                target
+            } else {
+                self.create_deferred_type_reference(target, node, 0, 0, None)
+            }
         } else {
             let elements = if self.kind(node) == k::ARRAY_TYPE {
                 let element = self.child(node, F::ElementType);
@@ -708,9 +719,32 @@ impl<'p> Checker<'p> {
         t
     }
 
+    fn get_type_from_named_tuple_type_node(&mut self, node: Node) -> TypeId {
+        if let Some(t) = self.node_links(node).resolved_type {
+            return t;
+        }
+        let inner = self.type_node(node);
+        let t = if self.child(node, F::DotDotDotToken).is_some() {
+            self.get_type_from_rest_type_node(node)
+        } else {
+            let t = self.get_type_from_type_node(inner);
+            let optional = self.child(node, F::QuestionToken).is_some();
+            self.add_optionality(t, true, optional)
+        };
+        self.node_links_mut(node).resolved_type = Some(t);
+        t
+    }
+
+    fn get_type_from_rest_type_node(&mut self, node: Node) -> TypeId {
+        let inner = self.type_node(node);
+        let element = self.get_array_element_type_node(inner);
+        let at = if element.is_some() { element } else { inner };
+        self.get_type_from_type_node(at)
+    }
+
     pub(crate) fn create_normalized_type_reference(&mut self, target: TypeId, type_arguments: Vec<TypeId>) -> TypeId {
         if self.object_flags(target) & of::TUPLE != 0 {
-            self.unported("createNormalizedTupleType");
+            return self.create_normalized_tuple_type(target, type_arguments);
         }
         self.create_type_reference(target, Some(type_arguments.into()))
     }

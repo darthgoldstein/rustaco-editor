@@ -4,6 +4,7 @@
 
 pub mod data;
 mod check;
+mod constraints;
 mod declaration_order;
 mod declared;
 mod expressions;
@@ -15,10 +16,14 @@ mod names;
 mod instantiate;
 mod late;
 mod nodes;
+mod properties;
 mod resolve;
 mod stubs;
 mod symbol_types;
+mod relations;
+mod signatures;
 mod symbols;
+mod tuples;
 mod type_nodes;
 mod widening;
 mod types;
@@ -158,6 +163,12 @@ pub struct Checker<'p> {
     pub(crate) deferred_globals: HashMap<&'static str, TypeId>,
 
     pub(crate) flow: flow::FlowState,
+    pub(crate) tuple_types: HashMap<String, TypeId>,
+    /// The results of each relation, by the key of the pair.
+    pub(crate) relation_caches: [HashMap<String, u32>; 5],
+    /// The types made with marker type arguments to measure variances.
+    pub(crate) marker_types: std::collections::HashSet<TypeId>,
+    pub(crate) in_variance_computation: bool,
     /// Whether names are being looked up to suggest one.
     pub(crate) suggesting: bool,
     pub(crate) suggestion_count: u32,
@@ -252,6 +263,10 @@ impl<'p> Checker<'p> {
             global_this_type: 0,
             deferred_globals: HashMap::new(),
             flow: Default::default(),
+            tuple_types: HashMap::new(),
+            relation_caches: Default::default(),
+            marker_types: Default::default(),
+            in_variance_computation: false,
             suggesting: false,
             suggestion_count: 0,
             deferred_nodes: HashMap::new(),

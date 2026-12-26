@@ -618,7 +618,8 @@ impl<'p> Checker<'p> {
                     } else {
                         computed
                     };
-                    if self.is_discriminant_property(t, &name) {
+                    let name = self.atoms.intern(&name);
+                    if self.is_discriminant_property(t, name) {
                         return access;
                     }
                 }

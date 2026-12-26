@@ -98,6 +98,8 @@ pub struct SymbolLinks {
     pub instantiations: Option<HashMap<String, TypeId>>,
     pub interface_checked: bool,
     pub alias_target: SymbolId,
+    /// The import that reached an `export =` of a non-module.
+    pub originating_import: Node,
     pub alias_resolution_state: u8,
     pub immediate_target: Option<SymbolId>,
     pub type_only_declaration: Option<Node>,
@@ -307,7 +309,7 @@ pub struct Signature {
     pub parameters: List<SymbolId>,
     pub this_parameter: SymbolId,
     pub resolved_return_type: Option<TypeId>,
-    pub resolved_type_predicate: Option<Rc<TypePredicate>>,
+    pub resolved_type_predicate: Option<Option<Rc<TypePredicate>>>,
     pub min_argument_count: u32,
     pub resolved_min_argument_count: Option<u32>,
     pub target: SignatureId,

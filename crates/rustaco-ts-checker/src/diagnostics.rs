@@ -8,11 +8,19 @@ pub struct MessageChain {
     pub category: u32,
     pub text: Vec<u16>,
     pub next: Vec<MessageChain>,
+    /// The code and text the diagnostic is sorted and deduplicated by, when not its own.
+    pub canonical_head: Option<Box<(u32, Vec<u16>)>>,
 }
 
 impl MessageChain {
     pub fn new(message: Message, args: &[&[u16]]) -> Self {
-        MessageChain { code: message.code, category: message.category, text: format_message(message.text, args), next: Vec::new() }
+        MessageChain {
+            code: message.code,
+            category: message.category,
+            text: format_message(message.text, args),
+            next: Vec::new(),
+            canonical_head: None,
+        }
     }
 
     /// `chainDiagnosticMessages`.
@@ -58,17 +66,31 @@ pub fn compare_skip_related(a: &Diagnostic, b: &Diagnostic, files: &[&str]) -> O
         .cmp(&path(b))
         .then(a.start.cmp(&b.start))
         .then(a.length.cmp(&b.length))
-        .then(a.message.code.cmp(&b.message.code))
-        .then_with(|| a.message.text.cmp(&b.message.text))
-        .then_with(|| compare_chains(&a.message.next, &b.message.next))
+        .then(sort_code(&a.message).cmp(&sort_code(&b.message)))
+        .then_with(|| compare_message_text(&a.message, &b.message))
 }
 
-/// `compareMessageChain`: by length of each level, then by text.
+fn sort_code(chain: &MessageChain) -> u32 {
+    chain.canonical_head.as_ref().map_or(chain.code, |c| c.0)
+}
+
+fn sort_text(chain: &MessageChain) -> &[u16] {
+    chain.canonical_head.as_ref().map_or(&chain.text, |c| &c.1)
+}
+
+fn compare_message_text(a: &MessageChain, b: &MessageChain) -> Ordering {
+    sort_text(a)
+        .cmp(sort_text(b))
+        .then_with(|| compare_chains(&a.next, &b.next))
+        .then_with(|| b.canonical_head.is_some().cmp(&a.canonical_head.is_some()))
+}
+
+/// `compareMessageChain`: by length of each level, then by text. No chain sorts last.
 fn compare_chains(a: &[MessageChain], b: &[MessageChain]) -> Ordering {
     match (a.is_empty(), b.is_empty()) {
         (true, true) => Ordering::Equal,
-        (true, false) => Ordering::Less,
-        (false, true) => Ordering::Greater,
+        (true, false) => Ordering::Greater,
+        (false, true) => Ordering::Less,
         (false, false) => compare_chain_size(a, b).then_with(|| compare_chain_content(a, b)),
     }
 }
@@ -78,8 +100,8 @@ fn compare_chain_size(a: &[MessageChain], b: &[MessageChain]) -> Ordering {
         for (x, y) in a.iter().zip(b) {
             let order = match (x.next.is_empty(), y.next.is_empty()) {
                 (true, true) => Ordering::Equal,
-                (true, false) => Ordering::Less,
-                (false, true) => Ordering::Greater,
+                (true, false) => Ordering::Greater,
+                (false, true) => Ordering::Less,
                 (false, false) => compare_chain_size(&x.next, &y.next),
             };
             if order != Ordering::Equal {
@@ -128,7 +150,11 @@ fn compare_related(a: &Diagnostic, b: &Diagnostic, files: &[&str]) -> Ordering {
 pub fn sort_and_deduplicate(mut diagnostics: Vec<Diagnostic>, files: &[&str]) -> Vec<Diagnostic> {
     diagnostics.sort_by(|a, b| compare_diagnostics(a, b, files));
     diagnostics.dedup_by(|b, a| {
-        a.file == b.file && a.start == b.start && a.length == b.length && a.message.code == b.message.code && a.message.text == b.message.text
+        a.file == b.file
+            && a.start == b.start
+            && a.length == b.length
+            && sort_code(&a.message) == sort_code(&b.message)
+            && sort_text(&a.message) == sort_text(&b.message)
     });
     diagnostics
 }
