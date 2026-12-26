@@ -1822,9 +1822,9 @@ impl<'p> Checker<'p> {
             }
         } else if operator == k::READONLY_KEYWORD && !matches!(self.kind(type_node), k::ARRAY_TYPE | k::TUPLE_TYPE) {
             if !self.has_parse_diagnostics(node.file) {
-                let (start, length) = u::span_of_token_at(self.tree(node), self.source(node), self.pos(node) as usize);
+                let (start, end) = u::span_of_token_at(self.tree(node), self.source(node), self.pos(node) as usize);
                 let chain = MessageChain::new(d::readonly_type_modifier_is_only_permitted_on_array_and_tuple_literal_types, &[&utf16("symbol")]);
-                self.add_diagnostic(Diagnostic::new(Some(node.file as usize), start as u32, length as u32, chain));
+                self.add_diagnostic(Diagnostic::new(Some(node.file as usize), start as u32, (end - start) as u32, chain));
                 return true;
             }
         }

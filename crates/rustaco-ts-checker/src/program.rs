@@ -9,6 +9,11 @@ use rustaco_ts_syntax::kind as k;
 use rustaco_ts_syntax::parser::{ModuleDetection, ParseOptions};
 use rustaco_ts_syntax::schema::F;
 use rustaco_ts_syntax::utilities as u;
+use rustaco_ts_syntax::diagnostic::Message;
+use rustaco_ts_syntax::diagnostics as d;
+use rustaco_ts_syntax::spelling::spelling_suggestion;
+
+use crate::diagnostics::{Diagnostic, MessageChain};
 use rustaco_ts_syntax::parse_source_file;
 
 use crate::options::{CompilerOptions, JSX_REACT_JSX, JSX_REACT_JSXDEV, TARGET_ESNEXT};
@@ -40,6 +45,8 @@ pub struct SourceFile {
     /// The file each specifier in `imports` resolves to.
     pub resolved_imports: HashMap<String, usize>,
     pub checker_reference_files: Vec<String>,
+    /// The errors of the program's steps at this file's reference directives.
+    pub reference_errors: Vec<Diagnostic>,
     /// The `this.name` references the checker asks flow analysis about, by the property
     /// declaration and the constructor or static block where it looks.
     pub synthetic_references: HashMap<(NodeId, NodeId), NodeId>,
@@ -218,6 +225,55 @@ impl Builder<'_> {
         None
     }
 
+    fn is_supported_extension(&self, name: &str) -> bool {
+        let lower = name.to_ascii_lowercase();
+        TS_EXTENSIONS.iter().chain([".cts", ".mts", ".d.cts", ".d.mts"].iter()).any(|e| lower.ends_with(e))
+            || (self.options.allow_js() && JS_EXTENSIONS.iter().chain([".mjs", ".cjs"].iter()).any(|e| lower.ends_with(e)))
+    }
+
+    /// The supported extensions as the errors list them.
+    fn supported_extensions(&self) -> String {
+        let mut all = vec![".ts", ".tsx", ".d.ts"];
+        if self.options.allow_js() {
+            all.extend([".js", ".jsx"]);
+        }
+        all.extend([".cts", ".d.cts"]);
+        if self.options.allow_js() {
+            all.push(".cjs");
+        }
+        all.extend([".mts", ".d.mts"]);
+        if self.options.allow_js() {
+            all.push(".mjs");
+        }
+        format!("'{}'", all.join("', '"))
+    }
+
+    /// A `/// <reference types>` name, found as Node resolution finds a package's declarations.
+    fn resolve_type_reference(&self, name: &str, containing_file: &str) -> Option<String> {
+        let exists = |candidate: &str| {
+            self.by_name.get(candidate).map_or_else(|| self.host.read(candidate).is_some(), |f| f.is_some())
+        };
+        let mangled = match name.strip_prefix('@') {
+            Some(scoped) => scoped.replacen('/', "__", 1),
+            None => name.to_string(),
+        };
+        let mut current = directory_path(containing_file).to_string();
+        loop {
+            for package in [format!("node_modules/{name}"), format!("node_modules/@types/{mangled}")] {
+                let base = normalize_path(&combine_paths(&current, &package));
+                let found = [format!("{base}.d.ts"), format!("{base}/index.d.ts")].into_iter().find(|c| exists(c));
+                if found.is_some() {
+                    return found;
+                }
+            }
+            let parent = directory_path(&current).to_string();
+            if parent == current || parent.is_empty() {
+                return None;
+            }
+            current = parent;
+        }
+    }
+
     fn find_source_file(&mut self, file_name: &str, is_default_lib: bool, ignore_no_default_lib: bool) -> Option<usize> {
         if let Some(&known) = self.by_name.get(file_name) {
             return known;
@@ -242,22 +298,92 @@ impl Builder<'_> {
         let in_jsdoc: Vec<bool> = imports.iter().map(|&n| file.tree.flags(n) & flags::JSDOC != 0).collect();
 
         let mut checker_refs = Vec::new();
+        let mut reference_errors = Vec::new();
+        let error = |span: (u32, u32), message: Message, args: &[&str]| {
+            let args: Vec<Vec<u16>> = args.iter().map(|a| a.encode_utf16().collect()).collect();
+            let args: Vec<&[u16]> = args.iter().map(Vec::as_slice).collect();
+            Diagnostic::new(Some(index), span.0, span.1 - span.0, MessageChain::new(message, &args))
+        };
+        let reference_spans: Vec<(u32, u32)> = file.tree.referenced_files.iter().map(|r| (r.pos, r.end)).collect();
+        let type_references: Vec<((u32, u32), String)> = file
+            .tree
+            .type_reference_directives
+            .iter()
+            .map(|r| ((r.pos, r.end), String::from_utf16_lossy(&r.file_name)))
+            .collect();
+        let lib_spans: Vec<(u32, u32)> = file.tree.lib_reference_directives.iter().map(|r| (r.pos, r.end)).collect();
         if !self.options.no_resolve {
-            for reference in &referenced {
+            for (reference, &span) in referenced.iter().zip(&reference_spans) {
                 let resolved = if root_length(reference) != 0 {
                     normalize_path(reference)
                 } else {
                     normalize_path(&combine_paths(directory_path(file_name), reference))
                 };
                 checker_refs.push(resolved.clone());
-                self.source_file_from_reference(&resolved, is_default_lib, false);
+                let target = self.source_file_from_reference(&resolved, is_default_lib, false);
+                let has_extension = resolved.rsplit('/').next().is_some_and(|base| base.contains('.'));
+                if has_extension {
+                    if !self.options.allow_non_ts_extensions && !self.is_supported_extension(&resolved) {
+                        let lower = resolved.to_ascii_lowercase();
+                        if JS_EXTENSIONS.iter().chain([".mjs", ".cjs"].iter()).any(|e| lower.ends_with(e)) {
+                            reference_errors.push(error(
+                                span,
+                                d::File_0_is_a_JavaScript_file_Did_you_mean_to_enable_the_allowJs_option,
+                                &[&resolved],
+                            ));
+                        } else {
+                            let supported = self.supported_extensions();
+                            reference_errors.push(error(
+                                span,
+                                d::File_0_has_an_unsupported_extension_The_only_supported_extensions_are_1,
+                                &[&resolved, &supported],
+                            ));
+                        }
+                    } else if target.is_none() {
+                        reference_errors.push(error(span, d::File_0_not_found, &[&resolved]));
+                    } else if target == Some(index) {
+                        reference_errors.push(error(span, d::A_file_cannot_have_a_reference_to_itself, &[]));
+                    }
+                } else if target.is_none() {
+                    if self.options.allow_non_ts_extensions {
+                        reference_errors.push(error(span, d::File_0_not_found, &[&resolved]));
+                    } else {
+                        let supported = self.supported_extensions();
+                        reference_errors.push(error(
+                            span,
+                            d::Could_not_resolve_the_path_0_with_the_extensions_Colon_1,
+                            &[&resolved, &supported],
+                        ));
+                    }
+                }
+            }
+            for (span, name) in &type_references {
+                match self.resolve_type_reference(name, file_name) {
+                    Some(resolved) => {
+                        self.find_source_file(&resolved, false, false);
+                    }
+                    None => reference_errors.push(error(*span, d::Cannot_find_type_definition_file_for_0, &[name])),
+                }
             }
         }
         if !self.options.no_lib {
-            for lib in &libs {
-                if let Some(lib_file) = lib_file_of(&lib.to_ascii_lowercase()) {
+            for (lib, &span) in libs.iter().zip(&lib_spans) {
+                let name = lib.to_ascii_lowercase();
+                if let Some(lib_file) = lib_file_of(&name) {
                     let path = combine_paths(&self.default_lib_path, lib_file);
                     self.process_root(&path, true, true);
+                } else {
+                    let unqualified = name.strip_prefix("lib.").unwrap_or(&name);
+                    let unqualified = unqualified.strip_suffix(".d.ts").unwrap_or(unqualified);
+                    let unqualified: Vec<u16> = unqualified.encode_utf16().collect();
+                    match spelling_suggestion(&unqualified, LIBS.iter().map(|&(n, _)| n)) {
+                        Some(suggestion) => reference_errors.push(error(
+                            span,
+                            d::Cannot_find_lib_definition_for_0_Did_you_mean_1,
+                            &[&name, suggestion],
+                        )),
+                        None => reference_errors.push(error(span, d::Cannot_find_lib_definition_for_0, &[&name])),
+                    }
                 }
             }
         }
@@ -283,6 +409,7 @@ impl Builder<'_> {
         file.is_default_lib = is_default_lib;
         file.resolved_imports = resolved_imports;
         file.checker_reference_files = checker_refs;
+        file.reference_errors = reference_errors;
         self.files[index] = Some(file);
         if is_default_lib {
             self.default_libs.push(index);
@@ -402,6 +529,7 @@ impl Builder<'_> {
             resolved_imports: HashMap::new(),
             checker_reference_files: Vec::new(),
             synthetic_references,
+            reference_errors: Vec::new(),
         }
     }
 }

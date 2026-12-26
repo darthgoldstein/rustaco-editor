@@ -88,6 +88,20 @@ const FEATURES = {
   },
 };
 
+// Wider sources, checked only when asked for by name: each gap in the port shows as a crash.
+function corpus() {
+  const { monacoFiles, snippets, mutations, hangsTypeScript } = require('./ts-parse-cases.cjs');
+  const one = (name, ext, source) => ({ name, files: [[`file:///main.${ext}`, source]] });
+  const checked = require('./ts-check-snippets.cjs')().filter((c) => c.files.length === 1);
+  const samples = checked.map((c) => ({ name: c.name, fileName: '/main.ts', source: c.files[0][1] }));
+  return [
+    ...monacoFiles().filter((f) => f.fileName.endsWith('.d.ts')).map((f) => one(f.name, 'd.ts', f.source)),
+    ...snippets().filter((s) => /\.tsx?$/.test(s.fileName)).map((s) => one(s.name, s.fileName.split('.').pop(), s.source)),
+    ...mutations(samples, 11, Number(option('mutations', 600))).filter((m) => !hangsTypeScript(m.source) && m.source.isWellFormed()).map((m, i) => one(`${i}:${m.name}`, 'ts', m.source)),
+  ];
+}
+FEATURES.corpus = { onDemand: true, cases: corpus, expected: FEATURES.diagnostics.expected };
+
 function cases() {
   return require('./ts-check-cases.cjs')();
 }
@@ -139,7 +153,7 @@ async function main() {
   let failed = 0;
   try {
     for (const [name, feature] of Object.entries(FEATURES)) {
-      if (ONLY && ONLY !== name) continue;
+      if (ONLY ? ONLY !== name : feature.onDemand) continue;
       const all = (feature.cases ?? cases)().filter((c) => !FILTER || c.name.includes(FILTER));
       const expected = [];
       const lines = [];
@@ -153,7 +167,7 @@ async function main() {
           skipped++;
           continue;
         }
-        lines.push(manifest(dir, libDir, name, c, run.length));
+        lines.push(manifest(dir, libDir, name === 'corpus' ? 'diagnostics' : name, c, run.length));
         expected.push(value);
         run.push(c);
       }

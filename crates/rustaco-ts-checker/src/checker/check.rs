@@ -49,6 +49,28 @@ impl<'p> Checker<'p> {
     pub fn semantic_diagnostics(&mut self, file: usize) -> Vec<Diagnostic> {
         let program = self.program;
         let source = &program.files[file];
+        let tree = &source.tree;
+        let options = &program.options;
+        if options.skip_lib_check && tree.is_declaration_file || options.skip_default_lib_check && tree.has_no_default_lib {
+            return Vec::new();
+        }
+        let mut result = self.bind_and_check_diagnostics(file);
+        // The program recorded them before it put the files in their order.
+        let references: Vec<Diagnostic> =
+            source.reference_errors.iter().map(|d| Diagnostic { file: Some(file), ..d.clone() }).collect();
+        if tree.comment_directives.is_empty() {
+            result.extend(references);
+        } else {
+            result.extend(self.without_directed(file, references).0);
+        }
+        let names: Vec<&str> = program.files.iter().map(|f| f.file_name.as_str()).collect();
+        sort_and_deduplicate(result, &names)
+    }
+
+    /// `getBindAndCheckDiagnosticsForFile`.
+    fn bind_and_check_diagnostics(&mut self, file: usize) -> Vec<Diagnostic> {
+        let program = self.program;
+        let source = &program.files[file];
         let options = &program.options;
         let tree = &source.tree;
         if options.skip_lib_check && tree.is_declaration_file || options.skip_default_lib_check && tree.has_no_default_lib {
@@ -76,6 +98,23 @@ impl<'p> Checker<'p> {
         if is_plain_js || tree.comment_directives.is_empty() {
             return bind;
         }
+        let (mut kept, directives) = self.without_directed(file, bind);
+        for (index, used) in directives {
+            let directive = &tree.comment_directives[index];
+            if directive.kind == 0 && !used {
+                let chain = MessageChain::new(d::Unused_ts_expect_error_directive, &[]);
+                kept.push(Diagnostic::new(Some(file), directive.pos as u32, (directive.end - directive.pos) as u32, chain));
+            }
+        }
+        kept
+    }
+
+    /// The diagnostics no `// @ts-ignore` or `// @ts-expect-error` comment covers, and whether each
+    /// of those comments covered one.
+    fn without_directed(&self, file: usize, diagnostics: Vec<Diagnostic>) -> (Vec<Diagnostic>, Vec<(usize, bool)>) {
+        let program = self.program;
+        let source = &program.files[file];
+        let tree = &source.tree;
         // `// @ts-ignore` and `// @ts-expect-error`.
         let text = &source.text;
         let starts = line_starts(text);
@@ -88,7 +127,7 @@ impl<'p> Checker<'p> {
             }
         }
         let mut kept: Vec<Diagnostic> = Vec::new();
-        for diagnostic in bind {
+        for diagnostic in diagnostics {
             let mut marked = false;
             if let Some(f) = diagnostic.file {
                 if f == file {
@@ -114,14 +153,7 @@ impl<'p> Checker<'p> {
                 kept.push(diagnostic);
             }
         }
-        for &(_, index, used) in &by_line {
-            let directive = &tree.comment_directives[index];
-            if directive.kind == 0 && !used {
-                let chain = MessageChain::new(d::Unused_ts_expect_error_directive, &[]);
-                kept.push(Diagnostic::new(Some(file), directive.pos as u32, (directive.end - directive.pos) as u32, chain));
-            }
-        }
-        kept
+        (kept, by_line.into_iter().map(|(_, index, used)| (index, used)).collect())
     }
 
     /// `checker.getDiagnostics(sourceFile)`.
@@ -199,9 +231,9 @@ impl<'p> Checker<'p> {
 
     pub(crate) fn grammar_error_on_first_token(&mut self, node: Node, message: Message) -> bool {
         if !self.has_parse_diagnostics(node.file) {
-            let (start, length) = u::span_of_token_at(self.tree(node), self.source(node), self.pos(node) as usize);
+            let (start, end) = u::span_of_token_at(self.tree(node), self.source(node), self.pos(node) as usize);
             let chain = MessageChain::new(message, &[]);
-            let diagnostic = Diagnostic::new(Some(node.file as usize), start as u32, length as u32, chain);
+            let diagnostic = Diagnostic::new(Some(node.file as usize), start as u32, (end - start) as u32, chain);
             self.add_diagnostic(diagnostic);
             return true;
         }
@@ -306,12 +338,98 @@ impl<'p> Checker<'p> {
                 self.check_grammar_statement_in_ambient_context(node);
             }
             k::MISSING_DECLARATION => self.check_missing_declaration(node),
+            k::JS_DOC_ALL_TYPE
+            | k::JS_DOC_UNKNOWN_TYPE
+            | k::JS_DOC_NULLABLE_TYPE
+            | k::JS_DOC_NON_NULLABLE_TYPE
+            | k::JS_DOC_TYPE_LITERAL => self.check_js_doc_type(node),
+            k::JS_DOC_FUNCTION_TYPE => {
+                self.check_signature_declaration(node);
+                if self.type_node(node).is_none() && !self.is_js_doc_construct_signature(node) {
+                    let any = self.intrinsics.any;
+                    self.report_implicit_any(node, any, None);
+                }
+                self.check_js_doc_type(node);
+            }
+            k::JS_DOC_VARIADIC_TYPE => self.check_js_doc_variadic_type(node),
             _ => {
                 if (k::JS_DOC_TYPE_EXPRESSION..=k::JS_DOC_IMPORT_TAG).contains(&kind) {
                     self.check_js_doc(node);
                 }
             }
         }
+    }
+
+    /// The type syntax of documentation comments, written in code.
+    fn check_js_doc_type(&mut self, node: Node) {
+        self.check_js_doc_type_is_in_js_file(node);
+        let mut children = Vec::new();
+        self.tree(node).for_each_child(node.id, &mut |c| {
+            children.push(c);
+            false
+        });
+        for child in children {
+            let child = self.at(node, child);
+            self.check_source_element(child);
+        }
+    }
+
+    fn check_js_doc_type_is_in_js_file(&mut self, node: Node) {
+        if self.is_in_js_file(node) {
+            self.unported("JSDoc types in JavaScript");
+        }
+        let kind = self.kind(node);
+        if !matches!(kind, k::JS_DOC_NON_NULLABLE_TYPE | k::JS_DOC_NULLABLE_TYPE) {
+            self.grammar_error_on_node(node, d::JSDoc_types_can_only_be_used_inside_documentation_comments, &[]);
+            return;
+        }
+        let token = if kind == k::JS_DOC_NON_NULLABLE_TYPE { "!" } else { "?" };
+        let postfix = self.tree(node).node(node.id).bits & rustaco_ts_syntax::ast::bits::POSTFIX != 0;
+        let message = if postfix {
+            d::_0_at_the_end_of_a_type_is_not_valid_TypeScript_syntax_Did_you_mean_to_write_1
+        } else {
+            d::_0_at_the_start_of_a_type_is_not_valid_TypeScript_syntax_Did_you_mean_to_write_1
+        };
+        let type_node = self.type_node(node);
+        let mut t = self.get_type_from_type_node(type_node);
+        if kind == k::JS_DOC_NULLABLE_TYPE && t != self.intrinsics.never && t != self.intrinsics.void {
+            let mut types = vec![t, self.intrinsics.undefined];
+            if !postfix {
+                types.push(self.intrinsics.null);
+            }
+            t = self.get_union_type(&types);
+        }
+        let name = self.type_to_string(t);
+        let token: Vec<u16> = token.encode_utf16().collect();
+        self.grammar_error_on_node(node, message, &[&token, &name]);
+    }
+
+    fn check_js_doc_variadic_type(&mut self, node: Node) {
+        self.check_js_doc_type_is_in_js_file(node);
+        let type_node = self.type_node(node);
+        self.check_source_element(type_node);
+        let parent = self.parent(node);
+        if self.kind(parent) == k::PARAMETER && self.kind(self.parent(parent)) == k::JS_DOC_FUNCTION_TYPE {
+            if self.elements(self.parent(parent), F::Parameters).last() != Some(&parent) {
+                self.error(node, d::A_rest_parameter_must_be_last_in_a_parameter_list, &[]);
+            }
+            return;
+        }
+        if self.kind(parent) != k::JS_DOC_TYPE_EXPRESSION {
+            self.error(node, d::JSDoc_may_only_appear_in_the_last_parameter_of_a_signature, &[]);
+        }
+        let tag = self.parent(parent);
+        if tag.is_none() || self.kind(self.parent(tag)) != k::JS_DOC_PARAMETER_TAG {
+            self.error(node, d::JSDoc_may_only_appear_in_the_last_parameter_of_a_signature, &[]);
+        }
+    }
+
+    fn is_js_doc_construct_signature(&self, node: Node) -> bool {
+        let parameters = self.elements(node, F::Parameters);
+        parameters.first().is_some_and(|&p| {
+            let name = self.name(p);
+            name.is_some() && self.kind(name) == k::IDENTIFIER && self.text_u16(name) == "new".encode_utf16().collect::<Vec<_>>()
+        })
     }
 
     fn check_js_doc(&mut self, node: Node) {

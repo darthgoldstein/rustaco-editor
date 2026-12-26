@@ -58,7 +58,15 @@ impl<'p> Checker<'p> {
             }
             k::UNION_TYPE => self.get_type_from_union_type_node(node),
             k::INTERSECTION_TYPE => self.get_type_from_intersection_type_node(node),
-            k::JS_DOC_NULLABLE_TYPE => self.unported("JSDoc nullable type"),
+            k::JS_DOC_NULLABLE_TYPE => {
+                let inner = self.get_type_from_type_node(self.type_node(node));
+                if self.program.options.strict_null_checks() && self.flags(inner) & tf::NULL == 0 {
+                    let null = self.intrinsics.null;
+                    self.get_union_type(&[inner, null])
+                } else {
+                    inner
+                }
+            }
             k::JS_DOC_OPTIONAL_TYPE => {
                 let inner = self.get_type_from_type_node(self.type_node(node));
                 self.add_optionality(inner, false, true)

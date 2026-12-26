@@ -285,7 +285,13 @@ impl<'p> Checker<'p> {
             self.unported("contextual types of import() arguments");
         }
         let index = self.effective_argument_index(call, argument)?;
-        let signature = self.get_resolved_signature(call);
+        // While the call is being resolved its arguments have the resolving signature.
+        let resolving = self.resolving_signature;
+        let signature = if self.node_links(call).resolved_signature == Some(resolving) {
+            resolving
+        } else {
+            self.get_resolved_signature(call)
+        };
         let parameters = self.signatures[signature as usize].parameters.clone();
         if parameters.is_empty() {
             return Some(self.get_type_at_position(signature, index));

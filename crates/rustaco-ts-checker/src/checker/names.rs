@@ -63,7 +63,8 @@ impl<'p> Checker<'p> {
             }
             let flags = self.symbol(candidate).flags;
             let mut usable = flags & meaning != 0;
-            if !usable && flags & sf::ALIAS != 0 {
+            // An alias being resolved is passed over.
+            if !usable && flags & sf::ALIAS != 0 && self.links(candidate).alias_target != self.resolving_symbol {
                 let alias = self.resolve_alias(candidate);
                 usable = alias != 0 && self.symbol(alias).flags & meaning != 0;
             }

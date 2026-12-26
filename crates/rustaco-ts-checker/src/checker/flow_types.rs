@@ -1618,12 +1618,12 @@ impl<'p> Checker<'p> {
         }
         let statements = self.tree(block).slot(block.id, F::Statements);
         let pos = self.tree(block).list_of(statements).pos;
-        let (start, length) = u::span_of_token_at(self.tree(node), self.source(node), pos as usize);
+        let (start, end) = u::span_of_token_at(self.tree(node), self.source(node), pos as usize);
         let chain = crate::diagnostics::MessageChain::new(
             rustaco_ts_syntax::diagnostics::The_containing_function_or_module_body_is_too_large_for_control_flow_analysis,
             &[],
         );
-        let diagnostic = crate::diagnostics::Diagnostic::new(Some(node.file as usize), start as u32, length as u32, chain);
+        let diagnostic = crate::diagnostics::Diagnostic::new(Some(node.file as usize), start as u32, (end - start) as u32, chain);
         self.add_diagnostic(diagnostic);
         let _ = utf16;
     }
