@@ -348,9 +348,6 @@ impl<'p> Checker<'p> {
             self.unported("contextual types of JavaScript assignment declarations");
         }
         let left = self.child(binary, F::Left);
-        if self.kind(left) == k::PROPERTY_ACCESS_EXPRESSION && self.kind(self.expression(left)) == k::THIS_KEYWORD {
-            self.unported("contextual types of this property assignments");
-        }
         let symbol = self.get_symbol_for_expression(left);
         if symbol != 0 {
             let declaration = self.symbol(symbol).value_declaration;
@@ -378,7 +375,12 @@ impl<'p> Checker<'p> {
                 let left = self.get_type_of_expression(expression);
                 let name = self.name(e);
                 if self.kind(name) == k::PRIVATE_IDENTIFIER {
-                    self.unported("private names in contextual types");
+                    let lexical = self.lookup_symbol_for_private_identifier(name);
+                    if lexical == 0 {
+                        return 0;
+                    }
+                    let member = self.symbol(lexical).name;
+                    return self.get_property_of_type(left, member);
                 }
                 let text = self.text(name);
                 self.get_property_of_type(left, text)

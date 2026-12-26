@@ -69,6 +69,7 @@ const snippets = {
   'regex-escapes': '/\\q/;\n/\\q/u;\n/\\c1/u;\n/\\c1/;\n/[\\c1]/;\n/\\x4/;\n/\\u12/;\n/\\u{12}/;\n/\\u{12}/u;\n/\\u{110000}/u;\n/[\\1]/;\n/[\\8]/;\n/\\01/;\n/\\q{a}/v;\n/\\ud83d\\ude00/u;\n/\\;/u;',
   'regex-classes': '/[z-a]/;\n/[a-z]/;\n/[\\d-z]/u;\n/[\\d-z]/;\n/[a/;\n/[[a]/v;\n/[a--b]/v;\n/[a&&b]/v;\n/[a--b&&c]/v;\n/[a&&b--c]/v;\n/[ab--c]/v;\n/[--a]/v;\n/[a&&&b]/v;\n/[a&b]/v;\n/[!!]/v;\n/[(]/v;\n/[^\\q{ab}]/v;\n/[\\q{ab}]/v;\n/[^\\q{a|b}]/v;\n/[z-a]/v;\n/[a-\\d]/v;\n/[\\d-a]/v;\n/[a-z--\\q]/v;\n/[a---]/v;',
   'regex-properties': '/\\p{L}/u;\n/\\p{Lx}/u;\n/\\p{Letter}/;\n/\\p{Script=Greek}/u;\n/\\p{Scrip=Greek}/u;\n/\\p{sc=Gree}/u;\n/\\p{sc=}/u;\n/\\p{=a}/u;\n/\\p{}/u;\n/\\p{RGI_Emoji}/u;\n/\\p{RGI_Emoji}/v;\n/\\P{RGI_Emoji}/v;\n/\\p/u;\n/\\p{ASCII/u;\n/\\p{Alphabeti}/u;',
+  'private-names': "class A {\n  #x = 1; #m() {} static #s = 2; set #w(v: number) {}\n  f(o: A, b: B) { this.#x.toFixed(); o.#x; b.#x; this.#m = () => {}; this.#w; #x in o; #nope in o; A.#s; this.#y; }\n  g(a: any) { a.#x; a.#zz; }\n}\nclass B { #x = \"s\"; h(a: A) { a.#x; } }\nclass C { #p = 1; inner() { class D { #p = 2; q(c: C) { c.#p; } } } }\n#x; const o = new A(); o.#x;\nclass E { @dec(#q) m() {} }",
 };
 
 module.exports = () =>

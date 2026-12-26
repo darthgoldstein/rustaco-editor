@@ -281,11 +281,12 @@ impl<'p> Checker<'p> {
                 let expression = self.expression(node);
                 let t = self.get_type_of_dotted_name(expression, diagnostic)?;
                 let name = self.name(node);
-                if self.kind(name) == k::PRIVATE_IDENTIFIER {
-                    self.unported("private names in dotted names");
-                }
-                let text: Atom = self.text(name);
-                let property = self.get_property_of_type(t, text);
+                let property = if self.kind(name) == k::PRIVATE_IDENTIFIER {
+                    self.get_private_property_of_type(t, name)
+                } else {
+                    let text: Atom = self.text(name);
+                    self.get_property_of_type(t, text)
+                };
                 if property == 0 {
                     None
                 } else {
@@ -298,6 +299,52 @@ impl<'p> Checker<'p> {
             }
             _ => None,
         }
+    }
+
+    /// The member of the type's own class that the private name spells.
+    fn get_private_property_of_type(&mut self, t: TypeId, name: Node) -> SymbolId {
+        let class = self.ty(t).symbol;
+        if class == 0 {
+            return 0;
+        }
+        let mut suffix = vec![u16::from(b'@')];
+        suffix.extend_from_slice(self.text_u16(name));
+        let prefix: Vec<u16> = "__#".encode_utf16().collect();
+        for table in [self.symbol(class).members, self.symbol(class).exports] {
+            if table == 0 {
+                continue;
+            }
+            for (atom, _) in self.table_entries(table) {
+                let text = self.atoms.get(atom);
+                if text.starts_with(&prefix) && text.ends_with(&suffix) {
+                    return self.get_property_of_type(t, atom);
+                }
+            }
+        }
+        0
+    }
+
+    fn get_explicit_this_type(&mut self, node: Node) -> Option<TypeId> {
+        let container = rustaco_ts_syntax::utilities::this_container(self.tree(node), node.id, false, false);
+        let container = self.at(node, container);
+        if rustaco_ts_syntax::utilities::is_function_like_kind(self.kind(container)) {
+            let signature = self.get_signature_from_declaration(container);
+            let this = self.signatures[signature as usize].this_parameter;
+            if this != 0 {
+                return self.get_explicit_type_of_symbol(this, None);
+            }
+        }
+        let class = self.parent(container);
+        if class.is_some() && self.is_class_like(class) {
+            let symbol = self.get_symbol_of_declaration(class);
+            return Some(if self.has_modifier(container, crate::generated::flags::modifier_flags::STATIC) {
+                self.get_type_of_symbol(symbol)
+            } else {
+                let declared = self.get_declared_type_of_class_or_interface(symbol);
+                self.object(declared).this_type
+            });
+        }
+        None
     }
 
     fn is_declaration_with_explicit_type_annotation(&mut self, node: Node) -> bool {

@@ -45,7 +45,6 @@ stubs! {
     check_jsx_fragment(Node) -> TypeId;
     check_jsx_self_closing_element(Node) -> TypeId;
     check_meta_property(Node) -> TypeId;
-    check_private_identifier_expression(Node) -> TypeId;
     check_synthetic_expression(Node) -> TypeId;
     check_tagged_template_expression(Node) -> TypeId;
     get_flow_type_in_constructor(SymbolId, Node) -> TypeId;
@@ -58,7 +57,6 @@ stubs! {
     is_template_literal_contextual_type(TypeId) -> bool;
     no_infer_base_type(TypeId) -> TypeId;
     get_symbol_has_instance_method_of_object_type(TypeId) -> Option<TypeId>;
-    get_explicit_this_type(Node) -> Option<TypeId>;
     check_super_expression(Node) -> TypeId;
 }
 

@@ -878,16 +878,67 @@ impl<'p> Checker<'p> {
         let source = if assignment != 0 || self.is_method_access_for_call(node) { self.get_widened_type(left_type) } else { left_type };
         let apparent = self.get_apparent_type(source);
         let any_like = self.flags(apparent) & tf::ANY != 0 || apparent == self.intrinsics.silent_never;
-        if self.kind(right) == k::PRIVATE_IDENTIFIER {
-            self.unported("private property access");
+        let private = self.kind(right) == k::PRIVATE_IDENTIFIER;
+        if private
+            && (self.program.options.emit_script_target() < 9
+                || self.program.options.emit_script_target() < 99
+                || !self.program.options.use_define_for_class_fields())
+        {
+            self.check_external_emit_helpers(node);
         }
-        if any_like {
+        // The member the name stands for, from the classes around it.
+        let mut lexical = 0;
+        if private {
+            lexical = self.lookup_symbol_for_private_identifier(right);
+            if assignment != 0 && lexical != 0 {
+                let declaration = self.symbol(lexical).value_declaration;
+                if declaration.is_some() && self.kind(declaration) == k::METHOD_DECLARATION {
+                    let text = self.text_u16(right).to_vec();
+                    self.grammar_error_on_node(right, d::Cannot_assign_to_private_method_0_Private_methods_are_not_writable, &[&text]);
+                }
+            }
+            if any_like {
+                if lexical != 0 {
+                    return if self.is_error_type(apparent) { self.intrinsics.error } else { apparent };
+                }
+                if self.containing_class_excluding_class_decorators(right).is_none() {
+                    self.grammar_error_on_node(right, d::Private_identifiers_are_not_allowed_outside_class_bodies, &[]);
+                    return self.intrinsics.any;
+                }
+            }
+        }
+        if any_like && !private {
             return if self.is_error_type(apparent) { self.intrinsics.error } else { apparent };
         }
         let name = self.text(right);
         let const_enum = self.is_const_enum_object_type(apparent);
         let is_qualified = self.kind(node) == k::QUALIFIED_NAME;
-        let property = self.get_property_of_type_ex(apparent, name, const_enum, is_qualified);
+        let property = if private {
+            let member = if lexical != 0 {
+                let member_name = self.symbol(lexical).name;
+                self.get_property_of_type(apparent, member_name)
+            } else {
+                0
+            };
+            if member == 0 {
+                if self.check_private_identifier_property_access(left_type, right, lexical) {
+                    return self.intrinsics.error;
+                }
+                let class = self.containing_class_excluding_class_decorators(right);
+                if class.is_some() && self.is_plain_js_file(class.file) {
+                    let text = self.text_u16(right).to_vec();
+                    self.grammar_error_on_node(right, d::Private_field_0_must_be_declared_in_an_enclosing_class, &[&text]);
+                }
+            } else {
+                let flags = self.symbol(member).flags;
+                if flags & sf::SET_ACCESSOR != 0 && flags & sf::GET_ACCESSOR == 0 && assignment != 1 {
+                    self.error(node, d::Private_accessor_was_defined_without_a_getter, &[]);
+                }
+            }
+            member
+        } else {
+            self.get_property_of_type_ex(apparent, name, const_enum, is_qualified)
+        };
         let property_type;
         if property == 0 {
             let index_info = if assignment == 0 || !self.is_generic_object_type(left_type) || self.is_this_type_parameter(left_type) {
@@ -955,6 +1006,136 @@ impl<'p> Checker<'p> {
             };
         }
         self.get_flow_type_of_access_expression(node, property, property_type, right, mode)
+    }
+
+    fn containing_class_excluding_class_decorators(&self, node: Node) -> Node {
+        let mut current = self.parent(node);
+        while current.is_some() && !self.is_class_like(current) {
+            if self.kind(current) == k::DECORATOR {
+                let parent = self.parent(current);
+                return self.containing_class(if self.is_class_like(parent) { parent } else { current });
+            }
+            current = self.parent(current);
+        }
+        self.containing_class(node)
+    }
+
+    pub(crate) fn lookup_symbol_for_private_identifier(&mut self, location: Node) -> SymbolId {
+        // The binder names a private member `__#<class>@#name`.
+        let mut suffix = vec![u16::from(b'@')];
+        suffix.extend_from_slice(self.text_u16(location));
+        let prefix: Vec<u16> = "__#".encode_utf16().collect();
+        let mut class = self.containing_class_excluding_class_decorators(location);
+        while class.is_some() {
+            let symbol = self.node_symbol(class);
+            for table in [self.symbol(symbol).members, self.symbol(symbol).exports] {
+                if table == 0 {
+                    continue;
+                }
+                for (name, member) in self.table_entries(table) {
+                    let text = self.atoms.get(name);
+                    if text.starts_with(&prefix) && text.ends_with(&suffix) {
+                        return member;
+                    }
+                }
+            }
+            class = self.containing_class(class);
+        }
+        0
+    }
+
+    /// The error for a private name that the type has under another class's spelling of it.
+    fn check_private_identifier_property_access(&mut self, left_type: TypeId, right: Node, lexical: SymbolId) -> bool {
+        let text = self.text_u16(right).to_vec();
+        let mut on_type = Node::NONE;
+        for property in self.get_properties_of_type(left_type).to_vec() {
+            let declaration = self.symbol(property).value_declaration;
+            if declaration.is_none() {
+                continue;
+            }
+            let name = self.name(declaration);
+            if name.is_some() && self.kind(name) == k::PRIVATE_IDENTIFIER && self.text_u16(name) == &text[..] {
+                on_type = declaration;
+                break;
+            }
+        }
+        if on_type.is_none() {
+            return false;
+        }
+        let type_class = self.containing_class(on_type);
+        if lexical != 0 {
+            let lexical_declaration = self.symbol(lexical).value_declaration;
+            if lexical_declaration.is_some() {
+                let mut current = self.containing_class(lexical_declaration);
+                while current.is_some() {
+                    if current == type_class {
+                        let type_text = self.type_to_string(left_type);
+                        let index = self.error(
+                            right,
+                            d::The_property_0_cannot_be_accessed_on_type_1_within_this_class_because_it_is_shadowed_by_another_private_identifier_with_the_same_spelling,
+                            &[&text, &type_text],
+                        );
+                        let shadowing =
+                            self.diagnostic_for_node(lexical_declaration, d::The_shadowing_declaration_of_0_is_defined_here, &[&text]);
+                        let intended = self.diagnostic_for_node(
+                            on_type,
+                            d::The_declaration_of_0_that_you_probably_intended_to_use_is_defined_here,
+                            &[&text],
+                        );
+                        self.diagnostics[index].related.push(shadowing);
+                        self.diagnostics[index].related.push(intended);
+                        return true;
+                    }
+                    current = self.parent(current);
+                }
+            }
+        }
+        let class_name = self.name(type_class);
+        let class_text =
+            if class_name.is_some() { self.declaration_name_to_string(class_name) } else { "(anonymous)".encode_utf16().collect() };
+        self.error(
+            right,
+            d::Property_0_is_not_accessible_outside_class_1_because_it_has_a_private_identifier,
+            &[&text, &class_text],
+        );
+        true
+    }
+
+    /// A `#name` used by itself, as on the left of `in`.
+    pub(crate) fn check_private_identifier_expression(&mut self, node: Node) -> TypeId {
+        let is_expression = u::is_expression_node(self.tree(node), node.id);
+        let symbol = if is_expression {
+            match self.node_links(node).resolved_symbol {
+                Some(known) => known,
+                None => {
+                    let found = self.lookup_symbol_for_private_identifier(node);
+                    if found != 0 {
+                        self.node_links_mut(node).resolved_symbol = Some(found);
+                    }
+                    found
+                }
+            }
+        } else {
+            0
+        };
+        let parent = self.parent(node);
+        if self.containing_class(node).is_none() {
+            self.grammar_error_on_node(node, d::Private_identifiers_are_not_allowed_outside_class_bodies, &[]);
+        } else if self.kind(parent) != k::FOR_IN_STATEMENT {
+            if !is_expression {
+                self.grammar_error_on_node(node, d::Private_identifiers_are_only_allowed_in_class_bodies_and_may_only_be_used_as_part_of_a_class_member_declaration_property_access_or_on_the_left_hand_side_of_an_in_expression, &[]);
+            } else {
+                let in_operation = self.kind(parent) == k::BINARY_EXPRESSION && self.operator(parent) == k::IN_KEYWORD;
+                if symbol == 0 && !in_operation {
+                    let text = self.text_u16(node).to_vec();
+                    self.grammar_error_on_node(node, d::Cannot_find_name_0, &[&text]);
+                }
+            }
+        }
+        if symbol != 0 {
+            self.mark_property_as_referenced(symbol, Node::NONE, Node::NONE, None);
+        }
+        self.intrinsics.any
     }
 
     pub(crate) fn is_delete_target(&self, node: Node) -> bool {
