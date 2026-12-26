@@ -36,7 +36,6 @@ stubs! {
     get_type_for_declaration_from_js_doc_comment(Node) -> Option<TypeId>;
     get_substitution_type(TypeId, TypeId) -> TypeId;
     get_string_mapping_type(SymbolId, TypeId) -> TypeId;
-    get_return_type_from_body(Node, u32) -> TypeId;
     get_no_infer_type(TypeId) -> TypeId;
     is_global_symbol_constructor(Node) -> bool;
     get_type_from_template_type_node(Node) -> TypeId;
@@ -55,7 +54,6 @@ stubs! {
     check_jsx_self_closing_element_deferred(Node);
     check_jsx_element_deferred(Node);
     check_import_type(Node);
-    check_function_expression_or_object_literal_method_deferred(Node);
     check_enum_member(Node);
     check_enum_declaration(Node);
     check_assertion_deferred(Node);
@@ -65,10 +63,8 @@ stubs! {
     is_type_strict_subtype_related(TypeId, TypeId) -> bool;
     get_global_record_symbol() -> SymbolId;
     is_function_type(TypeId) -> bool;
-    should_report_errors_from_widening_with_contextual_signature(Node, u32) -> bool;
     check_assertion(Node, u32) -> TypeId;
     check_await_expression(Node) -> TypeId;
-    check_function_expression_or_object_literal_method(Node, u32) -> TypeId;
     check_grammar_regular_expression_literal(Node);
     check_import_call_expression(Node) -> TypeId;
     check_indexed_access(Node, u32) -> TypeId;

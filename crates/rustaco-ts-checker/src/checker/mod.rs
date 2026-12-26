@@ -15,6 +15,7 @@ mod declaration_order;
 mod declared;
 mod expressions;
 mod flow;
+mod functions;
 mod index_types;
 mod inference;
 mod intersections;

@@ -425,7 +425,7 @@ impl<'p> Checker<'p> {
         false
     }
 
-    fn check_all_code_paths_in_non_void_function_return_or_throw(&mut self, func: Node, return_type: Option<TypeId>) {
+    pub(crate) fn check_all_code_paths_in_non_void_function_return_or_throw(&mut self, func: Node, return_type: Option<TypeId>) {
         let flags = self.function_flags(func);
         let t = match return_type {
             Some(t) => Some(self.unwrap_return_type(t, flags)),

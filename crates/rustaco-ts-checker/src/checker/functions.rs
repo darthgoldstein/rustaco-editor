@@ -1,0 +1,436 @@
+//! Function expressions, arrow functions and object literal methods, and the return types
+//! inferred from function bodies.
+
+use rustaco_ts_syntax::diagnostics as d;
+use rustaco_ts_syntax::kind as k;
+use rustaco_ts_syntax::schema::F;
+
+use super::data::*;
+use super::Checker;
+use crate::generated::flags::{
+    check_mode, object_flags as of, signature_flags as sg, type_flags as tf, union_reduction,
+};
+
+const ASYNC: u32 = 2;
+const GENERATOR: u32 = 1;
+const CONTEXT_CHECKED: u32 = 64;
+
+impl<'p> Checker<'p> {
+    pub(crate) fn check_function_expression_or_object_literal_method(&mut self, node: Node, mode: u32) -> TypeId {
+        self.check_node_deferred(node);
+        if self.kind(node) == k::FUNCTION_EXPRESSION {
+            let name = self.name(node);
+            self.check_collisions_for_declaration_name(node, name);
+        }
+        if mode & check_mode::SKIP_CONTEXT_SENSITIVE != 0 && self.is_context_sensitive(node) {
+            if self.get_effective_return_type_node(node).is_none() && !self.has_context_sensitive_parameters(node) {
+                if let Some(contextual) = self.get_contextual_signature(node) {
+                    let returned = self.get_return_type_of_signature(contextual);
+                    if self.could_contain_type_variables(returned) {
+                        if let Some(t) = self.node_links(node).context_free_type {
+                            return t;
+                        }
+                        let return_type = self.get_return_type_from_body(node, mode);
+                        let signature = self.create_signature(Signature {
+                            flags: sg::IS_NON_INFERRABLE,
+                            resolved_return_type: Some(return_type),
+                            ..Default::default()
+                        });
+                        let symbol = self.node_symbol(node);
+                        let members = self.empty_symbols;
+                        let t = self.create_anonymous_type(
+                            symbol,
+                            members,
+                            vec![signature].into(),
+                            empty_list(),
+                            empty_list(),
+                        );
+                        self.ty_mut(t).object_flags |= of::NON_INFERRABLE_TYPE;
+                        self.node_links_mut(node).context_free_type = Some(t);
+                        return t;
+                    }
+                }
+            }
+            return self.intrinsics.any_function;
+        }
+        let grammar_error = self.check_grammar_function_like_declaration(node);
+        if !grammar_error && self.kind(node) == k::FUNCTION_EXPRESSION {
+            self.check_grammar_for_generator(node);
+        }
+        self.contextually_check_function_expression_or_method(node, mode);
+        let symbol = self.get_symbol_of_declaration(node);
+        self.get_type_of_symbol(symbol)
+    }
+
+    fn contextually_check_function_expression_or_method(&mut self, node: Node, mode: u32) {
+        if self.node_links(node).flags & CONTEXT_CHECKED != 0 {
+            return;
+        }
+        let contextual = self.get_contextual_signature(node);
+        if self.node_links(node).flags & CONTEXT_CHECKED != 0 {
+            return;
+        }
+        self.node_links_mut(node).flags |= CONTEXT_CHECKED;
+        let symbol = self.get_symbol_of_declaration(node);
+        let t = self.get_type_of_symbol(symbol);
+        let Some(&signature) = self.get_signatures_of_type(t, false).first() else { return };
+        if self.is_context_sensitive(node) {
+            if let Some(contextual) = contextual {
+                let context = self.get_inference_context(node);
+                let mut instantiated = None;
+                if mode & check_mode::INFERENTIAL != 0 {
+                    self.infer_from_annotated_parameters_and_return(signature, contextual, context);
+                    let rest = self.get_effective_rest_type(contextual);
+                    if rest.is_some_and(|t| self.flags(t) & tf::TYPE_PARAMETER != 0) {
+                        let mapper = self.inference_contexts[context as usize].non_fixing_mapper;
+                        instantiated = Some(self.instantiate_signature(contextual, mapper, false));
+                    }
+                }
+                let instantiated = match instantiated {
+                    Some(s) => s,
+                    None if context != 0 => {
+                        let mapper = self.inference_contexts[context as usize].mapper;
+                        self.instantiate_signature(contextual, mapper, false)
+                    }
+                    None => contextual,
+                };
+                self.assign_contextual_parameter_types(signature, instantiated);
+            } else {
+                self.assign_non_contextual_parameter_types(signature);
+            }
+        } else if let Some(contextual) = contextual {
+            let parameters = self.parameters_of(node).len();
+            if !self.has_list(node, F::TypeParameters)
+                && self.signatures[contextual as usize].parameters.len() > parameters
+                && mode & check_mode::INFERENTIAL != 0
+            {
+                let context = self.get_inference_context(node);
+                self.infer_from_annotated_parameters_and_return(signature, contextual, context);
+            }
+        }
+        if contextual.is_some()
+            && self.get_return_type_from_annotation(node).is_none()
+            && self.signatures[signature as usize].resolved_return_type.is_none()
+        {
+            let return_type = self.get_return_type_from_body(node, mode);
+            let s = &mut self.signatures[signature as usize];
+            if s.resolved_return_type.is_none() {
+                s.resolved_return_type = Some(return_type);
+            }
+        }
+        self.check_signature_declaration(node);
+    }
+
+    pub(crate) fn check_function_expression_or_object_literal_method_deferred(&mut self, node: Node) {
+        let flags = self.function_flags(node);
+        let annotated = self.get_return_type_from_annotation(node);
+        self.check_all_code_paths_in_non_void_function_return_or_throw(node, annotated);
+        let body = self.child(node, F::Body);
+        if body.is_none() {
+            return;
+        }
+        if self.get_effective_return_type_node(node).is_none() {
+            let signature = self.get_signature_from_declaration(node);
+            self.get_return_type_of_signature(signature);
+        }
+        if self.kind(body) == k::BLOCK {
+            self.check_source_element(body);
+        } else {
+            let t = self.check_expression(body, 0);
+            if let Some(annotated) = annotated {
+                let unwrapped = self.unwrap_return_type(annotated, flags);
+                if unwrapped != 0 {
+                    self.check_return_expression(node, unwrapped, body, body, t, false);
+                }
+            }
+        }
+    }
+
+    fn infer_from_annotated_parameters_and_return(
+        &mut self,
+        signature: SignatureId,
+        contextual: SignatureId,
+        context: u32,
+    ) {
+        if context == 0 {
+            return;
+        }
+        let parameters = self.signatures[signature as usize].parameters.clone();
+        let rest = usize::from(self.has_rest_parameter_flag(signature));
+        for i in 0..parameters.len() - rest {
+            let declaration = self.symbol(parameters[i]).value_declaration;
+            let type_node = self.get_effective_type_annotation_node(declaration);
+            if type_node.is_some() {
+                let t = self.get_type_from_type_node(type_node);
+                let optional = self.is_optional_declaration(declaration);
+                let source = self.add_optionality(t, false, optional);
+                let target = self.get_type_at_position(contextual, i);
+                self.infer_types(context, source, target, 0, false);
+            }
+        }
+        let declaration = self.signatures[signature as usize].declaration;
+        if declaration.is_some() {
+            let type_node = self.get_effective_return_type_node(declaration);
+            if type_node.is_some() {
+                let source = self.get_type_from_type_node(type_node);
+                let target = self.get_return_type_of_signature(contextual);
+                self.infer_types(context, source, target, 0, false);
+            }
+        }
+    }
+
+    fn assign_contextual_parameter_types(&mut self, signature: SignatureId, context: SignatureId) {
+        if self.signatures[context as usize].type_parameters.is_some() {
+            if self.signatures[signature as usize].type_parameters.is_some() {
+                return;
+            }
+            self.signatures[signature as usize].type_parameters =
+                self.signatures[context as usize].type_parameters.clone();
+        }
+        let context_this = self.signatures[context as usize].this_parameter;
+        if context_this != 0 {
+            let parameter = self.signatures[signature as usize].this_parameter;
+            let untyped = parameter == 0 || {
+                let declaration = self.symbol(parameter).value_declaration;
+                declaration.is_some() && self.type_node(declaration).is_none()
+            };
+            if untyped {
+                if parameter == 0 {
+                    let flags = self.symbol(context_this).flags;
+                    let name = self.symbol(context_this).name;
+                    let symbol = self.create_symbol_with(flags, name, 0);
+                    let declarations = self.symbol(context_this).declarations.clone();
+                    let parent = self.symbol(context_this).parent;
+                    let value = self.symbol(context_this).value_declaration;
+                    let s = self.sym(symbol);
+                    s.declarations = declarations;
+                    s.parent = parent;
+                    s.value_declaration = value;
+                    self.links_mut(symbol).target = context_this;
+                    self.signatures[signature as usize].this_parameter = symbol;
+                }
+                let this = self.signatures[signature as usize].this_parameter;
+                let t = self.get_type_of_symbol(context_this);
+                self.assign_parameter_type(this, Some(t));
+            }
+        }
+        let parameters = self.signatures[signature as usize].parameters.clone();
+        let rest = self.has_rest_parameter_flag(signature);
+        let length = parameters.len() - usize::from(rest);
+        for i in 0..length {
+            let parameter = parameters[i];
+            let declaration = self.symbol(parameter).value_declaration;
+            if self.get_effective_type_annotation_node(declaration).is_none() {
+                let mut t = self.try_get_type_at_position(context, i);
+                if let Some(expected) = t {
+                    if self.initializer(declaration).is_some() {
+                        let mut initializer = self.check_declaration_initializer(declaration, check_mode::NORMAL, None);
+                        if !self.is_type_assignable_to(initializer, expected) {
+                            initializer = self.widen_type_inferred_from_initializer(declaration, initializer);
+                            if self.is_type_assignable_to(expected, initializer) {
+                                t = Some(initializer);
+                            }
+                        }
+                    }
+                }
+                self.assign_parameter_type(parameter, t);
+            }
+        }
+        if rest {
+            let parameter = parameters[parameters.len() - 1];
+            let declaration = self.symbol(parameter).value_declaration;
+            let untyped = if declaration.is_some() {
+                self.get_effective_type_annotation_node(declaration).is_none()
+            } else {
+                self.get_check_flags(parameter) & crate::generated::flags::check_flags::DEFERRED_TYPE != 0
+            };
+            if untyped {
+                let t = self.get_rest_type_at_position(context, length, false);
+                self.assign_parameter_type(parameter, Some(t));
+            }
+        }
+    }
+
+    fn assign_non_contextual_parameter_types(&mut self, signature: SignatureId) {
+        let this = self.signatures[signature as usize].this_parameter;
+        if this != 0 {
+            self.assign_parameter_type(this, None);
+        }
+        for &parameter in self.signatures[signature as usize].parameters.clone().iter() {
+            self.assign_parameter_type(parameter, None);
+        }
+    }
+
+    fn assign_parameter_type(&mut self, parameter: SymbolId, contextual: Option<TypeId>) {
+        if self.links(parameter).type_.is_some() {
+            return;
+        }
+        let declaration = self.symbol(parameter).value_declaration;
+        let t = match contextual {
+            Some(t) => t,
+            None if declaration.is_some() => self.get_widened_type_for_variable_like_declaration(declaration, true),
+            None => self.get_type_of_symbol(parameter),
+        };
+        let optional = declaration.is_some()
+            && self.initializer(declaration).is_none()
+            && self.is_optional_declaration(declaration);
+        let t = self.add_optionality(t, false, optional);
+        // Resolving the declaration may have settled the type already.
+        if self.links(parameter).type_.is_none() {
+            self.links_mut(parameter).type_ = Some(t);
+        }
+        if declaration.is_some() {
+            let name = self.name(declaration);
+            if self.kind(name) != k::IDENTIFIER {
+                self.unported("contextually typed binding patterns");
+            }
+        }
+    }
+
+    pub(crate) fn get_return_type_from_body(&mut self, func: Node, mode: u32) -> TypeId {
+        let body = self.child(func, F::Body);
+        if body.is_none() {
+            return self.intrinsics.error;
+        }
+        let flags = self.function_flags(func);
+        let is_async = flags & ASYNC != 0;
+        if flags & GENERATOR != 0 {
+            self.unported("generator return types");
+        }
+        if is_async {
+            self.unported("async return types");
+        }
+        let fallback = self.intrinsics.void;
+        let return_type = if self.kind(body) != k::BLOCK {
+            self.check_expression_cached(body, mode & !check_mode::SKIP_GENERIC_FUNCTIONS)
+        } else {
+            let Some(types) = self.check_and_aggregate_return_expression_types(func, mode) else {
+                return self.intrinsics.never;
+            };
+            if types.is_empty() {
+                let contextual = self.get_contextual_return_type(func, 0);
+                let undefined = contextual.is_some_and(|t| {
+                    let unwrapped = self.unwrap_return_type(t, flags);
+                    let unwrapped = if unwrapped != 0 { unwrapped } else { self.intrinsics.void };
+                    self.flags(unwrapped) & tf::UNDEFINED != 0
+                });
+                return if undefined { self.intrinsics.undefined } else { self.intrinsics.void };
+            }
+            self.get_union_type_ex(&types, union_reduction::SUBTYPE, 0, None, 0)
+        };
+        let mut return_type = return_type;
+        if return_type != 0 {
+            self.report_errors_from_widening_kind(func, return_type, Some(1));
+            if self.flags(return_type) & tf::UNIT != 0 {
+                let signature = self.get_contextual_signature_for_function_like_declaration(func);
+                let contextual = signature.map(|signature| {
+                    if signature == self.get_signature_from_declaration(func) {
+                        return_type
+                    } else {
+                        let returned = self.get_return_type_of_signature(signature);
+                        self.instantiate_contextual_type(Some(returned), func, 0).unwrap_or(returned)
+                    }
+                });
+                return_type = self.get_widened_literal_like_type_for_contextual_type(return_type, contextual);
+            }
+            return_type = self.get_widened_type(return_type);
+        }
+        if return_type != 0 {
+            return_type
+        } else {
+            fallback
+        }
+    }
+
+    fn get_contextual_signature_for_function_like_declaration(&mut self, node: Node) -> Option<SignatureId> {
+        let kind = self.kind(node);
+        let object_literal_method = kind == k::METHOD_DECLARATION && {
+            let parent = self.parent(node);
+            self.kind(parent) == k::OBJECT_LITERAL_EXPRESSION
+        };
+        if matches!(kind, k::FUNCTION_EXPRESSION | k::ARROW_FUNCTION) || object_literal_method {
+            self.get_contextual_signature(node)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn should_report_errors_from_widening_with_contextual_signature(
+        &mut self,
+        declaration: Node,
+        widening_kind: u32,
+    ) -> bool {
+        let Some(signature) = self.get_contextual_signature_for_function_like_declaration(declaration) else {
+            return true;
+        };
+        let return_type = self.get_return_type_of_signature(signature);
+        let flags = self.function_flags(declaration);
+        if widening_kind != 1 || flags & (ASYNC | GENERATOR) != 0 {
+            self.unported("widening errors in async functions and generators");
+        }
+        self.is_generic_type(return_type)
+    }
+
+    /// `None` where the function never returns.
+    fn check_and_aggregate_return_expression_types(&mut self, func: Node, mode: u32) -> Option<Vec<TypeId>> {
+        let flags = self.function_flags(func);
+        let mut types: Vec<TypeId> = Vec::new();
+        let mut with_no_expression = self.function_has_implicit_return(func);
+        let mut of_type_never = false;
+        let body = self.child(func, F::Body);
+        for statement in self.return_statements(body) {
+            let expression = self.expression(statement);
+            if expression.is_none() {
+                with_no_expression = true;
+                continue;
+            }
+            let mut expression = self.skip_parentheses(expression);
+            if flags & ASYNC != 0 && self.kind(expression) == k::AWAIT_EXPRESSION {
+                let inner = self.expression(expression);
+                expression = self.skip_parentheses(inner);
+            }
+            if self.kind(expression) == k::CALL_EXPRESSION {
+                let callee = self.expression(expression);
+                let symbol = self.node_symbol(func);
+                if self.kind(callee) == k::IDENTIFIER && symbol != 0 {
+                    let callee_type = self.check_expression_cached(callee, 0);
+                    let merged = self.get_merged_symbol(symbol);
+                    if self.ty(callee_type).symbol == merged {
+                        let value = self.symbol(symbol).value_declaration;
+                        let is_expression = value.is_some()
+                            && matches!(self.kind(value), k::FUNCTION_EXPRESSION | k::ARROW_FUNCTION);
+                        if !is_expression || self.is_constant_reference(callee) {
+                            of_type_never = true;
+                            continue;
+                        }
+                    }
+                }
+            }
+            let t = self.check_expression_cached(expression, mode & !check_mode::SKIP_GENERIC_FUNCTIONS);
+            if self.flags(t) & tf::NEVER != 0 {
+                of_type_never = true;
+            }
+            if !types.contains(&t) {
+                types.push(t);
+            }
+        }
+        let may_return_never = match self.kind(func) {
+            k::FUNCTION_EXPRESSION | k::ARROW_FUNCTION => true,
+            k::METHOD_DECLARATION => {
+                let parent = self.parent(func);
+                self.kind(parent) == k::OBJECT_LITERAL_EXPRESSION
+            }
+            _ => false,
+        };
+        if types.is_empty() && !with_no_expression && (of_type_never || may_return_never) {
+            return None;
+        }
+        if self.program.options.strict_null_checks() && !types.is_empty() && with_no_expression {
+            let undefined = self.intrinsics.undefined;
+            if !types.contains(&undefined) {
+                types.push(undefined);
+            }
+        }
+        Some(types)
+    }
+}

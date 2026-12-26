@@ -735,7 +735,7 @@ impl<'p> Checker<'p> {
         result
     }
 
-    fn instantiate_contextual_type(&mut self, contextual: Option<TypeId>, node: Node, flags: u32) -> Option<TypeId> {
+    pub(crate) fn instantiate_contextual_type(&mut self, contextual: Option<TypeId>, node: Node, flags: u32) -> Option<TypeId> {
         let t = contextual?;
         if self.maybe_type_of_kind(t, tf::INSTANTIABLE) {
             let context = self.get_inference_context(node);
