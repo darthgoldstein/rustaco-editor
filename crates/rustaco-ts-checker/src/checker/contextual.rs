@@ -847,7 +847,7 @@ impl<'p> Checker<'p> {
         }
     }
 
-    fn is_valid_const_assertion_argument(&mut self, node: Node) -> bool {
+    pub(crate) fn is_valid_const_assertion_argument(&mut self, node: Node) -> bool {
         match self.kind(node) {
             k::STRING_LITERAL
             | k::NO_SUBSTITUTION_TEMPLATE_LITERAL
@@ -891,8 +891,27 @@ impl<'p> Checker<'p> {
         if flags & tf::UNION_OR_INTERSECTION != 0 {
             return self.types_of(t).into_iter().any(|c| self.is_const_type_variable(c, depth));
         }
-        if flags & (tf::INDEXED_ACCESS | tf::CONDITIONAL | tf::SUBSTITUTION) != 0 || self.object_flags(t) & of::MAPPED != 0 {
-            self.unported("const type variables in instantiable types");
+        if let TypeData::IndexedAccess { object_type, .. } = self.ty(t).data {
+            return self.is_const_type_variable(object_type, depth + 1);
+        }
+        if flags & tf::CONDITIONAL != 0 {
+            let constraint = self.get_constraint_of_conditional_type(t);
+            return constraint != 0 && self.is_const_type_variable(constraint, depth + 1);
+        }
+        if let TypeData::Substitution { base_type, .. } = self.ty(t).data {
+            return self.is_const_type_variable(base_type, depth);
+        }
+        if self.object_flags(t) & of::MAPPED != 0 {
+            return self.get_homomorphic_type_variable(t).is_some_and(|v| self.is_const_type_variable(v, depth));
+        }
+        if self.is_generic_tuple_type(t) {
+            let flags = self.tuple_element_flags(t);
+            let elements = self.get_element_types(t);
+            for (i, &element) in elements.iter().enumerate() {
+                if flags[i] & crate::generated::flags::element_flags::VARIADIC != 0 && self.is_const_type_variable(element, depth) {
+                    return true;
+                }
+            }
         }
         false
     }

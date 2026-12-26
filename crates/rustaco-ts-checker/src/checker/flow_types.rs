@@ -39,6 +39,9 @@ struct Reference {
     shared_start: usize,
 }
 
+/// The first id of the flow nodes that the checker makes.
+pub(crate) const SYNTHETIC_FLOW: FlowId = 1 << 31;
+
 fn typeof_ne_facts(name: &str) -> u32 {
     match name {
         "string" => facts::TYPEOF_NE_STRING,
@@ -126,6 +129,16 @@ impl<'p> Checker<'p> {
         }
         r.depth += 1;
         let mut shared: Option<FlowId> = None;
+        if flow >= SYNTHETIC_FLOW {
+            // Made to ask what a returned expression says about a parameter: a condition, or a start.
+            let result = if self.synthetic_flows[(flow - SYNTHETIC_FLOW) as usize].flags & ff::CONDITION != 0 {
+                self.get_type_at_flow_condition(r, file, flow)
+            } else {
+                FlowType::complete(r.initial)
+            };
+            r.depth -= 1;
+            return result;
+        }
         loop {
             let program = self.program;
             let node = &program.files[file as usize].bound.flow_nodes[flow as usize];
@@ -381,7 +394,11 @@ impl<'p> Checker<'p> {
     }
 
     fn get_type_at_flow_condition(&mut self, r: &mut Reference, file: u32, flow: FlowId) -> FlowType {
-        let data = &self.program.files[file as usize].bound.flow_nodes[flow as usize];
+        let data = if flow >= SYNTHETIC_FLOW {
+            &self.synthetic_flows[(flow - SYNTHETIC_FLOW) as usize]
+        } else {
+            &self.program.files[file as usize].bound.flow_nodes[flow as usize]
+        };
         let FlowData::Node(id) = data.data else { panic!("condition without a node") };
         let (flags, antecedent) = (data.flags, data.antecedent);
         let flow_type = self.get_type_at_flow_node(r, file, antecedent);
@@ -1613,5 +1630,93 @@ impl<'p> Checker<'p> {
 
     pub(crate) fn flow_cached_types(&mut self) -> &mut HashMap<String, TypeId> {
         &mut self.flow.cached_types
+    }
+}
+
+impl<'p> Checker<'p> {
+    /// `getTypePredicateFromBody`: the predicate that a function's one returned expression implies.
+    pub(crate) fn get_type_predicate_from_body(&mut self, function: Node) -> Option<std::rc::Rc<TypePredicate>> {
+        if matches!(self.kind(function), k::CONSTRUCTOR | k::GET_ACCESSOR | k::SET_ACCESSOR) || self.function_flags(function) != 0 {
+            return None;
+        }
+        let body = self.child(function, F::Body);
+        if body.is_none() {
+            return None;
+        }
+        let single = if self.kind(body) != k::BLOCK {
+            body
+        } else {
+            let mut single = Node::NONE;
+            for statement in self.return_statements(body) {
+                let expression = self.expression(statement);
+                if single.is_some() || expression.is_none() {
+                    return None;
+                }
+                single = expression;
+            }
+            if single.is_none() || self.function_has_implicit_return(function) {
+                return None;
+            }
+            single
+        };
+        self.refined_parameter(function, single)
+    }
+
+    fn refined_parameter(&mut self, function: Node, expression: Node) -> Option<std::rc::Rc<TypePredicate>> {
+        let expression = self.at(expression, u::skip_outer_expressions(self.tree(expression), expression.id, u::outer::PARENTHESES | u::outer::SATISFIES));
+        let returned = self.check_expression_cached(expression, 0);
+        if self.flags(returned) & tf::BOOLEAN == 0 {
+            return None;
+        }
+        for (i, parameter) in self.elements(function, F::Parameters).into_iter().enumerate() {
+            let symbol = self.get_symbol_of_declaration(parameter);
+            let initial = self.get_type_of_symbol(symbol);
+            let name = self.name(parameter);
+            if initial == 0
+                || self.flags(initial) & tf::BOOLEAN != 0
+                || self.kind(name) != k::IDENTIFIER
+                || self.is_symbol_assigned(symbol)
+                || self.child(parameter, F::DotDotDotToken).is_some()
+            {
+                continue;
+            }
+            if let Some(true_type) = self.refine_parameter(function, expression, parameter, initial) {
+                return Some(std::rc::Rc::new(TypePredicate {
+                    kind: 1,
+                    parameter_name: self.text(name),
+                    parameter_index: i as i32,
+                    type_: Some(true_type),
+                }));
+            }
+        }
+        None
+    }
+
+    fn synthetic_flow(&mut self, flags: u32, data: FlowData, antecedent: FlowId) -> FlowId {
+        self.synthetic_flows.push(rustaco_ts_binder::FlowNode { flags, data, antecedent, antecedents: Vec::new() });
+        SYNTHETIC_FLOW + (self.synthetic_flows.len() - 1) as FlowId
+    }
+
+    fn refine_parameter(&mut self, function: Node, expression: Node, parameter: Node, initial: TypeId) -> Option<TypeId> {
+        let mut antecedent = self.flow_node_of(expression);
+        if antecedent == 0 {
+            let parent = self.parent(expression);
+            if self.kind(parent) == k::RETURN_STATEMENT {
+                antecedent = self.flow_node_of(parent);
+            }
+        }
+        if antecedent == 0 {
+            antecedent = self.synthetic_flow(ff::START, FlowData::None, 0);
+        }
+        let name = self.name(parameter);
+        let true_condition = self.synthetic_flow(ff::TRUE_CONDITION, FlowData::Node(expression.id), antecedent);
+        let true_type = self.get_flow_type_of_reference_at(name, initial, initial, function, expression.file, true_condition);
+        if true_type == initial {
+            return None;
+        }
+        let false_condition = self.synthetic_flow(ff::FALSE_CONDITION, FlowData::Node(expression.id), antecedent);
+        let subtype = self.get_flow_type_of_reference_at(name, initial, true_type, function, expression.file, false_condition);
+        let reduced = self.get_reduced_type(subtype);
+        (self.flags(reduced) & tf::NEVER != 0).then_some(true_type)
     }
 }

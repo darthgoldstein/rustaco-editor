@@ -23,7 +23,6 @@ macro_rules! stubs {
 stubs! {
     get_constraint_of_indexed_access(TypeId) -> TypeId;
     type_predicate_to_string(&TypePredicate) -> Vec<u16>;
-    get_type_predicate_from_body(Node) -> Option<std::rc::Rc<TypePredicate>>;
     get_widened_type_for_assignment_declaration(SymbolId, TypeId) -> TypeId;
     get_type_for_declaration_from_js_doc_comment(Node) -> Option<TypeId>;
     get_substitution_type(TypeId, TypeId) -> TypeId;
@@ -39,13 +38,11 @@ stubs! {
     check_jsx_self_closing_element_deferred(Node);
     check_jsx_element_deferred(Node);
     check_import_type(Node);
-    check_assertion_deferred(Node);
     resolve_js_doc_member_name(Node);
     check_unused_identifiers(u32);
     check_right_hand_side_of_for_of(Node) -> TypeId;
     get_global_record_symbol() -> SymbolId;
     is_function_type(TypeId) -> bool;
-    check_assertion(Node, u32) -> TypeId;
     check_grammar_regular_expression_literal(Node);
     check_import_call_expression(Node) -> TypeId;
     check_jsx_attributes(Node, u32) -> TypeId;

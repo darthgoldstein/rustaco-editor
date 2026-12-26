@@ -1432,7 +1432,52 @@ impl<'p> Checker<'p> {
             result.extend(self.object(target).local_type_parameters.as_deref().unwrap_or(&[]).iter().map(|_| error));
             return result.into();
         }
-        self.unported("deferred type reference arguments")
+        let target = self.object(t).target;
+        let node = self.object(t).node;
+        let mapper = self.object(t).mapper;
+        let arguments: Vec<TypeId> = if node.is_none() {
+            Vec::new()
+        } else if self.kind(node) == k::TYPE_REFERENCE {
+            let mut result: Vec<TypeId> = self.object(target).outer_type_parameters.as_deref().unwrap_or(&[]).to_vec();
+            let local = self.object(target).local_type_parameters.clone().unwrap_or_else(empty_list);
+            let written: Vec<TypeId> =
+                self.elements(node, F::TypeArguments).into_iter().map(|n| self.get_type_from_type_node(n)).collect();
+            let min = self.get_min_type_argument_count(&local);
+            let js = self.is_in_js_file(node);
+            result.extend(self.fill_missing_type_arguments(Some(written), &local, min, js));
+            result
+        } else if self.kind(node) == k::ARRAY_TYPE {
+            let element = self.child(node, F::ElementType);
+            vec![self.get_type_from_type_node(element)]
+        } else {
+            self.elements(node, F::Elements).into_iter().map(|n| self.get_type_from_type_node(n)).collect()
+        };
+        let resolved: Option<List<TypeId>> = if self.pop_type_resolution() {
+            if self.object(t).resolved_type_arguments.is_none() {
+                let instantiated =
+                    if mapper != 0 { self.instantiate_types(&arguments, mapper) } else { arguments };
+                Some(instantiated.into())
+            } else {
+                None
+            }
+        } else {
+            let mut result: Vec<TypeId> = self.object(target).outer_type_parameters.as_deref().unwrap_or(&[]).to_vec();
+            let error = self.intrinsics.error;
+            result.extend(self.object(target).local_type_parameters.as_deref().unwrap_or(&[]).iter().map(|_| error));
+            let at = if node.is_some() { node } else { self.current_node };
+            let symbol = self.ty(target).symbol;
+            if symbol != 0 {
+                let name = self.symbol_to_string(symbol);
+                self.error(at, d::Type_arguments_for_0_circularly_reference_themselves, &[&name]);
+            } else {
+                self.error(at, d::Tuple_type_arguments_circularly_reference_themselves, &[]);
+            }
+            Some(result.into())
+        };
+        if self.object(t).resolved_type_arguments.is_none() {
+            self.object_mut(t).resolved_type_arguments = resolved;
+        }
+        self.object(t).resolved_type_arguments.clone().expect("type arguments")
     }
 
     pub(crate) fn get_type_parameter_variances_placeholder(&self) -> u32 {

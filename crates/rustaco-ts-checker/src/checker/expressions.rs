@@ -1368,6 +1368,71 @@ impl<'p> Checker<'p> {
         result
     }
 
+    // ---- assertions --------------------------------------------------------------------------
+
+    pub(crate) fn check_assertion(&mut self, node: Node, mode: u32) -> TypeId {
+        if self.kind(node) == k::TYPE_ASSERTION_EXPRESSION {
+            let name = &self.program.files[node.file as usize].file_name;
+            if name.ends_with(".cts") || name.ends_with(".mts") {
+                self.grammar_error_on_node(
+                    node,
+                    d::This_syntax_is_reserved_in_files_with_the_mts_or_cts_extension_Use_an_as_expression_instead,
+                    &[],
+                );
+            }
+            if self.program.options.erasable_syntax_only {
+                let start = rustaco_ts_syntax::chars::skip_trivia(
+                    &self.program.files[node.file as usize].text,
+                    self.tree(node).node(node.id).pos as usize,
+                );
+                let expression = self.expression(node);
+                let end = self.tree(expression).node(expression.id).pos as usize;
+                let mut diagnostic =
+                    self.diagnostic_for_node(node, d::This_syntax_is_not_allowed_when_erasableSyntaxOnly_is_enabled, &[]);
+                diagnostic.start = start as u32;
+                diagnostic.length = end.saturating_sub(start) as u32;
+                self.add_diagnostic(diagnostic);
+            }
+        }
+        let type_node = self.type_node(node);
+        let expression = self.expression(node);
+        let expression_type = self.check_expression(expression, mode);
+        if self.is_const_type_reference(type_node) {
+            if !self.is_valid_const_assertion_argument(expression) {
+                self.error(
+                    expression,
+                    d::A_const_assertions_can_only_be_applied_to_references_to_enum_members_or_string_number_boolean_array_or_object_literals,
+                    &[],
+                );
+            }
+            return self.get_regular_type_of_literal_type(expression_type);
+        }
+        self.assertion_expression_types.insert(node, expression_type);
+        self.check_source_element(type_node);
+        self.check_node_deferred(node);
+        self.get_type_from_type_node(type_node)
+    }
+
+    pub(crate) fn check_assertion_deferred(&mut self, node: Node) {
+        let type_node = self.type_node(node);
+        let error_node = if self.kind(node) == k::PARENTHESIZED_EXPRESSION { type_node } else { node };
+        let Some(&asserted) = self.assertion_expression_types.get(&node) else { return };
+        let base = self.get_base_type_of_literal_type(asserted);
+        let expression_type = self.get_regular_type_of_object_literal(base);
+        let target = self.get_type_from_type_node(type_node);
+        if !self.is_error_type(target) {
+            let widened = self.get_widened_type(expression_type);
+            if !self.is_type_comparable_to(target, widened) {
+                self.check_type_comparable_to(
+                    expression_type,
+                    target,
+                    error_node,
+                    Some(d::Conversion_of_type_0_to_type_1_may_be_a_mistake_because_neither_type_sufficiently_overlaps_with_the_other_If_this_was_intentional_convert_the_expression_to_unknown_first),
+                );
+            }
+        }
+    }
+
     // ---- unary and conditional --------------------------------------------------------------
 
     fn check_delete_expression(&mut self, node: Node) -> TypeId {

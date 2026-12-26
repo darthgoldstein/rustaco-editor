@@ -565,7 +565,8 @@ impl<'p> Checker<'p> {
         }
         let target_flags = self.ty(target).object_flags;
         let result = if target_flags & of::REFERENCE != 0 {
-            self.unported("instantiating a deferred type reference")
+            let (generic, node) = (self.object(target).target, self.object(target).node);
+            self.create_deferred_type_reference(generic, node, new_mapper, new_alias, new_alias_arguments)
         } else if target_flags & of::MAPPED != 0 {
             self.instantiate_mapped_type(target, new_mapper, new_alias, new_alias_arguments)
         } else {

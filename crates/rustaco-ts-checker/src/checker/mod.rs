@@ -151,6 +151,9 @@ pub struct Checker<'p> {
     /// Computed enum type to its (fresh, regular) pair.
     pub(crate) computed_enum_types: HashMap<TypeId, (TypeId, TypeId)>,
     pub(crate) enum_member_origin: HashMap<Node, (bool, bool)>,
+    pub(crate) assertion_expression_types: HashMap<Node, TypeId>,
+    /// Flow nodes made while checking; their ids start at `flow_types::SYNTHETIC_FLOW`.
+    pub(crate) synthetic_flows: Vec<rustaco_ts_binder::FlowNode>,
     /// `simplifiedForReading` and `simplifiedForWriting`, by (type, writing).
     pub(crate) simplified_types: HashMap<(TypeId, bool), TypeId>,
     pub(crate) instantiation_expression_types: HashMap<(Node, TypeId), TypeId>,
@@ -285,6 +288,8 @@ impl<'p> Checker<'p> {
             enum_literal_types: HashMap::new(),
             computed_enum_types: HashMap::new(),
             enum_member_origin: HashMap::new(),
+            assertion_expression_types: HashMap::new(),
+            synthetic_flows: Vec::new(),
             simplified_types: HashMap::new(),
             instantiation_expression_types: HashMap::new(),
             reported_properties: Default::default(),
