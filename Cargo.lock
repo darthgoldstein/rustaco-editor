@@ -121,6 +121,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustaco-ts-binder"
+version = "0.1.0"
+dependencies = [
+ "rustaco-ts-syntax",
+]
+
+[[package]]
 name = "rustaco-ts-syntax"
 version = "0.1.0"
 

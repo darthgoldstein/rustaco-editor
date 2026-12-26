@@ -13,7 +13,7 @@ const path = require('node:path');
 const readline = require('node:readline');
 const { spawn, execFileSync } = require('node:child_process');
 const { load, source: pinnedSource, childSchema } = require('../../scripts/ts-pinned.cjs');
-const { libFiles, monacoFiles, compilerSource, snippets, mutations } = require('./ts-parse-cases.cjs');
+const { libFiles, monacoFiles, compilerSource, snippets, mutations, hangsTypeScript } = require('./ts-parse-cases.cjs');
 
 const ROOT = path.resolve(__dirname, '../..');
 const option = (name, fallback) => {
@@ -161,6 +161,8 @@ async function main() {
   const samples = [...hand, ...hand, ...libs.slice(0, 20), ...monaco.slice(0, 2), ...monaco.filter((_, i) => i % 40 === 3)];
   let cases = [...hand, ...libs, ...monaco, ...compilerSource(), ...mutations(samples, SEED, MUTATIONS)];
   if (FILTER) cases = cases.filter((c) => c.name.includes(FILTER));
+  const hanging = cases.filter((c) => hangsTypeScript(c.source));
+  cases = cases.filter((c) => !hangsTypeScript(c.source));
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ts-parse-'));
   const lines = cases.map((c, i) => {
@@ -207,7 +209,7 @@ async function main() {
     if (file.source.length < 300) console.log(`  source: ${JSON.stringify(file.source)}`);
   }
   if (failures.length > SHOW) console.log(`... and ${failures.length - SHOW} more`);
-  console.log(`${matched} of ${cases.length - skipped} parse cases match TypeScript${skipped ? ` (${skipped} skipped)` : ''}`);
+  console.log(`${matched} of ${cases.length - skipped} parse cases match TypeScript${skipped ? ` (${skipped} skipped)` : ''}${hanging.length ? ` (${hanging.length} left out: TypeScript never returns)` : ''}`);
   process.exit(failures.length ? 1 : 0);
 }
 

@@ -22,6 +22,7 @@ pub mod parser;
 mod pragmas;
 pub mod scanner;
 pub mod spelling;
+pub mod utilities;
 
 pub use generated::{diagnostics, kind, schema};
 pub use parser::{parse_source_file, ParseOptions};
@@ -29,4 +30,17 @@ pub use parser::{parse_source_file, ParseOptions};
 /// A UTF-16 copy of `text`, the form the parser reads.
 pub fn utf16(text: &str) -> Vec<u16> {
     text.encode_utf16().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// TypeScript 5.9.3 loops forever here; the port stops at the end of the comment.
+    #[test]
+    fn a_js_doc_tag_name_ending_with_a_dash_terminates() {
+        let text = utf16("x\n/**\n * @ts-*/\nv");
+        let tree = parse_source_file("/a.ts", &text, ParseOptions::default());
+        assert_eq!(tree.elements(tree.root, schema::F::Statements).len(), 2);
+    }
 }

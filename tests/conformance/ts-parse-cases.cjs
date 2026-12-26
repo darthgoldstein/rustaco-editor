@@ -78,4 +78,11 @@ function mutations(samples, seed, count) {
   return out;
 }
 
-module.exports = { libFiles, monacoFiles, compilerSource, snippets, mutations };
+// TypeScript 5.9.3 never returns from a JSDoc tag name that ends with `-` where its comment ends:
+// `scanJsDocToken` loops on `pos < end && isIdentifierPart(char) || char === '-'`. The port stops at
+// the comment's end, so there is nothing to compare these with (PORT_PLAN section 7, item 11).
+function hangsTypeScript(source) {
+  return /@[\p{ID_Continue}$\u200c\u200d-]*-\*\//u.test(source);
+}
+
+module.exports = { libFiles, monacoFiles, compilerSource, snippets, mutations, hangsTypeScript };

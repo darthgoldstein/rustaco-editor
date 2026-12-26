@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/rustaco-core", "crates/rustaco-ts-syntax", "crates/rustaco-wasm"]
+members = ["crates/rustaco-core", "crates/rustaco-ts-syntax", "crates/rustaco-ts-binder", "crates/rustaco-wasm"]
 
 [workspace.package]
 version = "0.1.0"
