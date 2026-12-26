@@ -622,6 +622,37 @@ pub fn modifier_to_flag(token: u16) -> u32 {
     }
 }
 
+pub fn can_have_modifiers(kind: u16) -> bool {
+    matches!(
+        kind,
+        k::TYPE_PARAMETER
+            | k::PARAMETER
+            | k::PROPERTY_SIGNATURE
+            | k::PROPERTY_DECLARATION
+            | k::METHOD_SIGNATURE
+            | k::METHOD_DECLARATION
+            | k::CONSTRUCTOR
+            | k::GET_ACCESSOR
+            | k::SET_ACCESSOR
+            | k::INDEX_SIGNATURE
+            | k::CONSTRUCTOR_TYPE
+            | k::FUNCTION_EXPRESSION
+            | k::ARROW_FUNCTION
+            | k::CLASS_EXPRESSION
+            | k::VARIABLE_STATEMENT
+            | k::FUNCTION_DECLARATION
+            | k::CLASS_DECLARATION
+            | k::INTERFACE_DECLARATION
+            | k::TYPE_ALIAS_DECLARATION
+            | k::ENUM_DECLARATION
+            | k::MODULE_DECLARATION
+            | k::IMPORT_EQUALS_DECLARATION
+            | k::IMPORT_DECLARATION
+            | k::EXPORT_ASSIGNMENT
+            | k::EXPORT_DECLARATION
+    )
+}
+
 /// `getSyntacticModifierFlags`
 pub fn syntactic_modifier_flags(tree: &Tree, node: NodeId) -> u32 {
     let n = tree.node(node);
@@ -629,8 +660,10 @@ pub fn syntactic_modifier_flags(tree: &Tree, node: NodeId) -> u32 {
         return 0;
     }
     let mut out = 0;
-    for &m in tree.elements(node, F::Modifiers) {
-        out |= modifier_to_flag(tree.kind(m));
+    if can_have_modifiers(n.kind) {
+        for &m in tree.elements(node, F::Modifiers) {
+            out |= modifier_to_flag(tree.kind(m));
+        }
     }
     if n.flags & flags::NESTED_NAMESPACE != 0 || (n.kind == k::IDENTIFIER && n.flags & flags::IDENTIFIER_IS_IN_JSDOC_NAMESPACE != 0) {
         out |= modifier::EXPORT;

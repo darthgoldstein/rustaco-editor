@@ -31,3 +31,22 @@ module.exports = [
   ['jsx', 'await /x/g; const a = <div/>;'],
   ['ts', 'await(1); import.meta; var yield, static, interface;'],
 ];
+
+// The outline: ES5 classes, assignment declarations, merged declarations, callbacks and long names.
+module.exports.push(
+  ['js', 'function F() {}\nF.prototype.a = function () {};\nF.prototype.b = 1;\nF.c = () => {};\nF["d"] = 2;'],
+  ['js', 'var G = function () {};\nG.prototype = { x() {}, y: 1 };\nfunction H() {}\nH.prototype = {};'],
+  ['js', 'class K { m() {} }\nK.prototype.n = function () {};\nK.s = 1;'],
+  ['js', 'Object.defineProperty(I.prototype, "p", { get() {} });\nObject.defineProperty(I, "q", { value: 1 });\nfunction I() {}'],
+  ['js', 'a.b.c.prototype.d = function () {};\nexports.e = 1;\nmodule.exports = { f() {} };\nmodule.exports.g.h = class {};\nthis.i = 2;'],
+  ['js', 'x.prototype.y = 1;\nfunction x() { this.z = 1 }\nx.prototype.w = {};\nvar x;'],
+  ['js', '/** @typedef {number} T */\n/** @callback U\n * @param {string} a */\n/** @enum {number} */\nconst V = { A: 1 };\n/** @deprecated */\nfunction W() {}\n/** @private */\nvar q;\nclass C { /** @protected */ p; /** @public @readonly */ r() {} }'],
+  ['ts', 'namespace A.B { export const c = 1 }\nnamespace A.B { export function d() {} }\nnamespace A { interface E {} }\ndeclare module "m" { }\ndeclare module "m" { let x }\ndeclare global { var y }'],
+  ['ts', 'interface I { a: string; b(): void; (): void; new (): I; [k: string]: any }\ninterface I { c?: number }\ntype T = { d: 1 };\nenum E { X, Y = 2, "Z" = 3 }\nimport f = require("g");\nexport default class {}'],
+  ['ts', 'class C { constructor(public a: number, b) {} static get x() { return 1 } set x(v) {} #p = () => {}; [Symbol.iterator]() {} [1 + 2]() {} "q q"() {} 12() {} -1: 2 }'],
+  ['ts', 'const a = 1, { b, c: [d, ...e] } = f; let g = function () { function h() {} }; var i = () => ({ j: 1, k() {} }); using l = m;'],
+  ['ts', 'describe("a \\\n b", function () { it(`t${1}`, async () => { const z = 1; }); it("x", () => {}); });\nfoo.bar.baz(() => {});\nfoo()(() => {});\nsetTimeout(function () {}, 1);'],
+  ['ts', 'export default function () {}\nexport = { a: 1 };\nexport default { b() {} };\nexport default foo(1, () => { let c; });\nexport default 1;\nexport * as ns from "x";\nimport D, * as N from "y";\nimport { E, F as G } from "z";'],
+  ['ts', 'const aVeryLongNameIndeed_aVeryLongNameIndeed_aVeryLongNameIndeed_aVeryLongNameIndeed_aVeryLongNameIndeed_aVeryLongNameIndeed_aVeryLongNameIndeed_aVeryLongNameIndeed = 1; item10(); var item2, item10, Item1, item1, _x, $y, É, é;'],
+  ['js', 'const o = { ...a, ...b.c, d, "e f": function () {}, [g]: 1, ["h"]: () => {} };'],
+);

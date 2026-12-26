@@ -210,6 +210,9 @@ impl<'a> Parser<'a> {
 
     /// `walkTreeForJSXTags`
     fn find_jsx_tag(&self, id: NodeId) -> NodeId {
+        if self.hides_jsx(id) {
+            return 0;
+        }
         if matches!(self.tree.kind(id), k::JSX_OPENING_ELEMENT | k::JSX_SELF_CLOSING_ELEMENT | k::JSX_FRAGMENT) {
             return id;
         }
@@ -219,6 +222,32 @@ impl<'a> Parser<'a> {
             found != 0
         });
         found
+    }
+
+    /// Whether TypeScript's factory gives the node transform flags without `ContainsJsx`, so that
+    /// `walkTreeForJSXTags` does not look inside it: types, and declarations that emit nothing.
+    fn hides_jsx(&self, id: NodeId) -> bool {
+        let kind = self.tree.kind(id);
+        let declared = || self.has_modifier(self.tree.slot(id, F::Modifiers), k::DECLARE_KEYWORD);
+        match kind {
+            k::TYPE_PREDICATE..=k::IMPORT_TYPE
+            | k::TYPE_PARAMETER
+            | k::PROPERTY_SIGNATURE
+            | k::METHOD_SIGNATURE
+            | k::CALL_SIGNATURE
+            | k::CONSTRUCT_SIGNATURE
+            | k::INDEX_SIGNATURE
+            | k::INTERFACE_DECLARATION
+            | k::TYPE_ALIAS_DECLARATION => true,
+            k::METHOD_DECLARATION | k::CONSTRUCTOR | k::GET_ACCESSOR | k::SET_ACCESSOR => self.tree.child(id, F::Body) == 0,
+            k::FUNCTION_DECLARATION => self.tree.child(id, F::Body) == 0 || declared(),
+            k::VARIABLE_STATEMENT | k::CLASS_DECLARATION | k::MODULE_DECLARATION => declared(),
+            k::PARAMETER => {
+                let name = self.tree.child(id, F::Name);
+                self.tree.kind(name) == k::IDENTIFIER && crate::scanner::eq_str(self.tree.text(name), "this")
+            }
+            _ => false,
+        }
     }
 
     /// `isFileProbablyExternalModule`

@@ -74,6 +74,13 @@ const FEATURES = {
     arguments: (c) => [scriptKind(c.fileName), c.options.target ?? 99, c.options.experimentalDecorators ? 1 : 0, modules(c.options)],
     expected: (ts, file) => service(ts, file).getSyntacticDiagnostics(file.fileName).map((d) => diagnostic(ts, d)),
   },
+  navigation: {
+    cases(sources) {
+      return FEATURES.syntactic.cases(sources);
+    },
+    arguments: (c) => FEATURES.syntactic.arguments(c),
+    expected: (ts, file) => service(ts, file).getNavigationTree(file.fileName),
+  },
 };
 
 function firstDifference(expected, actual, at = '') {
@@ -110,11 +117,17 @@ async function runFeature(ts, binary, name, feature, sources) {
   while (next < cases.length) {
     const manifest = path.join(dir, 'manifest');
     fs.writeFileSync(manifest, lines.slice(next).join(''));
-    const child = spawn(binary, [manifest], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(binary, [manifest], { stdio: ['pipe', 'pipe', 'pipe'] });
+    child.stdin.on('error', () => {});
     let stderr = '';
     child.stderr.on('data', (d) => (stderr = (stderr + d).slice(-2000)));
     const exit = new Promise((resolve) => child.on('close', (code, signal) => resolve(signal ?? code)));
     for await (const line of readline.createInterface({ input: child.stdout, crlfDelay: Infinity })) {
+      if (line.startsWith('?')) {
+        const [a, b] = JSON.parse(line.slice(1));
+        child.stdin.write(`${ts.compareStringsCaseSensitiveUI(a, b)}\n`);
+        continue;
+      }
       const file = cases[next++];
       let expected;
       try {
@@ -145,7 +158,7 @@ async function runFeature(ts, binary, name, feature, sources) {
 
   for (const { file, difference } of failures.slice(0, SHOW)) {
     console.log(`MISMATCH ${name} ${file.name}\n  ${difference}`);
-    if (file.source.length < 300) console.log(`  source: ${JSON.stringify(file.source)}`);
+    if (file.source.length < 300) console.log(`  source: ${JSON.stringify(file.source)} options: ${JSON.stringify(file.options)}`);
   }
   if (failures.length > SHOW) console.log(`... and ${failures.length - SHOW} more`);
   console.log(`${matched} of ${cases.length - skipped} ${name} cases match TypeScript${skipped ? ` (${skipped} skipped: TypeScript itself throws)` : ''}${hanging.length ? ` (${hanging.length} left out: TypeScript never returns)` : ''}`);

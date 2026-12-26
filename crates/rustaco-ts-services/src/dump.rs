@@ -5,6 +5,8 @@ use std::fmt::Write;
 
 use rustaco_ts_syntax::diagnostic::Diagnostic;
 
+use crate::navigation::{NavigationTree, Span};
+
 pub fn string(out: &mut String, units: &[u16]) {
     out.push('"');
     for unit in char::decode_utf16(units.iter().copied()) {
@@ -37,4 +39,25 @@ pub fn diagnostic(out: &mut String, d: &Diagnostic) {
     out.push(',');
     array(out, &d.related, diagnostic);
     out.push(']');
+}
+
+fn span(out: &mut String, (start, length): &Span) {
+    write!(out, "{{\"start\":{start},\"length\":{length}}}").unwrap();
+}
+
+/// The object `getNavigationTree` returns.
+pub fn navigation_tree(out: &mut String, tree: &NavigationTree) {
+    out.push_str("{\"text\":");
+    string(out, &tree.text);
+    write!(out, ",\"kind\":\"{}\",\"kindModifiers\":\"{}\",\"spans\":", tree.kind, tree.kind_modifiers).unwrap();
+    array(out, &tree.spans, span);
+    if let Some(name_span) = &tree.name_span {
+        out.push_str(",\"nameSpan\":");
+        span(out, name_span);
+    }
+    if let Some(children) = &tree.child_items {
+        out.push_str(",\"childItems\":");
+        array(out, children, navigation_tree);
+    }
+    out.push('}');
 }

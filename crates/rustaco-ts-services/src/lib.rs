@@ -3,4 +3,5 @@
 //! them apart.
 
 pub mod dump;
+pub mod navigation;
 pub mod syntactic;
