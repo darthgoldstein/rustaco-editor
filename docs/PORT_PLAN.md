@@ -1,6 +1,6 @@
 # Port plan: Monaco to Rust/WebAssembly, one-to-one
 
-Status: milestones 0 to 5 are done; milestone 6 (view and input) is implemented with the recorded gaps in its entry (section 7) and section 10; milestone 7's contrib scope is complete except the explicitly ruled milestone 8/9 items; milestone 8's pinned components are wired in with the recorded gaps in its entry (section 7) and section 10; milestone 9 (full API) is closed at 445 of 465 declarations ported, the pixel gate enforced at 11 of 11, and the remaining 20 declarations evidence-noted and ruled below (section 10). Next is milestone 10 (VS Code-only platform code), then milestone 11 (a Rust TypeScript language service replacing the pinned one). This document
+Status: milestones 0 to 5 are done; milestone 6 (view and input) is implemented with the recorded gaps in its entry (section 7) and section 10; milestone 7's contrib scope is complete except the explicitly ruled milestone 8/9 items; milestone 8's pinned components are wired in with the recorded gaps in its entry (section 7) and section 10; milestone 9 (full API) is closed at 445 of 465 declarations ported, the pixel gate enforced at 11 of 11, and the remaining 20 declarations evidence-noted and ruled below (section 10). Milestone 10 slice 1 is landed: the base/platform audit finds no VS Code-only files in the package (319 of 319 assigned to milestones 1/4/6/7/8 and reached from the editor entries), the OUTSIDE_EDITOR drag target and selection drag-and-drop are ported (446 of 465 declarations), and the other ruled declarations are evidence-closed as types-only with no standalone surface; whether any pure platform layer beyond the package is wanted is the owner's decision. Next after that decision is milestone 11 (a Rust TypeScript language service replacing the pinned one). This document
 defines what "one-to-one" means, which parts are ported and which are reused unchanged, and what gates each milestone.
 Anything that would be an approximation is either a gate that must
 close or a named decision for the owner.
@@ -1361,6 +1361,54 @@ divergences.
     Code app uses (for example Electron and native-platform services) and that the editor never reaches. Ported
     last, once everything the editor needs is done. Gates: the file list recorded in milestone 0 is empty, and
     the editor's conformance suite still passes.
+    Slice 1 (sizing audit first, branch `muse/milestone-10-platform`): the audit is
+    `scripts/base-platform-audit.cjs`, run against the installed `monaco-editor` 0.58.0 `esm/vs` tree in
+    `node_modules` (the tree conformance uses). Method: enumerate every file under `vs/base` and
+    `vs/platform`, compare with `docs/base-platform-assignments.json` both ways, and compute static
+    reachability (static `import`/`export ... from` only) from `editor.api.js`, `editor.main.js`,
+    `editor.worker.js` and `editor.worker.start.js`. Result: the tree holds 353 files — 193 `base` JS
+    (51,215 lines), 126 `platform` JS (25,760 lines), 33 CSS and the codicon font — and all 319 JS files
+    (76,975 lines) are assigned, none to milestone 9 or 10: milestone 1: 70 files/16,047 lines,
+    milestone 4: 124/16,102, milestone 6: 79/23,000, milestone 7: 35/13,926, milestone 8 (pinned):
+    11/7,900. No file is in the tree but unassigned, none assigned but absent, regenerating the assignments
+    with `scripts/assign-base-platform.cjs` reproduces the committed file byte for byte, and static
+    reachability reaches 319 of 319 from the editor/worker entries (dynamic `import()` included, the same
+    319). So the milestone 10 file list is empty not merely by the milestone 0 measure: the Monaco package
+    ships no unreachable `base`/`platform` JavaScript at all — the VS Code-only platform code this milestone
+    was scoped for (Electron and native services) is not in the package, so there is nothing of it to port
+    for one-to-one Monaco parity. A literal re-port of the 319 files/76,975 lines as a Rust platform layer
+    under the shell would be a different, much larger undertaking (the behaviour is already ported or
+    pinned milestone by milestone; for scale, milestone 8 was about 20 commits/2 hours and milestone 9
+    about 16 commits/6 hours including verification, and a line-for-line platform layer would run to
+    several milestone 9s), and is not started: it needs the owner's decision, since it changes no
+    observable behaviour.
+    The milestone 9-ruled declarations (11 of the 20 not ported) sized and closed as follows. The
+    OUTSIDE_EDITOR mouse target is real standalone surface, contrary to the milestone 9 note's implication:
+    Monaco creates it while a selection is dragged outside the editor and delivers it on the runtime
+    `onMouseDrag` event (with `onMouseDrop`/`onMouseDropCanceled`; none is in the typings, all are on the
+    editor widget), and drag selection autoscrolls (`dragScrolling.js`). None of that existed in Rustaco —
+    no drag-and-drop of a selection at all, no autoscroll, and `onMouseMove` fired during drags and outside
+    the editor where Monaco fires neither. Slice 1 ports `MouseDownOperation`, `dragScrolling` and the
+    `DragAndDropController`/`DragAndDropCommand` behaviour into the shell (about 976 lines of Monaco
+    behaviour; `mouseTarget.js` hit-testing was already ported), including the dnd decoration, `mouseStyle`
+    transitions, copy with the trigger modifier, Escape cancellation, mouse-up/leave sequencing under
+    pointer capture, and the geometric bottom-edge hit test. `tests/conformance/mouse-run.cjs` drives a real
+    mouse on both sides: 13 of 13 cases match (drag below/above/left/right held to the document edge,
+    plain leave/enter, gutter drag, dnd targets on all four sides, Escape cancel, move/copy/undo, click on
+    a selection). `IMouseTargetOutsideEditor` flips to `ported`: 446 of 465. The other ten are
+    evidence-closed types-only, with the evidence strengthened and recorded in
+    `docs/api-declarations.json` and exercised by the api-full `m10RuledDeclarations` case (api full 50 of
+    50): tree-sitter (`SyntaxNode`/`QueryCapture`; standalone's library service supports no language and
+    throws for the parser class, so the 1,307-line backend is unreachable standalone), comment threads
+    (four types; the only comment-thread code in the package is four `MenuId` constants, no registration
+    surface), and the inline-completion model/provider-option types (four; the provider fields are accepted
+    but never consumed in 0.58.0 — the gutter menu's model options are a hardcoded empty list,
+    `modelInfo`/`setModelId` are stored and never read, and `providerOptions`/`setProviderOption` are read
+    nowhere in the package). `ThemeIcon`/`IconPath` stay accepted-not-rendered, as ruled. Remaining gaps
+    recorded from the slice: the outside target does not jump view zones or handle RTL lines, drag-scroll
+    timing is Monaco's formula but frame delivery differs (held end states match), and the whole
+    conformance suite has not been rerun for the milestone 10 gate (mouse 13/13, api 203/203 with full
+    50/50, view 14/14 pixel-exact 11/11, input 19/19, contrib2 15/15 are green).
 11. **Rust TypeScript language service.** Replace the pinned
     `typescriptServices.js` (9,075,748 bytes; stored split into three
     byte-slice parts with a reassembly loader since milestone 8, because
@@ -1402,6 +1450,16 @@ divergences.
     conformance against the pinned JS worker, startup/latency/memory
     benchmarks against it on large TypeScript files, and the pinned
     file removed only when the Rust service matches it.
+    Threading (owner decision 2026-12-26): internal only, no Monaco
+    API addition. Design the checker for parallel per-file checking
+    from the start (hard to retrofit); ship single-threaded first for
+    exactness; then enable WASM threads only when SharedArrayBuffer is
+    available at runtime (cross-origin isolation), with automatic
+    single-threaded fallback. Output must be identical either way,
+    including deterministic diagnostic ordering. Parser stays
+    sequential per file; parallel across files on load. (Native tsgo
+    parallelizes its checker, but Go's WASM target is single-threaded,
+    so this is an advantage a Rust port can have in the browser.)
 
 ## 8. Timeline
 
@@ -1746,3 +1804,31 @@ beyond the default mode, padding outside content height,
 minimap-disabled geometry, editor-worker computations still in core,
 JSON `modeConfiguration.tokens` toggling, drop/paste post-edit
 surfaces unreachable standalone) carry forward as recorded.
+
+Milestone 10 slice 1 (branch `muse/milestone-10-platform`) ran the
+sizing audit first: `scripts/base-platform-audit.cjs` verifies
+`docs/base-platform-assignments.json` against the installed
+monaco-editor 0.58.0 `esm/vs` tree — 353 files under `vs/base` and
+`vs/platform` (193 + 126 JS files, 51,215 + 25,760 lines, 33 CSS,
+the codicon font), all 319 JS files (76,975 lines) assigned to
+milestones 1/4/6/7/8 and statically reached from the editor/worker
+entries, none left for milestone 10, and the assignments regenerate
+byte-identically. The VS Code-only platform code is not in the
+Monaco package, so the milestone 10 file list is empty; a literal
+Rust platform layer under the shell (319 files/76,975 lines, several
+milestone 9s of work for no observable change) awaits the owner's
+decision and is not started. Of the milestone 9-ruled declarations,
+OUTSIDE_EDITOR turned out to be real surface — Monaco delivers it on
+the runtime `onMouseDrag` event while a selection is dragged
+outside the editor — so slice 1 ported the mouse-down operation,
+drag scrolling and selection drag-and-drop, with
+`tests/conformance/mouse-run.cjs` at 13 of 13 against Monaco and
+`IMouseTargetOutsideEditor` flipped to ported (446 of 465). The
+tree-sitter, comment-thread and inline-completion
+model/provider-option types are evidence-closed as types-only with
+no standalone surface (notes in `docs/api-declarations.json`,
+api-full `m10RuledDeclarations` case, api full 50 of 50); ThemeIcon
+and IconPath stay accepted-not-rendered. Conformance for the slice:
+mouse 13/13, api 203/203, view 14/14 (pixel-exact 11/11), input
+19/19, contrib2 15/15; the full suite rerun for the milestone 10
+gate and the pure-platform decision remain open.

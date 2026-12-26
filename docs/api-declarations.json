@@ -1545,8 +1545,7 @@
    "path": "editor.IMouseTargetOutsideEditor",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported",
-   "note": "not produced by getTargetAtClientPoint (null outside, matching Monaco); Monaco creates it only for drag-selection mouse events outside the editor"
+   "status": "ported"
   },
   {
    "path": "editor.IMouseTarget",
@@ -2015,14 +2014,14 @@
    "kind": "interface",
    "owner": 7,
    "status": "not ported",
-   "note": "types-only: standalone tree-sitter service supports no languages and throws for the parser class; no SyntaxNode is produced or accepted (unchanged by milestone 9 slices 1-3)"
+   "note": "types-only, milestone 10 audit: standalone's tree-sitter library service supports no language (supportsLanguage always false, getParserClass throws 'not implemented in StandaloneTreeSitterLibraryService'), so no SyntaxNode is produced or accepted through any registration surface (api-full m10RuledDeclarations); the tokenisation backend behind it is unreachable standalone"
   },
   {
    "path": "languages.QueryCapture",
    "kind": "interface",
    "owner": 7,
    "status": "not ported",
-   "note": "types-only: see SyntaxNode; no query captures standalone"
+   "note": "types-only: see SyntaxNode; no query captures standalone (milestone 10 audit)"
   },
   {
    "path": "languages.IState",
@@ -2161,28 +2160,28 @@
    "kind": "interface",
    "owner": 7,
    "status": "not ported",
-   "note": "provider field accepted but nothing standalone consumes it outside the unported inline-edit gutter menu (unchanged by milestone 9 slices 1-3)"
+   "note": "provider field accepted (api-full m10RuledDeclarations) but never consumed in Monaco 0.58.0: the inline-edit gutter menu's model options are a hardcoded empty list and modelInfo/setModelId are stored in the menu data and never read (milestone 10 audit of gutterIndicatorMenu.js/gutterIndicatorView.js); Rustaco accepts the field and likewise does not consume it"
   },
   {
    "path": "languages.IInlineCompletionModel",
    "kind": "interface",
    "owner": 7,
    "status": "not ported",
-   "note": "see IInlineCompletionModelInfo"
+   "note": "see IInlineCompletionModelInfo (milestone 10 audit)"
   },
   {
    "path": "languages.IInlineCompletionProviderOption",
    "kind": "interface",
    "owner": 7,
    "status": "not ported",
-   "note": "see IInlineCompletionModelInfo"
+   "note": "provider field accepted but never read anywhere in the Monaco 0.58.0 package (milestone 10 audit: no providerOptions/setProviderOption consumption in esm/vs outside quick-input's unrelated option); Rustaco accepts it and likewise does not consume it"
   },
   {
    "path": "languages.IInlineCompletionProviderOptionValue",
    "kind": "interface",
    "owner": 7,
    "status": "not ported",
-   "note": "see IInlineCompletionModelInfo"
+   "note": "see IInlineCompletionProviderOption (milestone 10 audit)"
   },
   {
    "path": "languages.SelectedSuggestionInfo",
@@ -2647,28 +2646,28 @@
    "kind": "interface",
    "owner": 7,
    "status": "not ported",
-   "note": "no comments contribution or createCommentThread surface standalone (unchanged by milestone 9 slices 1-3)"
+   "note": "no comments contribution or createCommentThread surface standalone (milestone 10 audit: the only comment-thread code in the package is four MenuId constants in platform/actions; no registration API in editor.api.d.ts, api-full m10RuledDeclarations)"
   },
   {
    "path": "languages.CommentAuthorInformation",
    "kind": "interface",
    "owner": 7,
    "status": "not ported",
-   "note": "no comments contribution standalone"
+   "note": "no comments contribution standalone (milestone 10 audit: see CommentThreadRevealOptions)"
   },
   {
    "path": "languages.PendingCommentThread",
    "kind": "interface",
    "owner": 7,
    "status": "not ported",
-   "note": "no comments contribution standalone"
+   "note": "no comments contribution standalone (milestone 10 audit: see CommentThreadRevealOptions)"
   },
   {
    "path": "languages.PendingComment",
    "kind": "interface",
    "owner": 7,
    "status": "not ported",
-   "note": "no comments contribution standalone"
+   "note": "no comments contribution standalone (milestone 10 audit: see CommentThreadRevealOptions)"
   },
   {
    "path": "languages.CodeLens",

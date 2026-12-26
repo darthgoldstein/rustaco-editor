@@ -302,6 +302,41 @@ async function describeFull() {
     };
   });
 
+  // -- Milestone 10 ruled declarations --------------------------------
+  // The OUTSIDE_EDITOR target is produced while dragging (covered
+  // with a real mouse in mouse-run.cjs); the comment-thread,
+  // tree-sitter and inline-completion model/provider-option types
+  // have no standalone registration or consumption surface.
+  record('m10RuledDeclarations', () => {
+    const provider = {
+      modelInfo: { models: [{ name: 'm', id: 'm1' }], currentModelId: 'm1' },
+      providerOptions: [{
+        id: 'o', label: 'O',
+        values: [{ id: 'v', label: 'V' }], currentValueId: 'v',
+      }],
+      setModelId: async () => {},
+      setProviderOption: async () => {},
+      provideInlineCompletions: () => ({ items: [] }),
+      disposeInlineCompletions: () => {},
+    };
+    const registration = api.languages
+      .registerInlineCompletionsProvider('plaintext', provider);
+    const accepted = typeof registration.dispose;
+    registration.dispose();
+    return {
+      commentOrTreeKeys: keys(api.languages)
+        .filter((k) => /comment|tree|syntax/i.test(k)),
+      editorCommentKeys: keys(api.editor)
+        .filter((k) => /comment/i.test(k)),
+      dragSurface: ['onMouseDrag', 'onMouseDrop', 'onMouseDropCanceled']
+        .map((name) => typeof ed[name]),
+      outsideEditorType: api.editor.MouseTargetType.OUTSIDE_EDITOR,
+      inlineProviderAccepted: accepted,
+      providerFieldsKept: [provider.modelInfo.currentModelId,
+        provider.providerOptions[0].currentValueId],
+    };
+  });
+
   // -- Layout info, minimap, banner, glyph lanes, widget targets ------
   await recordAsync('layoutBannerGlyphMouse', async () => {
     const host2 = document.createElement('div');
