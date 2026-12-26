@@ -72,7 +72,11 @@ impl<'p> Checker<'p> {
         }
         let return_type = self.get_return_type_of_signature(signature);
         if self.flags(return_type) & tf::ES_SYMBOL_LIKE != 0 && self.is_symbol_or_symbol_for_call(node) {
-            self.unported("unique symbols from Symbol()");
+            let mut parent = self.parent(node);
+            while self.kind(parent) == k::PARENTHESIZED_EXPRESSION {
+                parent = self.parent(parent);
+            }
+            return self.get_es_symbol_like_type_for_node(parent);
         }
         let parent = self.parent(node);
         if self.kind(node) == k::CALL_EXPRESSION
@@ -88,6 +92,30 @@ impl<'p> Checker<'p> {
             }
         }
         return_type
+    }
+
+    pub(crate) fn is_symbol_or_symbol_for_call(&mut self, node: Node) -> bool {
+        if self.kind(node) != k::CALL_EXPRESSION {
+            return false;
+        }
+        let mut left = self.expression(node);
+        if self.kind(left) == k::PROPERTY_ACCESS_EXPRESSION {
+            let name = self.name(left);
+            if self.atoms.get(self.text(name)) == "for".encode_utf16().collect::<Vec<u16>>().as_slice() {
+                left = self.expression(left);
+            }
+        }
+        if self.kind(left) != k::IDENTIFIER
+            || self.atoms.get(self.text(left)) != "Symbol".encode_utf16().collect::<Vec<u16>>().as_slice()
+        {
+            return false;
+        }
+        let constructor = self.get_global_symbol("Symbol", sf::VALUE, false);
+        if constructor == 0 {
+            return false;
+        }
+        let name = self.text(left);
+        constructor == self.resolve_name(left, name, sf::VALUE, None, false, false)
     }
 
     pub(crate) fn get_resolved_signature(&mut self, node: Node) -> SignatureId {

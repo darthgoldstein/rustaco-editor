@@ -124,6 +124,10 @@ impl<'p> Checker<'p> {
         self.is_type_related_to(source, target, Relation::Subtype)
     }
 
+    pub(crate) fn is_type_strict_subtype_related(&mut self, source: TypeId, target: TypeId) -> bool {
+        self.is_type_related_to(source, target, Relation::StrictSubtype)
+    }
+
     pub(crate) fn is_type_strict_subtype_of(&mut self, source: TypeId, target: TypeId) -> bool {
         self.is_type_related_to(source, target, Relation::StrictSubtype)
     }

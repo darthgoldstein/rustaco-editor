@@ -11,6 +11,7 @@ use rustaco_ts_syntax::utilities as u;
 
 use super::data::*;
 use super::Checker;
+use crate::generated::features::SCRIPT_TARGET_FEATURES;
 use crate::diagnostics::MessageChain;
 use crate::generated::flags::{
     check_flags as cf, modifier_flags as mf, object_flags as of, symbol_flags as sf, type_flags as tf,
@@ -69,6 +70,166 @@ impl<'p> Checker<'p> {
 
     fn is_conflicting_private_property(&mut self, property: SymbolId) -> bool {
         self.symbol(property).value_declaration.is_none() && self.get_check_flags(property) & cf::CONTAINS_PRIVATE != 0
+    }
+
+    pub(crate) fn report_nonexistent_property(&mut self, node: Node, containing: TypeId) {
+        if !self.reported_properties.insert((node, containing)) {
+            return;
+        }
+        use rustaco_ts_syntax::diagnostics as d;
+        let name_node_kind = self.kind(node);
+        let name = self.text(node);
+        let mut info: Option<MessageChain> = None;
+        let mut related: Option<Node> = None;
+        let mut related_message = None;
+        let mut related_name = Vec::new();
+        let written = self.declaration_name_to_string(node);
+        if name_node_kind != rustaco_ts_syntax::kind::PRIVATE_IDENTIFIER
+            && self.flags(containing) & tf::UNION != 0
+            && self.flags(containing) & tf::PRIMITIVE == 0
+        {
+            for part in self.types_of(containing) {
+                if self.get_property_of_type(part, name) == 0
+                    && self.get_applicable_index_info_for_name(part, name).is_none()
+                {
+                    let text = self.type_to_string(part);
+                    info = Some(MessageChain::chain(info, d::Property_0_does_not_exist_on_type_1, &[&written, &text]));
+                    break;
+                }
+            }
+        }
+        let symbol = self.ty(containing).symbol;
+        let static_member = symbol != 0 && {
+            let t = self.get_type_of_symbol(symbol);
+            let property = self.get_property_of_type(t, name);
+            property != 0 && {
+                let value = self.symbol(property).value_declaration;
+                value.is_some() && rustaco_ts_syntax::utilities::is_static(self.tree(value), value.id)
+            }
+        };
+        if static_member {
+            let type_name = self.type_to_string(containing);
+            let mut full = type_name.clone();
+            full.push(u16::from(b'.'));
+            full.extend_from_slice(&written);
+            info = Some(MessageChain::chain(
+                info,
+                d::Property_0_does_not_exist_on_type_1_Did_you_mean_to_access_the_static_member_2_instead,
+                &[&written, &type_name, &full],
+            ));
+        } else {
+            let promised = self.get_promised_type_of_promise(containing, Node::NONE);
+            if promised.is_some_and(|p| self.get_property_of_type(p, name) != 0) {
+                let text = self.type_to_string(containing);
+                info = Some(MessageChain::chain(info, d::Property_0_does_not_exist_on_type_1, &[&written, &text]));
+                related = Some(node);
+                related_message = Some(d::Did_you_forget_to_use_await);
+            } else {
+                let container = self.type_to_string(containing);
+                if let Some(lib) = self.suggested_lib_for_property(&written, containing) {
+                    info = Some(MessageChain::chain(
+                        info,
+                        d::Property_0_does_not_exist_on_type_1_Do_you_need_to_change_your_target_library_Try_changing_the_lib_compiler_option_to_2_or_later,
+                        &[&written, &container, &lib.encode_utf16().collect::<Vec<u16>>()],
+                    ));
+                } else {
+                    let suggestion = self.suggested_property(node, containing);
+                    if suggestion != 0 {
+                        let suggested = self.atoms.get(self.symbol(suggestion).name).to_vec();
+                        info = Some(MessageChain::chain(
+                            info,
+                            d::Property_0_does_not_exist_on_type_1_Did_you_mean_2,
+                            &[&written, &container, &suggested],
+                        ));
+                        let value = self.symbol(suggestion).value_declaration;
+                        if value.is_some() {
+                            related = Some(value);
+                            related_message = Some(d::_0_is_declared_here);
+                            related_name = suggested;
+                        }
+                    } else {
+                        let message = if self.seems_to_be_empty_dom_element(containing) {
+                            d::Property_0_does_not_exist_on_type_1_Try_changing_the_lib_compiler_option_to_include_dom
+                        } else {
+                            d::Property_0_does_not_exist_on_type_1
+                        };
+                        let elaborated = self.elaborate_never_intersection(info, containing);
+                        info = Some(MessageChain::chain(elaborated, message, &[&written, &container]));
+                    }
+                }
+            }
+        }
+        let chain = info.expect("a message");
+        let mut diagnostic = self.diagnostic_for_node_from_chain(node, chain);
+        if let (Some(at), Some(message)) = (related, related_message) {
+            let args: Vec<&[u16]> = if related_name.is_empty() { Vec::new() } else { vec![&related_name] };
+            let related = self.diagnostic_for_node(at, message, &args);
+            diagnostic.related.push(related);
+        }
+        self.add_diagnostic(diagnostic);
+    }
+
+    fn suggested_lib_for_property(&mut self, property: &[u16], containing: TypeId) -> Option<&'static str> {
+        let apparent = self.get_apparent_type(containing);
+        let container = self.ty(apparent).symbol;
+        if container == 0 {
+            return None;
+        }
+        let name = String::from_utf16_lossy(self.atoms.get(self.symbol(container).name));
+        let property = String::from_utf16_lossy(property);
+        let (_, libs) = SCRIPT_TARGET_FEATURES.iter().find(|(n, _)| *n == name)?;
+        libs.iter().find(|(_, features)| features.contains(&property.as_str())).map(|&(lib, _)| lib)
+    }
+
+    fn suggested_property(&mut self, node: Node, containing: TypeId) -> SymbolId {
+        let mut properties = self.get_properties_of_type(containing).to_vec();
+        let parent = self.parent(node);
+        if self.kind(parent) == rustaco_ts_syntax::kind::PROPERTY_ACCESS_EXPRESSION {
+            let expression = self.expression(parent);
+            let is_super = self.kind(expression) == rustaco_ts_syntax::kind::SUPER_KEYWORD;
+            let any = self.flags(containing) & tf::ANY != 0;
+            properties.retain(|&property| {
+                if any {
+                    return true;
+                }
+                let value = self.symbol(property).value_declaration;
+                if value.is_some() && self.is_private_identifier_class_element_declaration(value) {
+                    let class = rustaco_ts_syntax::utilities::containing_class(self.tree(value), value.id);
+                    let class = self.at(value, class);
+                    return self.is_node_within_class(parent, class);
+                }
+                self.check_property_accessibility_at_location(parent, is_super, false, containing, property, Node::NONE)
+            });
+        }
+        let name = self.text(node);
+        let text = self.atoms.get(name).to_vec();
+        self.get_spelling_suggestion_for_name(&text, &properties, sf::VALUE)
+    }
+
+    fn seems_to_be_empty_dom_element(&mut self, containing: TypeId) -> bool {
+        let without_dom = self
+            .program
+            .options
+            .lib
+            .as_ref()
+            .is_some_and(|lib| !lib.iter().any(|l| l == "lib.dom.d.ts"));
+        if !without_dom {
+            return false;
+        }
+        let parts = if self.flags(containing) & tf::UNION != 0 { self.types_of(containing) } else { vec![containing] };
+        parts.into_iter().all(|t| {
+            let symbol = self.ty(t).symbol;
+            symbol != 0 && {
+                let name = String::from_utf16_lossy(self.atoms.get(self.symbol(symbol).name));
+                name == "EventTarget"
+                    || name == "Node"
+                    || name.ends_with("Element")
+                        && (name == "Element"
+                            || name.strip_prefix("HTML").is_some_and(|rest| {
+                                rest.strip_suffix("Element").is_some_and(|m| m.chars().all(|c| c.is_ascii_alphabetic()))
+                            }))
+            }
+        }) && self.is_empty_object_type(containing)
     }
 
     pub(crate) fn elaborate_never_intersection(&mut self, info: Option<MessageChain>, t: TypeId) -> Option<MessageChain> {

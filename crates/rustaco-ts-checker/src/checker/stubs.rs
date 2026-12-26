@@ -59,7 +59,6 @@ stubs! {
     resolve_js_doc_member_name(Node);
     check_unused_identifiers(u32);
     check_right_hand_side_of_for_of(Node) -> TypeId;
-    is_type_strict_subtype_related(TypeId, TypeId) -> bool;
     get_global_record_symbol() -> SymbolId;
     is_function_type(TypeId) -> bool;
     check_assertion(Node, u32) -> TypeId;
@@ -89,10 +88,8 @@ stubs! {
     get_type_from_binding_pattern(Node, bool, bool) -> TypeId;
     is_js_doc_optional_parameter(Node) -> bool;
     is_js_doc_optional_property_like_tag(Node) -> bool;
-    is_symbol_or_symbol_for_call(Node) -> bool;
     is_template_literal_context(Node) -> bool;
     is_template_literal_contextual_type(TypeId) -> bool;
-    report_nonexistent_property(Node, TypeId);
     no_infer_base_type(TypeId) -> TypeId;
     has_contextual_type_with_no_generic_types(Node, u32) -> bool;
     get_symbol_has_instance_method_of_object_type(TypeId) -> Option<TypeId>;

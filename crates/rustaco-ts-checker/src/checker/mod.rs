@@ -46,7 +46,7 @@ mod union_members;
 mod widening;
 mod types;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rustaco_ts_syntax::ast::{Atom, Atoms};
 use rustaco_ts_syntax::diagnostic::Message;
@@ -144,6 +144,7 @@ pub struct Checker<'p> {
     pub(crate) intersection_types: HashMap<String, TypeId>,
     pub(crate) subtype_reductions: HashMap<String, Vec<TypeId>>,
     pub(crate) promised_types: HashMap<TypeId, TypeId>,
+    pub(crate) reported_properties: HashSet<(Node, TypeId)>,
     pub(crate) awaited_types: HashMap<TypeId, TypeId>,
     pub(crate) awaited_type_stack: Vec<TypeId>,
     pub(crate) inference_contexts: Vec<inference::InferenceContext>,
@@ -271,6 +272,7 @@ impl<'p> Checker<'p> {
             intersection_types: HashMap::new(),
             subtype_reductions: HashMap::new(),
             promised_types: HashMap::new(),
+            reported_properties: Default::default(),
             awaited_types: HashMap::new(),
             awaited_type_stack: Vec::new(),
             // Context 0 stands for none.

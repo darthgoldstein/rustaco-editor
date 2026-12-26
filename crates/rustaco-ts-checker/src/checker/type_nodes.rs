@@ -82,7 +82,15 @@ impl<'p> Checker<'p> {
             k::INFER_TYPE => self.get_type_from_infer_type_node(node),
             k::TEMPLATE_LITERAL_TYPE => self.get_type_from_template_type_node(node),
             k::IMPORT_TYPE => self.unported("import type"),
-            _ => self.unported("type node of a name"),
+            k::IDENTIFIER | k::QUALIFIED_NAME | k::PROPERTY_ACCESS_EXPRESSION => {
+                let symbol = self.resolve_entity_name(node, sf::TYPE, true, false, Node::NONE);
+                if symbol != 0 {
+                    self.get_declared_type_of_symbol(symbol)
+                } else {
+                    self.intrinsics.error
+                }
+            }
+            _ => self.intrinsics.error,
         }
     }
 

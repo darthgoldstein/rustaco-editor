@@ -579,7 +579,41 @@ impl<'p> Checker<'p> {
         if let Some(t) = self.links(symbol).type_ {
             return t;
         }
-        self.unported("getTypeOfAlias")
+        if !self.push_type_resolution(Target::Symbol(symbol), Resolving::Type) {
+            return self.intrinsics.error;
+        }
+        let target = self.resolve_alias(symbol);
+        let alias = self.get_declaration_of_alias_symbol(symbol);
+        let export = if alias.is_some() { self.get_target_of_alias_declaration(alias, true) } else { 0 };
+        let mut declared = None;
+        if export != 0 {
+            for declaration in self.symbol(export).declarations.clone() {
+                if self.kind(declaration) == k::EXPORT_ASSIGNMENT {
+                    declared = self.try_get_type_from_effective_type_node(declaration);
+                    if declared.is_some() {
+                        break;
+                    }
+                }
+            }
+        }
+        if self.links(symbol).type_.is_none() {
+            let t = match declared {
+                Some(t) => t,
+                None if self.get_symbol_flags(target) & sf::VALUE != 0 => self.get_type_of_symbol(target),
+                None => self.intrinsics.error,
+            };
+            if self.links(symbol).type_.is_none() {
+                self.links_mut(symbol).type_ = Some(t);
+            }
+        }
+        if !self.pop_type_resolution() {
+            self.report_circularity_error(if export != 0 { export } else { symbol });
+            if self.links(symbol).type_.is_none() {
+                let error = self.intrinsics.error;
+                self.links_mut(symbol).type_ = Some(error);
+            }
+        }
+        self.links(symbol).type_.expect("the type of the alias")
     }
 
     fn get_type_of_instantiated_symbol(&mut self, symbol: SymbolId) -> TypeId {
