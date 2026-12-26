@@ -15,43 +15,43 @@
    "path": "global.MonacoEnvironment",
    "kind": "const",
    "owner": 9,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "Thenable",
    "kind": "type",
    "owner": 9,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "Environment",
    "kind": "interface",
    "owner": 9,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "ITrustedTypePolicyOptions",
    "kind": "interface",
    "owner": 9,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "ITrustedTypePolicy",
    "kind": "interface",
    "owner": 9,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "IDisposable",
    "kind": "interface",
    "owner": 9,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "IEvent",
    "kind": "interface",
    "owner": 9,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "Emitter",
@@ -85,7 +85,7 @@
    "path": "CancellationToken",
    "kind": "interface",
    "owner": 9,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "Uri",
@@ -98,7 +98,7 @@
    "path": "UriComponents",
    "kind": "interface",
    "owner": 9,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "KeyCode",
@@ -118,7 +118,7 @@
    "path": "IMarkdownString",
    "kind": "interface",
    "owner": 9,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "MarkdownStringTrustedOptions",
@@ -130,25 +130,25 @@
    "path": "IKeyboardEvent",
    "kind": "interface",
    "owner": 9,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "IMouseEvent",
    "kind": "interface",
    "owner": 9,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "IScrollEvent",
    "kind": "interface",
    "owner": 9,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "IPosition",
    "kind": "interface",
    "owner": 9,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "Position",
@@ -161,7 +161,7 @@
    "path": "IRange",
    "kind": "interface",
    "owner": 9,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "Range",
@@ -174,7 +174,7 @@
    "path": "ISelection",
    "kind": "interface",
    "owner": 9,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "Selection",
@@ -201,7 +201,7 @@
    "path": "editor",
    "kind": "namespace",
    "owner": 9,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.create",
@@ -249,7 +249,7 @@
    "path": "editor.ICommandDescriptor",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.addCommand",
@@ -267,7 +267,7 @@
    "path": "editor.IKeybindingRule",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.addKeybindingRule",
@@ -393,7 +393,7 @@
    "path": "editor.remeasureFonts",
    "kind": "function",
    "owner": 5,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.registerCommand",
@@ -417,7 +417,7 @@
    "path": "editor.ICodeEditorOpener",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.registerEditorOpener",
@@ -429,7 +429,7 @@
    "path": "editor.BuiltinTheme",
    "kind": "type",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IStandaloneThemeData",
@@ -459,25 +459,25 @@
    "path": "editor.IInternalWebWorkerOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IActionDescriptor",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IGlobalEditorOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IStandaloneEditorConstructionOptions",
    "kind": "interface",
    "owner": 5,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IStandaloneDiffEditorConstructionOptions",
@@ -489,7 +489,7 @@
    "path": "editor.IStandaloneCodeEditor",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IStandaloneDiffEditor",
@@ -501,37 +501,40 @@
    "path": "editor.ICommandHandler",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.ILocalizedString",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported",
+   "note": "built-in action metadata descriptions are localized-string objects where Monaco registers them (api-full actionMetadata case)"
   },
   {
    "path": "editor.ICommandMetadata",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported",
+   "note": "built-in actions carry Monaco's registered metadata: description (string or ILocalizedString) and argument schemas (api-full actionMetadata case)"
   },
   {
    "path": "editor.IContextKey",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.ContextKeyValue",
    "kind": "type",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IEditorOverrideServices",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported",
+   "note": "first create fixes the overrides; dialogService/notificationService honoured, later overrides ignored, unknown ids accepted (services override page)"
   },
   {
    "path": "editor.IMarker",
@@ -551,19 +554,19 @@
    "path": "editor.IRelatedInformation",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IColorizerOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IColorizerElementOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.ScrollbarVisibility",
@@ -575,13 +578,14 @@
    "path": "editor.ThemeColor",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.ThemeIcon",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "not ported",
+   "note": "accepted as an inline-completion warning/command icon, but Monaco standalone itself does not render its id/color (oracle probe: warning message and command title render, no codicon for the supplied icon); Rustaco matches that accepted-and-unrendered behaviour, so there is no rendering surface to port"
   },
   {
    "path": "editor.ISingleEditOperation",
@@ -594,7 +598,7 @@
    "path": "editor.IWordAtPosition",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.OverviewRulerLane",
@@ -612,7 +616,8 @@
    "path": "editor.IGlyphMarginLanesModel",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported",
+   "note": "lane model over margin decorations and glyph widgets: required lane count in layout info, lanes per line for widget/decoration placement and mouse-target lane (api-full layoutBannerGlyphMouse case)"
   },
   {
    "path": "editor.MinimapPosition",
@@ -630,7 +635,7 @@
    "path": "editor.IDecorationOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IModelDecorationGlyphMarginOptions",
@@ -670,7 +675,7 @@
    "path": "editor.InjectedTextOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.InjectedTextCursorStops",
@@ -730,7 +735,7 @@
    "path": "editor.ICursorStateComputer",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.TextModelResolvedOptions",
@@ -742,7 +747,7 @@
    "path": "editor.BracketPairColorizationOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.ITextModelUpdateOptions",
@@ -768,7 +773,7 @@
    "path": "editor.ITextSnapshot",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.ITextModel",
@@ -787,43 +792,43 @@
    "path": "editor.IChange",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.ICharChange",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.ILineChange",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IDimension",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IEditOperationBuilder",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.ICursorStateComputerData",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.ICommand",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IDiffEditorModel",
@@ -835,7 +840,7 @@
    "path": "editor.IDiffEditorViewModel",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IModelChangedEvent",
@@ -848,43 +853,43 @@
    "path": "editor.IContentSizeChangedEvent",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.INewScrollPosition",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IEditorAction",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IEditorModel",
    "kind": "type",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.ICursorState",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IViewState",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.ICodeEditorViewState",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IDiffEditorViewState",
@@ -896,7 +901,7 @@
    "path": "editor.IEditorViewState",
    "kind": "type",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.ScrollType",
@@ -908,19 +913,19 @@
    "path": "editor.IEditor",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IEditorDecorationsCollection",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IEditorContribution",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.EditorType",
@@ -939,7 +944,7 @@
    "path": "editor.IModelLanguageConfigurationChangedEvent",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IModelContentChangedEvent",
@@ -952,7 +957,7 @@
    "path": "editor.ISerializedModelContentChangedEvent",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IModelDecorationsChangedEvent",
@@ -985,13 +990,13 @@
    "path": "editor.ICursorPositionChangedEvent",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.ICursorSelectionChangedEvent",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.AccessibilitySupport",
@@ -1003,19 +1008,19 @@
    "path": "editor.EditorAutoClosingStrategy",
    "kind": "type",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.EditorAutoSurroundStrategy",
    "kind": "type",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.EditorAutoClosingEditStrategy",
    "kind": "type",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.EditorAutoIndentStrategy",
@@ -1027,7 +1032,7 @@
    "path": "editor.IEditorOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.DiffEditorViewMode",
@@ -1057,13 +1062,13 @@
    "path": "editor.IComputedEditorOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IEditorOption",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.ApplyUpdateResult",
@@ -1093,7 +1098,7 @@
    "path": "editor.IEditorFindOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.GoToLocationValues",
@@ -1117,13 +1122,13 @@
    "path": "editor.IEditorMarkdownImagesOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.OverviewRulerPosition",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.RenderMinimap",
@@ -1135,13 +1140,13 @@
    "path": "editor.EditorLayoutInfo",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.EditorMinimapLayoutInfo",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.ShowLightbulbIconMode",
@@ -1171,13 +1176,13 @@
    "path": "editor.IEditorMinimapOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IEditorPaddingOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IEditorParameterHintOptions",
@@ -1189,25 +1194,25 @@
    "path": "editor.QuickSuggestionsValue",
    "kind": "type",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IQuickSuggestionsOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.InternalQuickSuggestionsOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.LineNumbersType",
    "kind": "type",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.RenderLineNumbersType",
@@ -1219,31 +1224,31 @@
    "path": "editor.InternalEditorRenderLineNumbersOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IRulerOption",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IEditorScrollbarOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.InternalEditorScrollbarOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.InUntrustedWorkspace",
    "kind": "type",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IUnicodeHighlightOptions",
@@ -1261,25 +1266,26 @@
    "path": "editor.RequiredRecursive",
    "kind": "type",
    "owner": 6,
-   "status": "not ported"
+   "status": "not ported",
+   "note": "pure mapped type with no runtime shape or acceptance site"
   },
   {
    "path": "editor.IBracketPairColorizationOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IGuidesOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.ISuggestOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.ISmartSelectOptions",
@@ -1297,19 +1303,19 @@
    "path": "editor.EditorWrappingInfo",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IDropIntoEditorOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IPasteAsOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.EditorOption",
@@ -1327,37 +1333,40 @@
    "path": "editor.EditorOptionsType",
    "kind": "type",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.FindEditorOptionsKeyById",
    "kind": "type",
    "owner": 6,
-   "status": "not ported"
+   "status": "not ported",
+   "note": "pure conditional type over EditorOptions; no runtime shape"
   },
   {
    "path": "editor.ComputedEditorOptionValue",
    "kind": "type",
    "owner": 6,
-   "status": "not ported"
+   "status": "not ported",
+   "note": "pure conditional type; no runtime shape"
   },
   {
    "path": "editor.FindComputedEditorOptionValueById",
    "kind": "type",
    "owner": 6,
-   "status": "not ported"
+   "status": "not ported",
+   "note": "pure conditional type; no runtime shape"
   },
   {
    "path": "editor.MouseMiddleClickAction",
    "kind": "type",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IEditorConstructionOptions",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IViewZone",
@@ -1381,19 +1390,19 @@
    "path": "editor.IContentWidgetPosition",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IContentWidget",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IContentWidgetRenderedCoordinate",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.OverlayWidgetPositionPreference",
@@ -1405,31 +1414,31 @@
    "path": "editor.IOverlayWidgetPositionCoordinates",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IOverlayWidgetPosition",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IOverlayWidget",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IGlyphMarginWidget",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IGlyphMarginWidgetPosition",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.MouseTargetType",
@@ -1441,31 +1450,33 @@
    "path": "editor.IBaseMouseTarget",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IMouseTargetUnknown",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported",
+   "note": "produced for a foreign element inside the editor, as Monaco's hit test falls through (api-full layoutBannerGlyphMouse case)"
   },
   {
    "path": "editor.IMouseTargetTextarea",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "not ported",
+   "note": "not produced: the textarea is 1x1 and covered by the view; Monaco's hit test resolves it to the last textarea position as a content-text target, and only answers TEXTAREA before any render"
   },
   {
    "path": "editor.IMouseTargetMarginData",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IMouseTargetMargin",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IMouseTargetViewZoneData",
@@ -1483,79 +1494,83 @@
    "path": "editor.IMouseTargetContentTextData",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IMouseTargetContentText",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IMouseTargetContentEmptyData",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IMouseTargetContentEmpty",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IMouseTargetContentWidget",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported",
+   "note": "produced over content widgets with the widget id as detail (api-full layoutBannerGlyphMouse case)"
   },
   {
    "path": "editor.IMouseTargetOverlayWidget",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported",
+   "note": "produced over overlay widgets with the widget id as detail (api-full layoutBannerGlyphMouse case)"
   },
   {
    "path": "editor.IMouseTargetScrollbar",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IMouseTargetOverviewRuler",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "not ported",
+   "note": "not produced: points over the overview ruler/minimap/scrollbar answer SCROLLBAR in Monaco standalone (oracle probe), which Rustaco now matches; no standalone geometry produces OVERVIEW_RULER"
   },
   {
    "path": "editor.IMouseTargetOutsideEditor",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "not ported",
+   "note": "not produced by getTargetAtClientPoint (null outside, matching Monaco); Monaco creates it only for drag-selection mouse events outside the editor"
   },
   {
    "path": "editor.IMouseTarget",
    "kind": "type",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IEditorMouseEvent",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IPartialEditorMouseEvent",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IPasteEvent",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IDiffEditorConstructionOptions",
@@ -1567,7 +1582,7 @@
    "path": "editor.ICodeEditor",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IDiffEditor",
@@ -1579,25 +1594,25 @@
    "path": "editor.FontInfo",
    "kind": "class",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.BareFontInfo",
    "kind": "class",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.EditorZoom",
    "kind": "const",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IEditorZoom",
    "kind": "interface",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "editor.IReadOnlyModel",
@@ -1609,13 +1624,13 @@
    "path": "editor.IModel",
    "kind": "type",
    "owner": 6,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages",
    "kind": "namespace",
    "owner": 9,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "languages.EditDeltaInfo",
@@ -1999,13 +2014,15 @@
    "path": "languages.SyntaxNode",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "not ported",
+   "note": "types-only: standalone tree-sitter service supports no languages and throws for the parser class; no SyntaxNode is produced or accepted (unchanged by milestone 9 slices 1-3)"
   },
   {
    "path": "languages.QueryCapture",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "not ported",
+   "note": "types-only: see SyntaxNode; no query captures standalone"
   },
   {
    "path": "languages.IState",
@@ -2143,25 +2160,29 @@
    "path": "languages.IInlineCompletionModelInfo",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "not ported",
+   "note": "provider field accepted but nothing standalone consumes it outside the unported inline-edit gutter menu (unchanged by milestone 9 slices 1-3)"
   },
   {
    "path": "languages.IInlineCompletionModel",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "not ported",
+   "note": "see IInlineCompletionModelInfo"
   },
   {
    "path": "languages.IInlineCompletionProviderOption",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "not ported",
+   "note": "see IInlineCompletionModelInfo"
   },
   {
    "path": "languages.IInlineCompletionProviderOptionValue",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "not ported",
+   "note": "see IInlineCompletionModelInfo"
   },
   {
    "path": "languages.SelectedSuggestionInfo",
@@ -2197,7 +2218,8 @@
    "path": "languages.IconPath",
    "kind": "type",
    "owner": 7,
-   "status": "not ported"
+   "status": "not ported",
+   "note": "alias of editor.ThemeIcon; see its note"
   },
   {
    "path": "languages.InlineCompletions",
@@ -2323,7 +2345,8 @@
    "path": "languages.MultiDocumentHighlight",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "not ported",
+   "note": "the document-highlight provider returns a map standalone; this shape is neither produced nor accepted"
   },
   {
    "path": "languages.DocumentHighlightProvider",
@@ -2623,25 +2646,29 @@
    "path": "languages.CommentThreadRevealOptions",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "not ported",
+   "note": "no comments contribution or createCommentThread surface standalone (unchanged by milestone 9 slices 1-3)"
   },
   {
    "path": "languages.CommentAuthorInformation",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "not ported",
+   "note": "no comments contribution standalone"
   },
   {
    "path": "languages.PendingCommentThread",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "not ported",
+   "note": "no comments contribution standalone"
   },
   {
    "path": "languages.PendingComment",
    "kind": "interface",
    "owner": 7,
-   "status": "not ported"
+   "status": "not ported",
+   "note": "no comments contribution standalone"
   },
   {
    "path": "languages.CodeLens",
@@ -2791,7 +2818,7 @@
    "path": "worker",
    "kind": "namespace",
    "owner": 9,
-   "status": "not ported"
+   "status": "ported"
   },
   {
    "path": "worker.IMirrorTextModel",

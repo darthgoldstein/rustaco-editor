@@ -76,6 +76,8 @@
     "editor/contrib/floatingMenu/browser/floatingMenu.css",
     "editor/contrib/middleScroll/browser/middleScroll.css",
     "editor/contrib/inlineProgress/browser/inlineProgressWidget.css",
+    "base/browser/ui/button/button.css",
+    "editor/contrib/dropOrPasteInto/browser/postEditWidget.css",
     "editor/browser/widget/diffEditor/style.css",
     "editor/browser/widget/diffEditor/components/accessibleDiffViewer.css",
     "editor/browser/widget/multiDiffEditor/style.css",

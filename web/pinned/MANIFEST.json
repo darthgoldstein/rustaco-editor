@@ -1,8 +1,8 @@
 {
   "version": "0.58.0",
   "source": "node_modules/monaco-editor/esm/vs (pinned monaco-editor package)",
-  "fileCount": 244,
-  "totalBytes": 16489152,
+  "fileCount": 257,
+  "totalBytes": 19114503,
   "split": {
     "vs/languages/features/typescript/lib/typescriptServices.js": {
       "bytes": 9075748,
@@ -610,6 +610,58 @@
     "vs/languages/features/typescript/tsWorker.js": {
       "bytes": 11003,
       "sha256": "a119d7fdbeecb9b3033741ac48ef370a9ca4b82f3645c6b030d693e587c26c63"
+    },
+    "vs/nls/lang/cs.js": {
+      "bytes": 173789,
+      "sha256": "cc785ee7cb18f7ba97b3a61c1958003f2c939377f96e674e3f9e3c7394f086a8"
+    },
+    "vs/nls/lang/de.js": {
+      "bytes": 141898,
+      "sha256": "07ec9ebbea3da38931c535bb5748d739deae9e1b378dce58f1c961964341e181"
+    },
+    "vs/nls/lang/es.js": {
+      "bytes": 143260,
+      "sha256": "b6e254c8bbf4971a031753090cebfa92e6bda94e3889018d9a87634438a34524"
+    },
+    "vs/nls/lang/fr.js": {
+      "bytes": 161770,
+      "sha256": "3d0873c38347fa3a4a45326e8a2ed0baea4c41c8f6e17b041910ebad6aa3fb40"
+    },
+    "vs/nls/lang/it.js": {
+      "bytes": 140553,
+      "sha256": "1330d66e50872befbf0d6caa85a83e272ddc49379880fb6f006d5a3d21100b08"
+    },
+    "vs/nls/lang/ja.js": {
+      "bytes": 295408,
+      "sha256": "f7db562f4006e3adf2f049c4c34c83fe69380268cbced2bd5881406b50d109a8"
+    },
+    "vs/nls/lang/ko.js": {
+      "bytes": 239978,
+      "sha256": "5e12295f8a68221ca95568c71e3f20007f3888ef1caa4c5baa14a340dbc393f2"
+    },
+    "vs/nls/lang/pl.js": {
+      "bytes": 155263,
+      "sha256": "3e9ac49260d20edb21cc2cfb4b46ebe70268273cb271b40e75b96bd1bfba882c"
+    },
+    "vs/nls/lang/pt-br.js": {
+      "bytes": 11270,
+      "sha256": "cb8f6c6485c92a855a19b3ab30732509ed02700881410bb3e62272256f744960"
+    },
+    "vs/nls/lang/ru.js": {
+      "bytes": 618729,
+      "sha256": "53547de80b8b81145b59e8b6c89e9926470a62acf84c8416ddf307bb31a62427"
+    },
+    "vs/nls/lang/tr.js": {
+      "bytes": 178373,
+      "sha256": "9e4e04c1b47b061d1f01217a0e19d6b36d060a820bb9ce7cc64e6848623aa28d"
+    },
+    "vs/nls/lang/zh-cn.js": {
+      "bytes": 180328,
+      "sha256": "9b28a77db6ed05ba93d3460daceb6faa8ef7521453b2b8236c610b1b5590c1a1"
+    },
+    "vs/nls/lang/zh-tw.js": {
+      "bytes": 184732,
+      "sha256": "42aa186b8589d48bb63465deb65012f4bb65af244ccaaec0fcf906d4ba8f093b"
     },
     "vs/nls.js": {
       "bytes": 2740,

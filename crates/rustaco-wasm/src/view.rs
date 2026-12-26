@@ -120,6 +120,7 @@ pub(crate) fn inject_lazy_codicons() {
 /// Font measurement result (Monaco `FontInfo` subset).
 #[derive(Clone, Copy, Default)]
 struct FontMetrics {
+    font_size: f64,
     char_width: f64,
     digit_width: f64,
     space_width: f64,
@@ -153,6 +154,7 @@ fn measure_font(font_family: &str, font_size: f64, letter_spacing: f64) -> FontM
     let space_width = width_of("          ") / 10.0;
     let _ = body.remove_child(&probe);
     FontMetrics {
+        font_size,
         char_width,
         digit_width,
         space_width,
@@ -172,9 +174,14 @@ struct RenderLine {
     margin_classes: Vec<String>,
     /// Inline decoration spans: [startOffset, endOffset, className]
     inline: Vec<(u32, u32, String)>,
-    /// Overlay decoration boxes: [startOffset, endOffset, className]
-    overlays: Vec<(u32, u32, String, u32)>,
+    /// Overlay decoration boxes:
+    /// [startOffset, endOffset, className, whole, zIndex]
+    overlays: Vec<(u32, u32, String, u32, i32)>,
     current: bool,
+    /// A cursor on this line has an empty selection (the exact
+    /// current-line highlight applies).
+    #[serde(default)]
+    current_exact: bool,
     /// The cursor's own line (active line number), which differs
     /// from `current` when the cursor line is hidden: the highlight
     /// renders on the nearest visible line, the number does not.
@@ -184,7 +191,8 @@ struct RenderLine {
     #[serde(default)]
     final_newline: u32,
     continuation: bool,
-    glyph_classes: Vec<String>,
+    /// [className, laneIndex] per glyph-margin decoration.
+    glyph_classes: Vec<(String, u32)>,
     lines_decorations_classes: Vec<String>,
     lines_decorations_tooltip: String,
     indent: u32,
@@ -266,6 +274,9 @@ struct MinimapDecoration {
 struct OverviewDecoration {
     start_line: u32,
     end_line: u32,
+    /// Content-coordinate top/bottom of the range.
+    top: f64,
+    bottom: f64,
     color: String,
     position: u32,
 }
@@ -283,6 +294,43 @@ struct MinimapData {
     slider_active: String,
     section_header: String,
     overview_border: String,
+    overview_background: String,
+}
+
+/// The shell's layout info (`EditorLayoutInfoComputer`), which the
+/// view places the margin, content and minimap by.
+#[derive(Deserialize, Default, Clone)]
+#[serde(rename_all = "camelCase", default)]
+struct LayoutData {
+    width: f64,
+    height: f64,
+    glyph_margin_left: f64,
+    glyph_margin_width: f64,
+    line_numbers_left: f64,
+    line_numbers_width: f64,
+    decorations_left: f64,
+    decorations_width: f64,
+    content_left: f64,
+    content_width: f64,
+    minimap: MinimapLayoutData,
+    vertical_scrollbar_width: f64,
+    horizontal_scrollbar_height: f64,
+    overview_ruler: OverviewRulerData,
+}
+
+#[derive(Deserialize, Default, Clone)]
+#[serde(rename_all = "camelCase", default)]
+struct MinimapLayoutData {
+    minimap_left: f64,
+    minimap_width: f64,
+}
+
+#[derive(Deserialize, Default, Clone)]
+#[serde(rename_all = "camelCase", default)]
+struct OverviewRulerData {
+    top: f64,
+    width: f64,
+    height: f64,
 }
 
 #[derive(Deserialize, Default)]
@@ -311,8 +359,14 @@ struct RenderData {
     visible_first: u32,
     visible_last: u32,
     render_whitespace: String,
+    render_line_highlight: String,
+    render_line_highlight_only_when_focus: bool,
+    overview_cursor_top: f64,
+    overview_cursor_tops: Vec<f64>,
+    overview_cursor_color: String,
     cursor_style: String,
     cursor_blinking: String,
+    active_indent_level: i32,
     theme_base: String,
     background: String,
     foreground: String,
@@ -326,6 +380,8 @@ struct RenderData {
     sticky: Option<StickyData>,
     context_menu: bool,
     glyph_lanes: u32,
+    layout: Option<LayoutData>,
+    banner_height: f64,
     folding: bool,
     /// View-zone height above the rendered window, in pixels.
     zone_before: f64,
@@ -335,8 +391,10 @@ struct Inner {
     root: HtmlElement,
     overflow_guard: HtmlElement,
     margin: HtmlElement,
+    glyph_margin: HtmlElement,
     margin_zones: HtmlElement,
     margin_overlays: HtmlElement,
+    glyph_widgets: HtmlElement,
     lines_content: HtmlElement,
     view_zones: HtmlElement,
     view_overlays: HtmlElement,
@@ -348,6 +406,7 @@ struct Inner {
     minimap_slider: HtmlElement,
     minimap_shadow: HtmlElement,
     overview_ruler: web_sys::HtmlCanvasElement,
+    scroll_decoration: HtmlElement,
     sticky: HtmlElement,
     middle_dot: Option<HtmlElement>,
     floating_menu: Option<HtmlElement>,
@@ -376,6 +435,7 @@ struct Inner {
     injected_els: Vec<(HtmlElement, String, u32)>,
     overflowing_content_widgets: HtmlElement,
     glyph_width: f64,
+    glyph_left: f64,
     line_numbers_width: f64,
     vslider: HtmlElement,
     hslider: HtmlElement,
@@ -394,6 +454,17 @@ struct Inner {
     closures: Vec<(web_sys::EventTarget, String, Closure<dyn FnMut(Event)>)>,
     resize_observer: Option<web_sys::ResizeObserver>,
     resize_closure: Option<Closure<dyn FnMut(Array)>>,
+    /// Cursor blink phase (Monaco toggles cursor visibility every
+    /// 500ms while focused with `cursorBlinking: 'blink'`).
+    blink_visible: Rc<Cell<bool>>,
+    blink_timer: Option<i32>,
+    blink_closure: Option<Closure<dyn FnMut()>>,
+    blink_key: String,
+    /// Scrollbar visibility: Monaco shows the bars on scroll or
+    /// layout, then fades them out.
+    scrollbar_key: String,
+    scrollbar_timer: Option<i32>,
+    scrollbar_closure: Option<Closure<dyn FnMut()>>,
 }
 
 /// Cloned handles handed to event handlers so no RefCell borrow is held
@@ -419,6 +490,16 @@ pub(crate) fn obj(pairs: &[(&str, JsValue)]) -> Object {
     o
 }
 pub(crate) fn s(v: &str) -> JsValue { JsValue::from_str(v) }
+/// A DataTransfer `types` list as a JSON array string for the shell.
+fn types_json(types: &Array) -> String {
+    let items: Vec<String> = types
+        .iter()
+        .filter_map(|v| v.as_string())
+        .map(|v| format!("{:?}", v))
+        .collect();
+    format!("[{}]", items.join(","))
+}
+
 pub(crate) fn n(v: f64) -> JsValue { JsValue::from(v) }
 pub(crate) fn b(v: bool) -> JsValue { JsValue::from(v) }
 
@@ -557,7 +638,7 @@ impl RustacoView {
         input.set_attribute("role", "textbox").unwrap();
         set_style(&input, "position:absolute;top:0;left:0;width:1px;height:1px;opacity:0;padding:0;border:0;resize:none;outline:none;overflow:hidden;z-index:-1;");
 
-        let cover = el("div", "monaco-editor-background textAreaCover line-numbers");
+        let cover = el("div", "monaco-editor-background textAreaCover margin");
         set_style(&cover, "position:absolute;top:0;left:0;width:0;height:0;");
         let overlay_widgets = el("div", "overlayWidgets");
         set_style(&overlay_widgets, "position:absolute;top:0;left:0;width:100%;");
@@ -568,6 +649,9 @@ impl RustacoView {
         overflow_guard.append_child(&scroller).unwrap();
         overflow_guard.append_child(&minimap).unwrap();
         overflow_guard.append_child(&overlay_widgets).unwrap();
+        let scroll_decoration = el("div", "scroll-decoration");
+        set_style(&scroll_decoration, "display:none;");
+        overflow_guard.append_child(&scroll_decoration).unwrap();
         root.append_child(&overflow_guard).unwrap();
         // Content widgets that may overflow the editor (rename,
         // hover) live here in Monaco's view.
@@ -579,8 +663,10 @@ impl RustacoView {
             root,
             overflow_guard,
             margin,
+            glyph_margin,
             margin_zones,
             margin_overlays,
+            glyph_widgets,
             lines_content,
             view_zones,
             view_overlays,
@@ -592,6 +678,7 @@ impl RustacoView {
             minimap_slider,
             minimap_shadow,
             overview_ruler: ruler,
+            scroll_decoration,
             sticky,
             middle_dot: None,
             floating_menu: None,
@@ -611,6 +698,7 @@ impl RustacoView {
             injected_els: Vec::new(),
             overflowing_content_widgets,
             glyph_width: 0.0,
+            glyph_left: 0.0,
             line_numbers_width: 0.0,
             vslider,
             hslider,
@@ -629,6 +717,13 @@ impl RustacoView {
             closures: Vec::new(),
             resize_observer: None,
             resize_closure: None,
+            blink_visible: Rc::new(Cell::new(true)),
+            blink_timer: None,
+            blink_closure: None,
+            blink_key: String::new(),
+            scrollbar_key: String::new(),
+            scrollbar_timer: None,
+            scrollbar_closure: None,
         }));
         let view = RustacoView { inner };
         view.bind_events(&scroller);
@@ -741,7 +836,19 @@ impl RustacoView {
             if let Some(data) = e.clipboard_data() {
                 let text = data.get_data("text/plain").unwrap_or_default();
                 let metadata = data.get_data("vscode-editor-data").unwrap_or_default();
-                i.emit_obj(&obj(&[("type", s("paste")), ("text", s(&text)), ("metadata", s(&metadata))]));
+                let html = data.get_data("text/html").unwrap_or_default();
+                let uri_list = data.get_data("text/uri-list").unwrap_or_default();
+                let copy_metadata = data
+                    .get_data("application/vnd.code.copymetadata")
+                    .unwrap_or_default();
+                let types = types_json(&data.types());
+                i.emit_obj(&obj(&[
+                    ("type", s("paste")), ("text", s(&text)),
+                    ("metadata", s(&metadata)), ("html", s(&html)),
+                    ("uriList", s(&uri_list)),
+                    ("copyMetadata", s(&copy_metadata)),
+                    ("types", s(&types)),
+                ]));
             }
         }));
 
@@ -936,14 +1043,22 @@ impl RustacoView {
             add(&root_target, kind, Box::new(move |i, e| {
                 e.prevent_default();
                 let mut text = String::new();
+                let mut html = String::new();
+                let mut uri_list = String::new();
+                let mut types = String::new();
                 let mut files = 0.0;
                 if let Ok(de) = e.clone().dyn_into::<web_sys::DragEvent>() {
                     if let Some(dt) = de.data_transfer() {
                         text = dt.get_data("text/plain").unwrap_or_default();
+                        html = dt.get_data("text/html").unwrap_or_default();
+                        uri_list = dt.get_data("text/uri-list").unwrap_or_default();
+                        types = types_json(&dt.types());
                         files = prop_f64(&prop(&dt, "files"), "length", 0.0);
                     }
                     i.emit_obj(&obj(&[
-                        ("type", s(name)), ("text", s(&text)), ("files", n(files)),
+                        ("type", s(name)), ("text", s(&text)),
+                        ("html", s(&html)), ("uriList", s(&uri_list)),
+                        ("types", s(&types)), ("files", n(files)),
                         ("x", n(de.client_x() as f64)), ("y", n(de.client_y() as f64)),
                     ]));
                 }
@@ -996,52 +1111,73 @@ impl RustacoView {
         let char_w = if inner.font.char_width > 0.0 { inner.font.char_width } else { data.font_size * 0.6 };
         let digit_w = if inner.font.digit_width > 0.0 { inner.font.digit_width } else { char_w };
 
-        // Layout (core view_model arithmetic, mirrored for DOM placement).
+        // Layout: the shell's layout info places everything; the
+        // fallback mirrors it for renders without one.
         let root_rect = inner.root.get_bounding_client_rect();
         let width = root_rect.width();
-        let height = root_rect.height();
-        let glyph_w = if data.glyph_margin { lh * data.glyph_lanes as f64 } else { 0.0 };
-        let digits = format!("{}", data.line_count.max(1)).len() as f64;
-        let numbers_w = if data.line_numbers == "off" { 0.0 } else { (digits.max(5.0) * digit_w).round() };
-        // Monaco: lineDecorationsWidth default 10, +16 for folding controls.
-        let decorations_w = 10.0 + if data.folding { 16.0 } else { 0.0 };
-        let margin_w = glyph_w + numbers_w + decorations_w;
-        inner.margin_width = margin_w;
+        let layout = data.layout.clone().unwrap_or_default();
+        let height = if layout.height > 0.0 {
+            layout.height
+        } else {
+            (root_rect.height() - data.banner_height).max(0.0)
+        };
+        let glyph_w = layout.glyph_margin_width;
+        let numbers_w = layout.line_numbers_width;
+        let decorations_w = layout.decorations_width;
+        let glyph_left = layout.glyph_margin_left;
+        let content_left = layout.content_left;
+        let margin_w = (content_left - glyph_left).max(0.0);
+        inner.margin_width = content_left;
         inner.glyph_width = glyph_w;
+        inner.glyph_left = glyph_left;
         inner.line_numbers_width = numbers_w;
-        inner.decorations_left = glyph_w + numbers_w;
-        let minimap_w = if data.minimap { 80.0 } else { 0.0 };
-        let content_w = (width - margin_w - minimap_w).max(0.0);
+        inner.decorations_left = layout.decorations_left;
+        let minimap_w = layout.minimap.minimap_width;
+        let content_w = layout.content_width.max(0.0);
+        let _ = digit_w;
 
         for base in ["vs", "vs-dark", "hc-black", "hc-light"] {
             let _ = inner.root.class_list().toggle_with_force(base, base == data.theme_base);
         }
         let _ = inner.root.class_list().toggle_with_force("focused", data.focused);
+        let _ = inner.view_overlays.class_list().toggle_with_force("focused", data.focused);
+        let _ = inner.margin_overlays.class_list().toggle_with_force("focused", data.focused);
+        if data.scroll_top > 0.0 {
+            set_style(&inner.scroll_decoration, &format!("width:{}px;", width));
+        } else {
+            set_style(&inner.scroll_decoration, "display:none;");
+        }
         let font_family = if data.font_family.trim() == "monospace" {
             "monospace, \"Droid Sans Mono\", monospace".to_string()
         } else { data.font_family.clone() };
         set_style(&inner.root, &format!(
-            "position:relative;width:100%;height:100%;font-family:{};font-size:{}px;line-height:{}px;letter-spacing:{}px;tab-size:{};font-feature-settings:\"liga\" 0, \"calt\" 0;background:{};color:{};",
-            font_family, data.font_size, lh, data.letter_spacing, data.tab_size, data.background, data.foreground));
+            "position:relative;width:100%;height:calc(100% - {}px);font-family:{};font-size:{}px;line-height:{}px;letter-spacing:{}px;tab-size:{};font-feature-settings:\"liga\" 0, \"calt\" 0;background:{};color:{};",
+            data.banner_height, font_family, data.font_size, lh, data.letter_spacing, data.tab_size, data.background, data.foreground));
         let _ = inner.input.set_attribute("aria-label", &data.aria_label);
         inner.input.set_read_only(data.read_only && data.dom_read_only);
 
-        set_style(&inner.margin, &format!("position:absolute;top:0;left:0;width:{}px;height:{}px;", margin_w, height + lh));
-        set_style(&inner.margin_overlays, &format!("position:absolute;top:0;width:{}px;height:{}px;", margin_w, height + lh));
-        set_style(&inner.input, &format!("position:absolute;top:0;left:{}px;width:1px;height:1px;opacity:0;padding:0;border:0;resize:none;outline:none;overflow:hidden;z-index:-1;", margin_w));
+        // Monaco's margin, margin overlays, glyph margin and view
+        // lines are as tall as the scroll height (the content plus
+        // the space beyond the last line, at least the viewport);
+        // the overflow guard clips them to the editor. The margin
+        // children are positioned against the viewport, as before.
+        let scroll_height = data.content_height.max(height);
+        set_style(&inner.margin, &format!("position:absolute;top:0;left:{}px;width:{}px;height:{}px;", glyph_left, margin_w, scroll_height));
+        set_style(&inner.margin_overlays, &format!("position:absolute;top:0;width:{}px;height:{}px;", margin_w, scroll_height));
+        set_style(&inner.glyph_margin, &format!("position:absolute;top:0;left:0;width:{}px;height:{}px;", glyph_w, scroll_height));
+        set_style(&inner.input, &format!("position:absolute;top:0;left:{}px;width:1px;height:1px;opacity:0;padding:0;border:0;resize:none;outline:none;overflow:hidden;z-index:-1;", content_left));
         let scroller = inner.overflow_guard.children().item(3).unwrap().dyn_into::<HtmlElement>().unwrap();
-        set_style(&scroller, &format!("position:absolute;top:0;left:{}px;width:{}px;height:100%;overflow:auto;", margin_w, content_w + minimap_w));
+        set_style(&scroller, &format!("position:absolute;top:0;left:{}px;width:{}px;height:100%;overflow:auto;", content_left, (width - content_left).max(0.0)));
         set_style(&inner.lines_content, &format!("position:relative;min-width:{}px;height:{}px;", data.content_width.max(content_w), data.content_height));
-        set_style(&inner.view_lines, &format!("position:absolute;top:0px;left:0;width:100%;height:{}px;white-space:pre;", (data.first_line.saturating_sub(1) + data.lines.len() as u32) as f64 * lh + data.zone_before + data.lines.last().map(|l| l.top_offset).unwrap_or(0.0)));
+        set_style(&inner.view_lines, &format!("position:absolute;top:0px;left:0;width:{}px;height:{}px;white-space:pre;", content_w, scroll_height));
         set_style(&inner.view_overlays, "position:absolute;top:0;left:0;width:100%;pointer-events:none;");
         set_style(&inner.cursors, "position:absolute;top:0;left:0;width:100%;pointer-events:none;");
-        if data.minimap {
-            let left = if data.minimap_side == "left" { 0.0 } else { margin_w + content_w };
-            set_style(&inner.minimap, &format!("position:absolute;top:0;left:{}px;width:{}px;height:{}px;", left, minimap_w, height));
+        if data.minimap && minimap_w > 0.0 {
+            set_style(&inner.minimap, &format!("position:absolute;top:0;left:{}px;width:{}px;height:{}px;", layout.minimap.minimap_left, minimap_w, height));
         } else {
             set_style(&inner.minimap, "display:none;");
         }
-        paint_minimap(&inner, &data, minimap_w, height, content_w);
+        paint_minimap(&inner, &data, minimap_w, height, (width - content_left).max(0.0));
         if (scroller.scroll_top() as f64 - data.scroll_top).abs() > 0.5 {
             scroller.set_scroll_top(data.scroll_top as i32);
         }
@@ -1054,6 +1190,7 @@ impl RustacoView {
         let doc = document();
         let frag = doc.create_document_fragment();
         let margin_frag = doc.create_document_fragment();
+        let glyph_frag = doc.create_document_fragment();
         inner.line_els.clear();
         inner.injected_els.clear();
         for (idx, line) in data.lines.iter().enumerate() {
@@ -1075,25 +1212,44 @@ impl RustacoView {
             let _ = m.set_attribute("data-line", &line.n.to_string());
             set_style(&m, &format!("position:absolute;top:{}px;width:100%;height:{}px;", (data.first_line.saturating_sub(1) as f64 + idx as f64) * lh + data.zone_before + line.top_offset - data.scroll_top, lh));
             if line.current {
-                let cur = el("div", "current-line current-line-margin-both");
-                set_style(&cur, &format!("width:{}px;height:{}px;", margin_w, lh));
+                // Monaco's `CurrentLineHighlightOverlay` margin
+                // classes by `renderLineHighlight` and whether the
+                // selection is empty; the element is always there
+                // on a cursor line, plain when nothing highlights.
+                let mode = if data.render_line_highlight_only_when_focus
+                    && !data.focused { "none" } else { data.render_line_highlight.as_str() };
+                let class = match (mode, line.current_exact) {
+                    ("gutter", _) => "current-line current-line-margin current-line-exact-margin",
+                    ("line", true) => "current-line current-line-margin-both",
+                    ("all", true) => "current-line current-line-margin current-line-margin-both current-line-exact-margin",
+                    ("all", false) => "current-line current-line-margin current-line-exact-margin",
+                    _ => "current-line",
+                };
+                let cur = el("div", class);
+                set_style(&cur, &format!("width:{}px;", margin_w));
                 let _ = m.append_child(&cur);
             }
             for c in line.margin_classes.iter() {
                 let d = el("div", c);
                 let _ = m.append_child(&d);
             }
-            for c in if data.glyph_margin { &line.glyph_classes } else { &[][..] } {
-                let d = el("div", &format!("cgmr codicon {c}"));
-                set_style(&d, &format!("position:absolute;left:0;width:{}px;height:{}px;", glyph_w.max(lh), lh));
-                let _ = m.append_child(&d);
+            if data.glyph_margin {
+                for (c, lane_index) in &line.glyph_classes {
+                    let d = el("div", &format!("cgmr codicon {c}"));
+                    set_style(&d, &format!(
+                        "position:absolute;top:{}px;left:{}px;width:{}px;height:{}px;",
+                        (data.first_line.saturating_sub(1) as f64 + idx as f64) * lh
+                            + data.zone_before + line.top_offset - data.scroll_top,
+                        *lane_index as f64 * lh, lh, lh));
+                    glyph_frag.append_child(&d).ok();
+                }
             }
             for c in &line.lines_decorations_classes {
                 let d = el("div", c);
                 if !line.lines_decorations_tooltip.is_empty() {
                     let _ = d.set_attribute("title", &line.lines_decorations_tooltip);
                 }
-                set_style(&d, &format!("position:absolute;left:{}px;width:{}px;height:{}px;", glyph_w + numbers_w, decorations_w, lh));
+                set_style(&d, &format!("position:absolute;left:{}px;width:{}px;height:{}px;", layout.decorations_left - glyph_left, decorations_w, lh));
                 let _ = m.append_child(&d);
             }
             if data.line_numbers != "off" && !line.continuation {
@@ -1109,14 +1265,38 @@ impl RustacoView {
                 let num = el("div", &format!("line-numbers {}{}{}", parity,
                     if line.final_newline == 1 { " dimmed-line-number" } else { "" },
                     if line.active { " active-line-number" } else { "" }));
-                set_style(&num, &format!("position:absolute;left:{}px;width:{}px;text-align:right;", glyph_w, numbers_w));
-                num.set_text_content(Some(if line.final_newline == 2 { "" } else { &label }));
+                set_style(&num, &format!("position:absolute;left:{}px;width:{}px;text-align:right;", layout.line_numbers_left - glyph_left, numbers_w));
+                if data.line_numbers == "relative"
+                    && line.n == data.selections.first().map(|s| s[4]).unwrap_or(1)
+                    && line.final_newline != 2 {
+                    let span = el("span", "relative-current-line-number");
+                    span.set_text_content(Some(&label));
+                    let _ = num.append_child(&span);
+                } else {
+                    num.set_text_content(Some(if line.final_newline == 2 { "" } else { &label }));
+                }
                 let _ = m.append_child(&num);
             }
             let _ = margin_frag.append_child(&m);
         }
         inner.view_lines.replace_children_with_node_1(&frag);
         inner.margin_overlays.replace_children_with_node_1(&margin_frag);
+        // Glyph-margin decorations share `.glyph-margin-widgets`
+        // with the shell's glyph widgets (marked `widgetid`); only
+        // the decoration nodes are replaced.
+        {
+            let children = inner.glyph_widgets.children();
+            let mut stale = Vec::new();
+            for i in 0..children.length() {
+                if let Some(child) = children.item(i) {
+                    if child.get_attribute("widgetid").is_none() {
+                        stale.push(child);
+                    }
+                }
+            }
+            for child in stale { child.remove(); }
+            let _ = inner.glyph_widgets.append_child(&glyph_frag);
+        }
 
         // Sticky scroll widget: Monaco's DOM — a line-numbers column
         // and a scrollable column of rendered scope lines, the last
@@ -1285,16 +1465,26 @@ impl RustacoView {
                     wrap
                 }).clone()
             };
-            if line.current {
-                let wrap = get_wrap(&mut line_wrap);
-                let cur = el("div", "current-line current-line-exact");
-                set_style(&cur, &format!("width:{}px;", content_w));
-                let _ = wrap.append_child(&cur);
+            if line.current && line.current_exact {
+                // The content highlight only for an empty selection
+                // (`line`/`all`); `all` adds `current-line-both`.
+                let mode = if data.render_line_highlight_only_when_focus
+                    && !data.focused { "none" } else { data.render_line_highlight.as_str() };
+                if mode == "line" || mode == "all" {
+                    let wrap = get_wrap(&mut line_wrap);
+                    let cur = el("div", if mode == "all" {
+                        "current-line current-line-both current-line-exact"
+                    } else {
+                        "current-line current-line-exact"
+                    });
+                    set_style(&cur, &format!("width:{}px;", content_w));
+                    let _ = wrap.append_child(&cur);
+                }
             }
             // Decoration overlay boxes (bracket match, unicode
             // highlight): positioned over their range, as Monaco's
             // view overlays are, so their borders do not shift text.
-            for (start, end, class, whole) in &line.overlays {
+            for (start, end, class, whole, _z_index) in &line.overlays {
                 if class.starts_with("cdr ") {
                     // Monaco's core decorations rendering: one per-line
                     // wrapper holding every `cdr` box (whole-line boxes
@@ -1360,7 +1550,10 @@ impl RustacoView {
             let levels = line.indent / tab;
             for level in 0..levels {
                 let wrap = get_wrap(&mut line_wrap);
-                let guide = el("div", &format!("core-guide core-guide-indent lvl-{} vertical", level));
+                let guide = el("div", &format!(
+                    "core-guide core-guide-indent lvl-{}{} vertical",
+                    level,
+                    if level as i32 == data.active_indent_level { " indent-active" } else { "" }));
                 set_style(&guide, &format!("left:{}px;width:{}px;height:{}px;", level as f64 * tab as f64 * char_w, char_w, lh));
                 let _ = wrap.append_child(&guide);
             }
@@ -1368,16 +1561,78 @@ impl RustacoView {
                 let _ = overlay_frag.append_child(&wrap);
             }
         }
-        render_selections(&inner, &data, lh, overlay_frag);
-        // Custom scrollbar sliders (native bar hidden).
+        render_selections(&mut inner, &data, lh, overlay_frag);
+        // Custom scrollbar sliders (native bar hidden). Monaco's
+        // scrollbar geometry is integral: the slider size and
+        // offset are rounded, the horizontal bar stops short of
+        // the vertical one, and the slider colour comes from the
+        // stylesheet (so hover/active apply), not inline.
         let vtrack = height;
         let vsize = if data.content_height > 0.0 { (vtrack * vtrack / data.content_height).min(vtrack) } else { vtrack };
         let vmax = (data.content_height - height).max(1.0);
         let vtop = (vtrack - vsize) * (data.scroll_top / vmax).clamp(0.0, 1.0);
-        set_style(&inner.vslider, &format!("position:absolute;top:{}px;left:0;width:14px;height:{}px;background:var(--vscode-scrollbarSlider-background, rgba(121,121,121,0.4));", vtop, vsize));
-        let htrack = content_w;
+        if let Some(vbar) = inner.vslider.parent_element().and_then(|e| e.dyn_into::<HtmlElement>().ok()) {
+            set_style(&vbar, &format!("position:absolute;left:{}px;top:{}px;width:{}px;height:{}px;",
+                data.scroll_left + width - content_left - layout.vertical_scrollbar_width,
+                data.scroll_top, layout.vertical_scrollbar_width, height));
+        }
+        set_style(&inner.vslider, &format!("position:absolute;top:{}px;left:0;width:{}px;height:{}px;",
+            vtop.round(), layout.vertical_scrollbar_width, vsize.round()));
+        let htrack = (content_w - layout.vertical_scrollbar_width).max(0.0);
         let hsize = if data.content_width > htrack && data.content_width > 0.0 { htrack * htrack / data.content_width } else { htrack };
-        set_style(&inner.hslider, &format!("position:absolute;top:0;left:{}px;height:12px;width:{}px;background:var(--vscode-scrollbarSlider-background, rgba(121,121,121,0.4));", data.scroll_left.min((htrack - hsize).max(0.0)), hsize));
+        if let Some(hbar) = inner.hslider.parent_element().and_then(|e| e.dyn_into::<HtmlElement>().ok()) {
+            set_style(&hbar, &format!("position:absolute;left:{}px;top:{}px;width:{}px;height:{}px;",
+                data.scroll_left,
+                data.scroll_top + height - layout.horizontal_scrollbar_height,
+                htrack, layout.horizontal_scrollbar_height));
+        }
+        set_style(&inner.hslider, &format!("position:absolute;top:0;left:{}px;height:{}px;width:{}px;",
+            data.scroll_left.min((htrack - hsize).max(0.0)).round(),
+            layout.horizontal_scrollbar_height, hsize.round()));
+        // Monaco shows the scrollbars when the scroll position or
+        // layout changes, then fades them after a delay.
+        let scrollbar_key = format!("{}|{}|{}|{}",
+            data.scroll_top, data.scroll_left, width, height);
+        if scrollbar_key != inner.scrollbar_key {
+            let first = inner.scrollbar_key.is_empty();
+            inner.scrollbar_key = scrollbar_key;
+            if !first {
+                if let (Some(timer), Some(window)) =
+                    (inner.scrollbar_timer.take(), web_sys::window()) {
+                    window.clear_timeout_with_handle(timer);
+                }
+                let bars: Vec<HtmlElement> = [&inner.vslider, &inner.hslider]
+                    .iter()
+                    .filter_map(|slider| slider.parent_element()
+                        .and_then(|e| e.dyn_into::<HtmlElement>().ok()))
+                    .collect();
+                for bar in &bars {
+                    let kind = if bar.class_name().contains("vertical") {
+                        "visible scrollbar vertical"
+                    } else {
+                        "visible scrollbar horizontal"
+                    };
+                    bar.set_class_name(kind);
+                }
+                let closure = Closure::wrap(Box::new(move || {
+                    for bar in &bars {
+                        let kind = if bar.class_name().contains("vertical") {
+                            "invisible scrollbar vertical fade"
+                        } else {
+                            "invisible scrollbar horizontal fade"
+                        };
+                        bar.set_class_name(kind);
+                    }
+                }) as Box<dyn FnMut()>);
+                if let Some(window) = web_sys::window() {
+                    if let Ok(timer) = window.set_timeout_with_callback_and_timeout_and_arguments_0(
+                        closure.as_ref().unchecked_ref(), 500) {
+                        inner.scrollbar_timer = Some(timer);
+                    }
+                }
+                inner.scrollbar_closure = Some(closure);
+            }
+        }
     }
 
     #[wasm_bindgen(js_name = focus)]
@@ -2363,6 +2618,14 @@ impl RustacoView {
         }
         inner.root.remove();
         inner.resize_closure = None;
+        if let (Some(timer), Some(window)) = (inner.blink_timer.take(), web_sys::window()) {
+            window.clear_interval_with_handle(timer);
+        }
+        inner.blink_closure = None;
+        if let (Some(timer), Some(window)) = (inner.scrollbar_timer.take(), web_sys::window()) {
+            window.clear_timeout_with_handle(timer);
+        }
+        inner.scrollbar_closure = None;
     }
 }
 
@@ -2375,12 +2638,16 @@ fn clipboard(inner: &Handles, e: Event, kind: &str) {
         let text = prop_str(&result, "text");
         let html = prop_str(&result, "html");
         let metadata = prop_str(&result, "metadata");
+        let copy_metadata = prop_str(&result, "copyMetadata");
         let _ = data.set_data("text/plain", &text);
         if !html.is_empty() {
             let _ = data.set_data("text/html", &html);
         }
         if !metadata.is_empty() {
             let _ = data.set_data("vscode-editor-data", &metadata);
+        }
+        if !copy_metadata.is_empty() {
+            let _ = data.set_data("application/vnd.code.copymetadata", &copy_metadata);
         }
     }
 }
@@ -2541,6 +2808,19 @@ fn caret_box(inner: &Inner, line: u32, column: u32) -> Option<(f64, f64)> {
             }
         }
     }
+    // A colour decorator is width-only injected text before its
+    // column: Monaco's view position for that column sits half a
+    // character into the decorator's width (its margin is 0.2em),
+    // not after it as an inlay hint's caret does.
+    if let Some((span, _, _)) = inner.injected_els.iter().find(|(span, key, col)| {
+        key.starts_with("color:") && *col == column && el.contains(Some(span))
+    }) {
+        left = span.get_bounding_client_rect().left()
+            - 0.2 * inner.font.font_size
+            + inner.font.char_width / 2.0;
+        // Monaco's offset for the column is integral.
+        left = base.left() + (left - base.left() + 0.125).floor();
+    }
     Some((left - base.left(), line_rect.top() - base.top()))
 }
 
@@ -2568,53 +2848,234 @@ fn selection_boxes(inner: &Inner, line: u32, from: u32, to: u32, continues: bool
     }
     if continues {
         let end_left = boxes.last().map(|(l, _, w)| l + w).unwrap_or(line_rect.left() - base.left());
-        boxes.push((end_left, top, 6.0));
+        boxes.push((end_left, top, inner.font.char_width.max(1.0)));
     }
     let _ = lh;
-    boxes
+    // Monaco's overlay geometry is integral: left and right edges
+    // are rounded to whole pixels.
+    boxes.iter().map(|(left, top, width)| {
+        let rounded = left.round();
+        (rounded, *top, (left + width).round() - rounded)
+    }).collect()
 }
 
-fn render_selections(inner: &Inner, data: &RenderData, lh: f64, overlay_frag: web_sys::DocumentFragment) {
+fn render_selections(inner: &mut Inner, data: &RenderData, lh: f64, overlay_frag: web_sys::DocumentFragment) {
     let doc = document();
     let cursor_frag = doc.create_document_fragment();
-    for sel in &data.selections {
+    // Monaco's cursor layer carries the style and blinking
+    // classes; the cursor element itself is plain.
+    let style_class = match data.cursor_style.as_str() {
+        "line-thin" => "cursor-line-thin-style",
+        "block" => "cursor-block-style",
+        "block-outline" => "cursor-block-outline-style",
+        "underline" => "cursor-underline-style",
+        "underline-thin" => "cursor-underline-thin-style",
+        _ => "cursor-line-style",
+    };
+    let blink_class = match data.cursor_blinking.as_str() {
+        "smooth" => "cursor-smooth-caret-animation",
+        "phase" => "cursor-phase",
+        "expand" => "cursor-expand",
+        "solid" => "cursor-solid",
+        _ => "cursor-blink",
+    };
+    inner.cursors.set_class_name(&format!(
+        "cursors-layer {} {}", style_class, blink_class));
+    // Blink: Monaco toggles cursor visibility every 500ms while
+    // focused, restarting visible whenever the cursor moves.
+    let blink_key = format!("{:?}|{}|{}", data.selections, data.focused, data.cursor_blinking);
+    let blinking = data.focused && data.cursor_blinking == "blink";
+    if blink_key != inner.blink_key {
+        inner.blink_key = blink_key;
+        inner.blink_visible.set(true);
+        if let (Some(timer), Some(window)) = (inner.blink_timer.take(), web_sys::window()) {
+            window.clear_interval_with_handle(timer);
+        }
+        inner.blink_closure = None;
+        if blinking {
+            let visible = inner.blink_visible.clone();
+            let layer = inner.cursors.clone();
+            let closure = Closure::wrap(Box::new(move || {
+                let next = !visible.get();
+                visible.set(next);
+                if let Ok(cursors) = layer.query_selector_all(".cursor") {
+                    for i in 0..cursors.length() {
+                        if let Some(node) = cursors.item(i) {
+                            if let Ok(element) = node.dyn_into::<HtmlElement>() {
+                                let _ = element.style().set_property(
+                                    "visibility",
+                                    if next { "inherit" } else { "hidden" });
+                            }
+                        }
+                    }
+                }
+            }) as Box<dyn FnMut()>);
+            if let Some(window) = web_sys::window() {
+                if let Ok(timer) = window.set_interval_with_callback_and_timeout_and_arguments_0(
+                    closure.as_ref().unchecked_ref(), 500) {
+                    inner.blink_timer = Some(timer);
+                }
+            }
+            inner.blink_closure = Some(closure);
+        }
+    }
+    for (sel_index, sel) in data.selections.iter().enumerate() {
         let [sl, sc, el_line, ec, pl, pc] = *sel;
         if !(sl == el_line && sc == ec) {
+            // One merged box per line, then Monaco's rounded-corner
+            // algorithm: a corner is rounded when the neighbouring
+            // line's box does not cover it, and a 10px cut-out
+            // (selection box under a background box) rounds the
+            // concave step where a neighbour is wider.
+            let mut line_boxes: Vec<(f64, f64, f64)> = Vec::new();
             for ln in sl..=el_line {
                 let from = if ln == sl { sc } else { 1 };
-                // End column for full lines is resolved by geometry: use a
-                // large column, text_position clamps to line end.
                 let to = if ln == el_line { ec } else { u32::MAX / 2 };
-                for (left, top, width) in selection_boxes(inner, ln, from, to, ln < el_line, lh) {
-                    let d = el("div", "selected-text");
+                let boxes = selection_boxes(inner, ln, from, to, ln < el_line, lh);
+                if boxes.is_empty() {
+                    line_boxes.push((0.0, (ln - sl) as f64 * lh, 0.0));
+                } else {
+                    let left = boxes.iter().map(|b| b.0).fold(f64::INFINITY, f64::min);
+                    let right = boxes.iter().map(|b| b.0 + b.2).fold(0.0, f64::max);
+                    line_boxes.push((left, boxes[0].1, right - left));
+                }
+            }
+            for (index, (left, top, width)) in line_boxes.iter().enumerate() {
+                let (left, top, width) = (*left, *top, *width);
+                let right = left + width;
+                let prev = if index > 0 { Some(line_boxes[index - 1]) } else { None };
+                let next = line_boxes.get(index + 1).copied();
+                let mut radius = String::new();
+                if prev.map(|p| p.0 > left).unwrap_or(true) {
+                    radius.push_str(" top-left-radius");
+                }
+                if prev.map(|p| p.0 + p.2 < right).unwrap_or(true)
+                    || (next.is_none() && width == 0.0) {
+                    radius.push_str(" top-right-radius");
+                }
+                if next.map(|n| n.0 > left).unwrap_or(true) {
+                    radius.push_str(" bottom-left-radius");
+                }
+                if next.map(|n| n.0 + n.2 < right).unwrap_or(true) {
+                    radius.push_str(" bottom-right-radius");
+                }
+                // Concave cut-outs where a neighbour is wider.
+                let mut cutouts: Vec<(f64, &str)> = Vec::new();
+                if let Some(n) = next {
+                    if n.0 < left { cutouts.push((left - 10.0, "bottom-right-radius")); }
+                    if n.0 + n.2 > right { cutouts.push((right, "bottom-left-radius")); }
+                }
+                if let Some(p) = prev {
+                    if p.0 < left { cutouts.push((left - 10.0, "top-right-radius")); }
+                    if p.0 + p.2 > right { cutouts.push((right, "top-left-radius")); }
+                }
+                for (cut_left, cut_radius) in cutouts {
+                    let d = el("div", "cslr selected-text");
                     set_style(&d, &format!(
-                        "position:absolute;left:{}px;top:{}px;width:{}px;height:{}px;background:var(--vscode-editor-selectionBackground, rgba(38,79,120,.55));",
-                        left, top, width, lh));
+                        "position:absolute;left:{}px;top:{}px;width:10px;height:{}px;",
+                        cut_left, top, lh));
                     let _ = overlay_frag.append_child(&d);
+                    let d = el("div", &format!("cslr monaco-editor-background {}", cut_radius));
+                    set_style(&d, &format!(
+                        "position:absolute;left:{}px;top:{}px;width:10px;height:{}px;",
+                        cut_left, top, lh));
+                    let _ = overlay_frag.append_child(&d);
+                }
+                let d = el("div", &format!("cslr selected-text{}", radius));
+                set_style(&d, &format!(
+                    "position:absolute;left:{}px;top:{}px;width:{}px;height:{}px;",
+                    left, top, width, lh));
+                let _ = overlay_frag.append_child(&d);
+                // Whitespace dots inside the selection
+                // (`renderWhitespace: 'selection'`, the default).
+                if data.render_whitespace == "selection" {
+                    let ln = sl + index as u32;
+                    let from = if ln == sl { sc } else { 1 };
+                    let to = if ln == el_line { ec } else { u32::MAX / 2 };
+                    if let Some(line_element) = line_el(inner, ln) {
+                        let text = line_element.text_content().unwrap_or_default();
+                        let mut path = String::new();
+                        let mut svg_width = 8.0f64;
+                        for (offset, ch) in text.chars().enumerate() {
+                            let column = offset as u32 + 1;
+                            if ch != ' ' || column < from || column >= to {
+                                continue;
+                            }
+                            if let Some((space_left, _)) = caret_box(inner, ln, column) {
+                                let centre = space_left.round()
+                                    + inner.font.char_width / 2.0;
+                                path.push_str(&format!(
+                                    "M {:.2} {:.2} a 1.2 1.2 0 1 0 2.40 0 a 1.2 1.2 0 1 0 -2.40 0 Z ",
+                                    centre - 1.2, lh / 2.0));
+                                svg_width = svg_width.max(
+                                    (space_left + inner.font.char_width).floor());
+                            }
+                        }
+                        if !path.is_empty() {
+                            if let Ok(svg) = doc.create_element_ns(
+                                Some("http://www.w3.org/2000/svg"), "svg") {
+                                let _ = svg.set_attribute("style", &format!(
+                                    "position:absolute;left:0;top:{}px;width:{}px;height:{}px",
+                                    top, svg_width, lh));
+                                let _ = svg.set_attribute("viewBox", &format!(
+                                    "0 0 {} {}", svg_width, lh));
+                                let _ = svg.set_attribute("fill",
+                                    "var(--vscode-editorWhitespace-foreground)");
+                                svg.set_inner_html(&format!(
+                                    "<path d=\"{}\"></path>", path));
+                                let _ = overlay_frag.append_child(&svg);
+                            }
+                        }
+                    }
                 }
             }
         }
         if data.focused {
             if let Some((left, top)) = caret_box(inner, pl, pc) {
-                let (class, width) = match data.cursor_style.as_str() {
-                    "block" => ("cursor cursor-block", inner.font.char_width.max(2.0)),
-                    "underline" => ("cursor cursor-underline", inner.font.char_width.max(2.0)),
-                    "line-thin" => ("cursor", 1.0),
-                    _ => ("cursor", 2.0),
+                // Monaco's cursor geometry is integral: the line
+                // cursor sits one pixel left of the column offset
+                // with 1px padding (so it straddles the offset),
+                // other styles start at the floored offset with
+                // the floored character width.
+                let char_w = ((left + inner.font.char_width).round() - left.round()).max(2.0);
+                let (mut cursor_left, width, padding) = match data.cursor_style.as_str() {
+                    "block" | "block-outline" | "underline" | "underline-thin" => {
+                        (left.round(), char_w, 0.0)
+                    }
+                    "line-thin" => (left.round(), 1.0, 0.0),
+                    _ => {
+                        if left.round() > 0.0 {
+                            (left.round() - 1.0, 2.0, 1.0)
+                        } else {
+                            (0.0, 2.0, 0.0)
+                        }
+                    }
                 };
-                let blink = match data.cursor_blinking.as_str() {
-                    "solid" => "",
-                    "smooth" => "cursor-smooth-caret-animation",
-                    "phase" => "cursor-phase",
-                    "expand" => "cursor-expand",
-                    _ => "cursor-blink",
+                if cursor_left < 0.0 { cursor_left = 0.0; }
+                let primary = if data.selections.len() > 1 {
+                    if sel_index == 0 { " cursor-primary" } else { " cursor-secondary" }
+                } else {
+                    ""
                 };
-                let d = el("div", &format!("{} monaco-mouse-cursor-text {}", class, blink));
-                let height = if data.cursor_style == "underline" { 2.0 } else { lh };
-                let top = if data.cursor_style == "underline" { top + lh - 2.0 } else { top };
+                let d = el("div", &format!("cursor{} monaco-mouse-cursor-text", primary));
+                let height = if data.cursor_style.starts_with("underline") {
+                    2.0
+                } else {
+                    lh
+                };
+                let top = if data.cursor_style.starts_with("underline") {
+                    top + lh - 2.0
+                } else {
+                    top
+                };
+                let visibility = if blinking && !inner.blink_visible.get() {
+                    "hidden"
+                } else {
+                    "inherit"
+                };
                 set_style(&d, &format!(
-                    "position:absolute;left:{}px;top:{}px;width:{}px;height:{}px;background:var(--vscode-editorCursor-foreground, #aeafad);",
-                    left, top, width, height));
+                    "position:absolute;left:{}px;top:{}px;width:{}px;height:{}px;padding-left:{}px;visibility:{};background:var(--vscode-editorCursor-foreground, #aeafad);",
+                    cursor_left, top, width, height, padding, visibility));
                 let _ = cursor_frag.append_child(&d);
             }
         }
@@ -2627,7 +3088,15 @@ fn position_from_point(inner: &Inner, x: f64, y: f64) -> JsValue {
     let doc = document();
     // A view-zone node under the point: Monaco's CONTENT_VIEW_ZONE /
     // GUTTER_VIEW_ZONE targets (the shell fills in the position).
-    if let Some(element) = doc.element_from_point(x as f32, y as f32) {
+    // The margin/content overlays paint over the zones, so walk
+    // the hit stack; a widget above the zone still wins.
+    for element in doc.elements_from_point(x as f32, y as f32).iter() {
+        let Ok(element) = element.dyn_into::<Element>() else { continue };
+        if element.closest(
+            ".contentWidgets, .overlayWidgets, .sticky-widget, .minimap, .scrollbar",
+        ).ok().flatten().is_some() {
+            break;
+        }
         if let Ok(Some(zone)) = element.closest("[monaco-view-zone]") {
             if inner.view_zones.contains(Some(&zone))
                 || inner.margin_zones.contains(Some(&zone))
@@ -2766,7 +3235,7 @@ fn position_from_point(inner: &Inner, x: f64, y: f64) -> JsValue {
             let margin_offset = x - root_rect.left();
             let margin_kind = if in_decorations {
                 "decorations"
-            } else if margin_offset < inner.glyph_width {
+            } else if margin_offset - inner.glyph_left < inner.glyph_width {
                 "glyph"
             } else {
                 "lineNumbers"
@@ -2839,26 +3308,97 @@ fn canvas_ctx(canvas: &web_sys::HtmlCanvasElement, width: f64, height: f64)
 fn paint_minimap(inner: &Inner, data: &RenderData, minimap_w: f64, height: f64, content_w: f64) {
     let Some(mm) = &data.minimap_data else { return };
     // Overview ruler (always, minimap or not).
-    if let Some(ctx) = canvas_ctx(&inner.overview_ruler, 14.0, height) {
+    let ruler_w = data.layout.as_ref()
+        .map(|l| l.overview_ruler.width).unwrap_or(14.0);
+    let ruler_h = data.layout.as_ref()
+        .map(|l| l.overview_ruler.height).unwrap_or(height);
+    let ruler_top = data.layout.as_ref()
+        .map(|l| l.overview_ruler.top).unwrap_or(0.0);
+    if let Some(ctx) = canvas_ctx(&inner.overview_ruler, ruler_w.max(1.0), ruler_h.max(1.0)) {
         set_style(&inner.overview_ruler, &format!(
-            "position:absolute;right:0;left:auto;top:0;width:14px;height:{}px;", height));
-        let count = data.line_count.max(1) as f64;
-        if !mm.overview_border.is_empty() {
-            ctx.set_fill_style_str(&mm.overview_border);
-            ctx.fill_rect(0.0, 0.0, 1.0, height);
+            "position:absolute;left:{}px;top:{}px;width:{}px;height:{}px;",
+            data.scroll_left + content_w - ruler_w,
+            ruler_top + data.scroll_top, ruler_w, ruler_h));
+        // Monaco's `DecorationsOverviewRuler` painting, measured
+        // against the oracle: the background (only when the
+        // minimap renders, or a theme defines the overview
+        // background), the border at half its colour's opacity
+        // down the left and across the top, decoration lanes
+        // (left and centre share the left half, right the right
+        // half, full the whole width past the border), each
+        // decoration scaled by ruler height over scroll height,
+        // centred on its range with a 6px minimum height, and
+        // the cursor marker (2px, cursor colour at 70%).
+        let minimap_rendered = data.minimap && minimap_w > 0.0;
+        if minimap_rendered || !mm.overview_background.is_empty() {
+            let background = if mm.overview_background.is_empty() {
+                &mm.background
+            } else {
+                &mm.overview_background
+            };
+            if !background.is_empty() {
+                ctx.set_fill_style_str(background);
+                ctx.fill_rect(0.0, 0.0, ruler_w, ruler_h);
+            }
         }
+        let scroll_height = data.content_height.max(height).max(1.0);
+        let ratio = ruler_h / scroll_height;
+        // Overlapping decorations in a lane paint once per covered
+        // span (Monaco merges them; painting each would stack the
+        // alpha of e.g. 200 word highlights to opaque).
+        let mut spans: Vec<(f64, f64, String, f64, f64)> = Vec::new();
         for d in &mm.overview {
             if d.color.is_empty() { continue; }
+            let half = (ruler_w / 2.0).floor();
             let (x, w) = match d.position {
-                1 => (1.0, 4.0),
-                4 => (9.0, 4.0),
-                7 => (1.0, 12.0),
-                _ => (5.0, 4.0),
+                4 => (half, ruler_w - half),
+                7 => (1.0, ruler_w - 1.0),
+                _ => (1.0, (half - 1.0).max(0.0)),
             };
-            let y = (d.start_line.saturating_sub(1)) as f64 / count * height;
-            let h = (((d.end_line - d.start_line + 1) as f64) / count * height).max(2.0);
-            ctx.set_fill_style_str(&d.color);
-            ctx.fill_rect(x, y, w, h);
+            let h = ((d.bottom - d.top) * ratio).floor().max(6.0);
+            let y = ((d.top + d.bottom) / 2.0 * ratio - h / 2.0).floor();
+            let bottom = (y + h).min((d.bottom * ratio).floor().max(y + 1.0));
+            spans.push((x, w, d.color.clone(), y, bottom));
+        }
+        spans.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap()
+            .then(a.2.cmp(&b.2))
+            .then(a.3.partial_cmp(&b.3).unwrap()));
+        let mut merged: Vec<(f64, f64, String, f64, f64)> = Vec::new();
+        for span in spans {
+            if let Some(last) = merged.last_mut() {
+                if last.0 == span.0 && last.1 == span.1 && last.2 == span.2
+                    && span.3 <= last.4 {
+                    last.4 = last.4.max(span.4);
+                    continue;
+                }
+            }
+            merged.push(span);
+        }
+        for (x, w, color, y, bottom) in merged {
+            ctx.set_fill_style_str(&color);
+            ctx.fill_rect(x, y, w, bottom - y);
+        }
+        if !data.overview_cursor_color.is_empty() {
+            ctx.set_global_alpha(0.7);
+            ctx.set_fill_style_str(&data.overview_cursor_color);
+            let tops = if data.overview_cursor_tops.is_empty()
+                && data.overview_cursor_top >= 0.0 {
+                vec![data.overview_cursor_top]
+            } else {
+                data.overview_cursor_tops.clone()
+            };
+            for top in tops {
+                let y = (top * ratio).floor() - 1.0;
+                ctx.fill_rect(1.0, y.max(0.0), ruler_w - 1.0, 2.0);
+            }
+            ctx.set_global_alpha(1.0);
+        }
+        if !mm.overview_border.is_empty() {
+            // The shell passes the border colour already at half
+            // opacity, as Monaco paints it.
+            ctx.set_fill_style_str(&mm.overview_border);
+            ctx.fill_rect(0.0, 0.0, 1.0, ruler_h);
+            ctx.fill_rect(1.0, 0.0, ruler_w - 1.0, 1.0);
         }
     }
     if !data.minimap || minimap_w <= 0.0 {

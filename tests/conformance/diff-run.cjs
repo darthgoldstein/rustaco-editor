@@ -54,23 +54,6 @@ async function main() {
         console.log(`  ${diff.slice(0, 1200)}`);
       }
     }
-    // Rustaco-only extension: multi-file content (Monaco's standalone
-    // wrapper cannot set models).
-    total++;
-    const multi = await pages.rustaco.evaluate(() => window.multiFileContent());
-    const multiOk = multi.entries === 2
-      && multi.diffEditors === 2
-      && multi.lineChanges[0]?.length === 1
-      && multi.lineChanges[1]?.length === 1
-      && multi.placeholderVisible === false
-      && multi.afterDisposeHtmlLength === 0;
-    if (multiOk) {
-      console.log('ok multiFileContent (rustaco extension)');
-    } else {
-      failed++;
-      console.log('FAIL multiFileContent (rustaco extension)');
-      console.log('  ' + JSON.stringify(multi).slice(0, 600));
-    }
     console.log(`diff: ${total - failed} of ${total} cases match Monaco`);
   } finally {
     await browser.close();

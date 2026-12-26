@@ -515,6 +515,16 @@
       const result = {
         tree: describe(container.firstElementChild, 0),
         hasDispose: typeof multi.dispose,
+        // Monaco's standalone wrapper exposes no content API: only
+        // `dispose` (the widget's other members are private).
+        methods: ['setViewModel', 'setModel', 'getViewModel',
+          'getDiffEditors', 'layout', 'updateOptions',
+          'getContainerDomNode', 'activeControl', 'getViewState',
+          'setViewState', 'focus', 'onDidDispose']
+          .map((name) => typeof multi[name]),
+        styles: [...container.querySelectorAll(
+          '.scrollContent, .scrollbar, .slider, .placeholder')]
+          .map((el) => [el.className, el.getAttribute('style')]),
       };
       multi.dispose();
       await sleep(30);
@@ -611,6 +621,84 @@
       cleanup();
       return result;
     },
+    async hideUnchangedBreadcrumbs() {
+      // `diffEditorBreadcrumbs`: the outline model of the modified
+      // model feeds the hide-unchanged widget. Symbols starting in
+      // the hidden range and ending outside it show, largest first.
+      const disp = api.languages.registerDocumentSymbolProvider(
+        'plaintext', {
+          provideDocumentSymbols() {
+            const sym = (name, kind, start, end, children) => ({
+              name, detail: '', kind, tags: [],
+              range: new api.Range(start, 1, end, 10),
+              selectionRange: new api.Range(start, 1, start, 5),
+              children: children ?? [],
+            });
+            return [sym('OuterClass', api.languages.SymbolKind.Class, 2, 38, [
+              sym('innerMethod', api.languages.SymbolKind.Method, 5, 20),
+              sym('laterMethod', api.languages.SymbolKind.Method, 22, 34),
+            ]), sym('topFunc', api.languages.SymbolKind.Function, 3, 10)];
+          },
+        });
+      try {
+        const orig = lines(40, 36, 'line 36');
+        const mod = lines(40, 36, 'changed 36');
+        const { de } = await make(
+          { hideUnchangedRegions: { enabled: true } }, orig, mod);
+        await sleep(500);
+        const widgets = () => [...container.querySelectorAll(
+          '.diff-hidden-lines-widget')].map((el) => ({
+          text: text(el).trim(),
+          contentRow: el.querySelector('.content-row')?.innerHTML,
+        }));
+        const stages = [{ stage: 'initial', widgets: widgets() }];
+        const crumb = container.querySelector(
+          '.editor.modified .breadcrumb-item')
+          || container.querySelector('.breadcrumb-item');
+        crumb.dispatchEvent(new MouseEvent(
+          'click', { bubbles: true, button: 0 }));
+        await sleep(200);
+        stages.push({
+          stage: 'afterBreadcrumbClick',
+          widgets: widgets(),
+          visible: de.getModifiedEditor().getVisibleRanges()
+            .map((r) => [r.startLineNumber, r.endLineNumber]),
+        });
+        cleanup();
+        return stages;
+      } finally {
+        disp.dispose();
+      }
+    },
+    async structuralDiff() {
+      // `structuralDiff`: no public provider registration exists;
+      // the internal command throws through `trigger` (the payload
+      // is a single argument, never two URIs).
+      const { de, om, mm } = await make({}, 'a\nb\n', 'a\nB\n');
+      const errors = [];
+      const onError = (e) => { e.preventDefault(); errors.push(String(e.reason?.message ?? e.reason)); };
+      window.addEventListener('unhandledrejection', onError);
+      const editor = de.getModifiedEditor();
+      const returns = [
+        typeof editor.trigger('api', '_executeStructuralDiffProvider',
+          [om.uri, mm.uri]),
+        typeof editor.trigger('api', '_executeStructuralDiffProvider'),
+        typeof editor.trigger('api', '_executeStructuralDiffProvider',
+          om.uri),
+      ];
+      await sleep(300);
+      window.removeEventListener('unhandledrejection', onError);
+      const result = {
+        returns,
+        errors,
+        langKeys: Object.keys(api.languages)
+          .filter((k) => /struct/i.test(k)),
+        editorKeys: Object.keys(api.editor)
+          .filter((k) => /struct/i.test(k)),
+      };
+      cleanup();
+      return result;
+    },
     async compactMode() {
       const { de } = await make({ compactMode: true }, 'a\nb\n', 'a\nc\n');
       const result = lightSnapshot(de);
@@ -630,31 +718,5 @@
     }
   };
   window.caseNames = Object.keys(cases);
-  // Rustaco-only: Monaco's standalone multi-file editor cannot set
-  // models, so content rendering is asserted structurally here.
-  window.multiFileContent = async () => {
-    container.innerHTML = '';
-    const multi = api.editor.createMultiFileDiffEditor(container);
-    const om1 = api.editor.createModel('a\nb\n', 'plaintext', api.Uri.parse('file:///one-original.txt'));
-    const mm1 = api.editor.createModel('a\nB\n', 'plaintext', api.Uri.parse('file:///one.txt'));
-    const om2 = api.editor.createModel('x\n', 'plaintext', api.Uri.parse('file:///two-original.txt'));
-    const mm2 = api.editor.createModel('x\ny\n', 'plaintext', api.Uri.parse('file:///two.txt'));
-    multi.setViewModel([
-      { original: om1, modified: mm1 },
-      { original: om2, modified: mm2, collapsed: true },
-    ]);
-    await sleep(400);
-    const result = {
-      entries: container.querySelectorAll('.multiDiffEntry').length,
-      headers: [...container.querySelectorAll('.multiDiffEntry .header')].map((el) => text(el).trim()),
-      diffEditors: multi.getDiffEditors().length,
-      lineChanges: multi.getDiffEditors().map((de) => de.getLineChanges()),
-      placeholderVisible: container.querySelector('.placeholder')?.classList.contains('visible'),
-    };
-    multi.dispose();
-    om1.dispose(); mm1.dispose(); om2.dispose(); mm2.dispose();
-    result.afterDisposeHtmlLength = container.innerHTML.length;
-    return result;
-  };
   window.ready = true;
 </script>

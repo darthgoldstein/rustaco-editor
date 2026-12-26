@@ -227,6 +227,22 @@ pub fn get_languages() -> JsValue {
     MONARCH.with(|reg| json_to_js(&Value::Array(reg.languages())))
 }
 
+/// The language configuration's `wordPattern` as
+/// `[source, flags]`, or null (the shell applies Monaco's
+/// `ensureValidWordDefinition` and default).
+#[wasm_bindgen(js_name = wordPattern)]
+pub fn word_pattern(language_id: &str) -> JsValue {
+    MONARCH.with(|reg| match reg.word_pattern(language_id) {
+        Some((source, flags)) => {
+            let array = Array::new();
+            array.push(&JsValue::from_str(&source));
+            array.push(&JsValue::from_str(&flags));
+            array.into()
+        }
+        None => JsValue::NULL,
+    })
+}
+
 /// `languages.getEncodedLanguageId`.
 #[wasm_bindgen(js_name = getEncodedLanguageId)]
 pub fn get_encoded_language_id(language_id: &str) -> u32 {

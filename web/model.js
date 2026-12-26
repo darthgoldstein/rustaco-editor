@@ -360,6 +360,8 @@ export class TextModel {
 
   #toContentEvent(core) {
     const event = core.toEvent();
+    event.detailedReasons = (event.detailedReasonsChangeLengths ?? [])
+      .map(() => undefined);
     for (const change of event.changes) change.range = Range.lift(change.range);
     return event;
   }
@@ -1008,7 +1010,16 @@ export class TextModel {
     if (!this.#disposed) {
       const events = this.#core.takeEvents();
       if (events.length) {
-        for (const event of events) this.#fire(event);
+        for (const event of events) {
+          // During an edit, decoration events wait and merge with
+          // the edit's own, as Monaco's deferred emitter does; a
+          // read in a view's render must not fire them early.
+          if (this.#edits && WAITS.includes(event.kind)) {
+            this.#waiting.set(event.kind, mergeDecorationEvents(this.#waiting.get(event.kind), event));
+          } else {
+            this.#fire(event);
+          }
+        }
         found = read(this.#core);
       }
     }

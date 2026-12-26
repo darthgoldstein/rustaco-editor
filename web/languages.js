@@ -28,6 +28,7 @@ import {
   resolveMonarchTokensProviderFactory,
   resolveTokensProviderFactory,
   selectorOrderEntries,
+  wordPattern as coreWordPattern,
   setLanguageConfiguration as coreSetLanguageConfiguration,
   setMonarchTokensProvider as coreSetMonarchTokensProvider,
   setTokensProvider as coreSetTokensProvider,
@@ -278,7 +279,8 @@ const candidateOf = (model) => ({
   fsPath: model.uri.fsPath,
   language: model.getLanguageId(),
   // `shouldSynchronizeModel`.
-  synchronized: model.getValueLength() <= 50 * 1024 * 1024 && !model.isForSimpleWidget,
+  synchronized: !model.isDisposed()
+    && model.getValueLength() <= 50 * 1024 * 1024 && !model.isForSimpleWidget,
 });
 
 /** Whether a selector matches a model (score above 0). */
@@ -391,4 +393,25 @@ export class LanguageFeatureRegistry {
   has(model) {
     return this.orderedEntries(model).some(({ score: value }) => value > 0);
   }
+}
+
+const DEFAULT_WORD_REGEXP = (() => {
+  let source = '(-?\\d*\\.\\d\\w*)|([^';
+  for (const sep of '`~!@#$%^&*()-=+[{]}\\|;:\'",.<>/?') source += '\\' + sep;
+  source += '\\s]+)';
+  return new RegExp(source, 'g');
+})();
+
+/** Monaco's `getWordDefinition`: the configuration's wordPattern
+ * made global (`ensureValidWordDefinition`), or the default. */
+export function wordDefinition(languageId) {
+  const pattern = coreWordPattern(languageId);
+  if (!pattern) return DEFAULT_WORD_REGEXP;
+  const [source, flags] = pattern;
+  if (flags.includes('g')) return new RegExp(source, flags);
+  let valid = 'g';
+  if (flags.includes('i')) valid += 'i';
+  if (flags.includes('m')) valid += 'm';
+  if (flags.includes('u')) valid += 'u';
+  return new RegExp(source, valid);
 }

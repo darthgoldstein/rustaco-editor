@@ -586,6 +586,20 @@ impl RustacoModel {
         })
     }
 
+    /// `matchBracket` / `findEnclosingBrackets` / `findNextBracket`
+    /// for a position, computed on the model in place.
+    #[wasm_bindgen(js_name = bracketInfo)]
+    pub fn bracket_info(&self, line: usize, column: usize) -> JsValue {
+        MONARCH.with(|reg| {
+            crate::json_to_js(&rustaco_core::misc::bracket_info_model(
+                &mut self.model.borrow_mut(),
+                reg,
+                line as i64,
+                column as i64,
+            ))
+        })
+    }
+
     /// Whether the buffer might contain U+2028/U+2029
     /// (`TextModel.mightContainUnusualLineTerminators`).
     #[wasm_bindgen(js_name = mightContainUnusualLineTerminators)]

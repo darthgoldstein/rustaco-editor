@@ -66,6 +66,12 @@
     if (new URLSearchParams(location.search).get('side') === 'rustaco') {
       const rustaco = await import('/web/rustaco.js');
       await rustaco.ready();
+      // As on the Monaco side below: the language services set markers
+      // of their own, which are no part of this.
+      const { css, html, json, typescript } = rustaco.monaco.languages;
+      for (const defaults of [css?.cssDefaults, css?.lessDefaults, css?.scssDefaults, html?.htmlDefaults, html?.handlebarDefaults,
+        html?.razorDefaults, typescript?.typescriptDefaults, typescript?.javascriptDefaults]) defaults?.setModeConfiguration({});
+      json?.jsonDefaults?.setModeConfiguration({ tokens: true });
       for (const id of LANGUAGES) rustaco.monaco.editor.createModel('x', id).dispose();
       return rustaco.monaco;
     }

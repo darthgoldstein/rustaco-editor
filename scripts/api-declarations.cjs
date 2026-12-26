@@ -1,7 +1,10 @@
 // Lists every declaration in Monaco's editor.api.d.ts with its path, kind and owning milestone, as JSON.
 // Usage: NODE_PATH=$(npm root -g) node scripts/api-declarations.cjs
 //
-// Writes docs/api-declarations.json, and keeps the `status` that a declaration has there.
+// Writes docs/api-declarations.json, and keeps the `status` (and the
+// `note` recording why a declaration is not ported) that a declaration
+// has there: the JSON is the source of truth for status, this script
+// only re-derives the declaration list, kinds and owners.
 const fs = require('node:fs');
 const path = require('node:path');
 const ts = require('typescript');
@@ -67,8 +70,14 @@ const list = out.filter((d) => (seen.has(d.path) ? false : seen.add(d.path)));
 const counts = {};
 for (const d of list) counts[d.owner] = (counts[d.owner] || 0) + 1;
 const target = path.join(__dirname, '../docs/api-declarations.json');
-const before = new Map(JSON.parse(fs.readFileSync(target, 'utf8')).declarations.map((d) => [d.path, d.status]));
+const before = new Map(JSON.parse(fs.readFileSync(target, 'utf8')).declarations
+  .map((d) => [d.path, { status: d.status, note: d.note }]));
 fs.writeFileSync(target, JSON.stringify({
   source: 'monaco-editor 0.58.0 vs/editor/editor.api.d.ts', total: list.length, byMilestone: counts,
-  declarations: list.map((d) => ({ ...d, status: before.get(d.path) ?? 'not ported' })),
+  declarations: list.map((d) => {
+    const previous = before.get(d.path);
+    const record = { ...d, status: previous?.status ?? 'not ported' };
+    if (previous?.note) record.note = previous.note;
+    return record;
+  }),
 }, (key, value) => (key === 'members' ? value.join(' ') : value), 1) + '\n');

@@ -18,9 +18,12 @@ async function main() {
   let compared = 0;
   try {
     const pages = {};
+    const context = await browser.newContext({
+      permissions: ['clipboard-read', 'clipboard-write'],
+    });
     for (const side of ['monaco', 'rustaco']) {
-      const page = await browser.newPage();
-      page.on('pageerror', (e) => console.error(`${side} page error:`, e.message));
+      const page = await context.newPage();
+      page.on('pageerror', (e) => console.error(`${side} page error:`, e.message, (e.stack || '').slice(0, 300)));
       page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') console.error(`${side} console:`, m.text().slice(0,300)); });
       await page.goto(`http://localhost:${PORT}/tests/conformance/workers-page.html?side=${side}`);
       await page.waitForFunction(() => window.run, null, { timeout: 30000 });
