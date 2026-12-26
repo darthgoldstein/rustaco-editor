@@ -39,6 +39,7 @@ pub struct CompilerOptions {
     pub no_property_access_from_index_signature: bool,
     pub no_implicit_returns: bool,
     pub no_implicit_override: bool,
+    pub no_error_truncation: bool,
     pub no_unused_locals: bool,
     pub no_unused_parameters: bool,
     pub no_fallthrough_cases_in_switch: bool,

@@ -75,6 +75,7 @@ fn options(list: &str) -> CompilerOptions {
             "noImplicitReturns" => o.no_implicit_returns = flag,
             "erasableSyntaxOnly" => o.erasable_syntax_only = flag,
             "noImplicitOverride" => o.no_implicit_override = flag,
+            "noErrorTruncation" => o.no_error_truncation = flag,
             "noUnusedLocals" => o.no_unused_locals = flag,
             "noUnusedParameters" => o.no_unused_parameters = flag,
             "noFallthroughCasesInSwitch" => o.no_fallthrough_cases_in_switch = flag,

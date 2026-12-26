@@ -39,8 +39,6 @@ stubs! {
     get_widened_type_for_assignment_declaration(SymbolId, TypeId) -> TypeId;
     get_intersection_type(&[TypeId]) -> TypeId;
     get_intersection_type_ex(&[TypeId], u32, SymbolId, Option<List<TypeId>>) -> TypeId;
-    type_to_string(TypeId) -> Vec<u16>;
-    type_to_string_ex(TypeId, Node, u32) -> Vec<u16>;
     get_type_for_declaration_from_js_doc_comment(Node) -> Option<TypeId>;
     get_substitution_type(TypeId, TypeId) -> TypeId;
     get_string_mapping_type(SymbolId, TypeId) -> TypeId;
@@ -110,7 +108,6 @@ stubs! {
     get_return_type_of_single_non_generic_signature_of_call_chain(Node) -> Option<TypeId>;
     get_type_for_binding_element(Node) -> Option<TypeId>;
     get_type_from_binding_pattern(Node, bool, bool) -> TypeId;
-    get_write_type_of_symbol(SymbolId) -> TypeId;
     instantiate_contextual_generic_function(Node, TypeId, u32) -> TypeId;
     is_js_doc_optional_parameter(Node) -> bool;
     is_js_doc_optional_property_like_tag(Node) -> bool;

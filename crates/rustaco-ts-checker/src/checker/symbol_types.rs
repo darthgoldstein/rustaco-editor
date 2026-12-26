@@ -768,3 +768,70 @@ impl<'p> Checker<'p> {
             || self.kind(expression) == k::IDENTIFIER && self.get_resolved_symbol(expression) == self.undefined_symbol
     }
 }
+
+impl<'p> Checker<'p> {
+    pub(crate) fn get_write_type_of_symbol(&mut self, symbol: SymbolId) -> TypeId {
+        let check = self.get_check_flags(symbol);
+        let flags = self.symbol(symbol).flags;
+        if check & cf::SYNTHETIC_PROPERTY != 0 {
+            if check & cf::DEFERRED_TYPE != 0 {
+                self.unported("write types of deferred synthetic properties");
+            }
+            return match self.links(symbol).write_type {
+                Some(t) => t,
+                None => self.get_type_of_symbol(symbol),
+            };
+        }
+        if flags & sf::PROPERTY != 0 {
+            let t = self.get_type_of_symbol(symbol);
+            return self.remove_missing_type(t, flags & sf::OPTIONAL != 0);
+        }
+        if flags & sf::ACCESSOR != 0 {
+            if check & cf::INSTANTIATED != 0 {
+                if let Some(t) = self.links(symbol).write_type {
+                    return t;
+                }
+                let (target, mapper) = (self.links(symbol).target, self.links(symbol).mapper);
+                let target_type = self.get_write_type_of_symbol(target);
+                let t = self.instantiate_type(target_type, mapper);
+                self.links_mut(symbol).write_type = Some(t);
+                return t;
+            }
+            return self.get_write_type_of_accessors(symbol);
+        }
+        self.get_type_of_symbol(symbol)
+    }
+
+    fn get_write_type_of_accessors(&mut self, symbol: SymbolId) -> TypeId {
+        if let Some(t) = self.links(symbol).write_type {
+            return t;
+        }
+        if !self.push_type_resolution(Target::Symbol(symbol), Resolving::WriteType) {
+            return self.intrinsics.error;
+        }
+        let mut setter = self.get_declaration_of_kind(symbol, k::SET_ACCESSOR);
+        if setter.is_none() {
+            let property = self.get_declaration_of_kind(symbol, k::PROPERTY_DECLARATION);
+            if property.is_some() && self.has_modifier(property, crate::generated::flags::modifier_flags::ACCESSOR) {
+                setter = property;
+            }
+        }
+        let mut write = if setter.is_some() { self.get_annotated_accessor_type(setter) } else { None };
+        if !self.pop_type_resolution() {
+            if setter.is_some() && self.get_annotated_accessor_type_node(setter).is_some() {
+                let name = self.symbol_to_string(symbol);
+                self.error(setter, rustaco_ts_syntax::diagnostics::_0_is_referenced_directly_or_indirectly_in_its_own_type_annotation, &[&name]);
+            }
+            write = Some(self.intrinsics.any);
+        }
+        let result = match self.links(symbol).write_type {
+            Some(t) => t,
+            None => match write {
+                Some(t) => t,
+                None => self.get_type_of_accessors(symbol),
+            },
+        };
+        self.links_mut(symbol).write_type = Some(result);
+        result
+    }
+}
