@@ -159,7 +159,7 @@ compared with the current build. Items that repeat across features are listed on
 | G-16 | Suggest: snippet variables, nested snippet merging, overtyping capturer, word definition for locality, too-large models | suggest | Partly closed 2027-01-02 (`variables-run.cjs`, 23 cases): every snippet variable, whitespace of the template apart from its variables' values, and tabstops at every cursor, of which only the current ones grow. Still open: nested snippet merging, overtyping capturer, word definition for locality, too-large models, placeholder transforms on leaving a tabstop |
 | G-17 | Code actions: bulk-edit preview, file and workspace edits, snippet edits, version conflicts, fix-all special case | code actions | Check |
 | G-18 | Rename and word highlight: adaptive debounce, multi-editor highlight state, too-large exclusion | rename | Check |
-| G-19 | Formatting: glob matching is a subset, surrogate adjustment of invalid ranges, stable scroll | format | Partly closed 2027-01-02 (`glob-run.cjs`, 60,000 generated patterns and paths): selector patterns match as Monaco's `glob.js` does; a path with a non-ASCII letter threw, now fixed. Still open: surrogate adjustment, stable scroll |
+| G-19 | Formatting: glob matching is a subset, surrogate adjustment of invalid ranges, stable scroll | format | Closed 2027-01-02. Selector patterns match as Monaco's `glob.js` does (`glob-run.cjs`, 60,000 generated patterns and paths; a path with a non-ASCII letter threw). Edits are validated by the model, which adjusts for surrogate pairs, and Monaco's worker does not adjust either. The scroll after formatting is Monaco's `StableEditorScrollState` |
 | G-20 | Inline completions: `fontFamily` on the inline text, provider options, partial-accept word definitions, summary fields | inline | Check |
 | G-21 | Semantic tokens: pending edits reschedule instead of adjusting; span edit adjustment is an outline | semantic | Check |
 | G-22 | Sticky scroll context menu and modifier-click on sticky text; zone-widget marker, `setCssClass`, smooth reveal | sticky | Check |
@@ -887,13 +887,10 @@ divergences.
    minimal-edits computation is synchronous on the main thread where Monaco's runs in the editor
    worker with a 1000ms timeout that falls back to the raw edits, and a model too large for syncing
    is approximated by its length; an end-of-line edit without a range and text, which makes
-   Monaco's worker throw and fall back after the timeout, is dropped; invalid provider edit ranges
-   are clamped without the surrogate-endpoint adjustment; selector pattern matching is a glob
-   subset (`**`, `*`, `?`, braces, brackets) and relative patterns are approximate; the internal
+   Monaco's worker throw and fall back after the timeout, is dropped; the internal
    `_executeFormatDocumentProvider`/`_executeFormatRangeProvider`/`_executeFormatOnTypeProvider`
    commands are not ported; the accessibility format signal, telemetry and log lines are not
-   ported (the standalone progress service shows nothing, which matches); the stable-scroll
-   restoration approximates Monaco's top-for-position arithmetic by the cursor's line delta; and
+   ported (the standalone progress service shows nothing, which matches); and
    the context menu remains the simplified shell menu with conditional Format Document/Selection
    entries.
    Go to definition, references and document symbols are landed: the references model (sorting,

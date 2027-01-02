@@ -13374,8 +13374,10 @@ export class StandaloneEditor {
    * put. The scroll keeps the cursor's relative position. */
   #applyFormattingEdits(edits, addUndoStops) {
     if (addUndoStops) this.pushUndoStop();
-    const scrollTop = this.#scroller.scrollTop;
-    const cursorLine = this.getPosition()?.lineNumber ?? null;
+    // `StableEditorScrollState`: the cursor's line stays where it is on screen.
+    const before = this.#scroller.scrollTop === 0 ? null : {
+      top: this.getScrollTop(), height: this.getContentHeight(), line: this.getPosition()?.lineNumber,
+    };
     const plan = formatEditPlan(edits);
     if (typeof plan.eol === 'number' && this.#model) {
       this.#model.pushEOL(plan.eol);
@@ -13390,9 +13392,11 @@ export class StandaloneEditor {
       forceMoveMarkers: !fullReplace,
     })));
     if (addUndoStops) this.pushUndoStop();
-    if (scrollTop !== 0 && cursorLine !== null && this.getPosition()) {
-      const offset = (this.getPosition().lineNumber - cursorLine) * this.#lineHeight();
-      if (offset) this.setScrollTop(this.#scroller.scrollTop + offset);
+    const position = this.getPosition();
+    if (before?.line && position
+      && !(before.height === this.getContentHeight() && before.top === this.getScrollTop())) {
+      const offset = this.getTopForLineNumber(position.lineNumber) - this.getTopForLineNumber(before.line);
+      if (offset) this.setScrollTop(this.getScrollTop() + offset);
     }
   }
 
