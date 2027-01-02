@@ -64,7 +64,8 @@ export function scrollTopToReveal(viewport, options, { ranges, type = RevealType
     case RevealType.Center:
     case RevealType.CenterIfOutsideViewport:
       if (type === RevealType.CenterIfOutsideViewport && isVisible) return viewport.top;
-      return Math.max(0, (start + end) / 2 - viewport.height / 2);
+      // Monaco's scroll positions are whole numbers.
+      return Math.max(0, (start + end) / 2 - viewport.height / 2) | 0;
     default:
       return minimumScrolling(viewport.top | 0, viewportEnd | 0, start | 0, end | 0, type);
   }

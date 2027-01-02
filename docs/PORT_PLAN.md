@@ -150,8 +150,8 @@ compared with the current build. Items that repeat across features are listed on
 | G-7 | Screen-reader content, accessibility announcements, the accessibility help dialog and accessible views | 6, most of 7 | Check |
 | G-8 | Context menu and pickers are a simplified shell menu, not Monaco's menu and quick-input widgets | 7 | Check |
 | G-9 | Notification, progress and dialog services: failures are silent | 7 | Check |
-| G-10 | No command service: internal `_execute*` commands and `trigger` of some actions differ | 7 | Check |
-| G-11 | No keybinding or context-key service: chords, chord timeout, some platform keys | 7 | Partly closed 2027-01-02 (`keybindings-run.cjs`, 10 cases): Monaco's keybinding resolver in Rust (`keybindings`), with its default keybinding table for the three platforms, `when` expressions, key pairs and their 5 s timeout, and every rule a page adds (`addCommand`, `addKeybindingRule(s)`, `addAction`). Still open: the default single keys are read by the handlers of `ferroedit.js`, not from the table, and widgets' own inputs do not read the page's rules |
+| G-10 | No command service: internal `_execute*` commands and `trigger` of some actions differ | 7 | Check. `editorScroll`, the eight scroll commands and `revealLine` added 2027-01-02 |
+| G-11 | No keybinding or context-key service: chords, chord timeout, some platform keys | 7 | Partly closed 2027-01-02 (`keybindings-run.cjs`, 10 cases; `keys-run.cjs`, 153 keys): Monaco's keybinding resolver in Rust (`keybindings`), with its default keybinding table for the three platforms, `when` expressions, key pairs and their 5 s timeout, and every rule a page adds (`addCommand`, `addKeybindingRule(s)`, `addAction`). Every key pressed in the editor now runs what the table says; `keys-run.cjs` presses the Linux table and the modifiers of the editing keys from four cursor states. Still open: widgets' own inputs do not read the page's rules, the Mac and Windows tables have no browser run, and of the keys a text area handles by itself only Enter and Ctrl+Shift+Backspace are done |
 | G-12 | Dynamic CSS rules are not garbage-collected | 7 | Check |
 | G-13 | Lists are not virtualised; no type-to-filter or drag-and-drop in the reference tree and quick input | 7 | Check |
 | G-14 | Breadcrumbs in the peek view; the peek preview is a full editor and does not track reference ranges | goto | Check |
@@ -1898,9 +1898,10 @@ divergences.
     - Unchanged, because it is not the editor's own code: the pinned third-party packages (marked,
       DOMPurify, `@vscode/diff`, the CSS, HTML and JSON language services; the ruling of 2026-12-24
       in section 3) and the language definitions. Porting them is not planned unless the owner asks.
-    - Not covered yet: the test suites (`tests/`), left as they are until the owner decides, and the
-      build scripts, benchmark pages and demo page (`scripts/`, `bench/`, `web/index.html`), which
-      are tools around the editor.
+    - The test suites (`tests/`) stay in JavaScript (the owner, 2027-01-02: "Keep them in JS").
+      The move leaves them alone.
+    - Not covered: the build scripts, benchmark pages and demo page (`scripts/`, `bench/`,
+      `web/index.html`), which are tools around the editor.
     - Gates: every conformance suite passes, the names and types check passes, benchmarks are run
       before and after, and `web/` holds no hand-written `.js` outside the rows above and
       `web/pinned`.

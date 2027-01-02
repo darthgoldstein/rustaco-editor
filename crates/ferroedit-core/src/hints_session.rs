@@ -156,39 +156,6 @@ impl ParameterHints {
                 || (self.is_triggered() && self.retrigger_chars.contains(&last)))
     }
 
-    /// The command a key runs. `signatures` counts those showing.
-    #[allow(clippy::too_many_arguments)]
-    pub fn key(
-        &self,
-        code: &str,
-        key: &str,
-        ctrl: bool,
-        meta: bool,
-        alt: bool,
-        shift: bool,
-        mac: bool,
-        has_provider: bool,
-        signatures: usize,
-    ) -> Option<&'static str> {
-        let ctrl_cmd = if mac { meta && !ctrl } else { ctrl && !meta };
-        if ctrl_cmd && shift && !alt && code == "Space" {
-            return has_provider.then_some("editor.action.triggerParameterHints");
-        }
-        if !self.visible {
-            return None;
-        }
-        if key == "Escape" && !ctrl && !meta && !alt {
-            return Some("closeParameterHints");
-        }
-        if signatures > 1 && !ctrl && !meta && !shift {
-            match key {
-                "ArrowUp" => return Some("showPrevParameterHint"),
-                "ArrowDown" => return Some("showNextParameterHint"),
-                _ => {}
-            }
-        }
-        None
-    }
 }
 
 /// An inlay hint decoration on the cursor's line.
@@ -297,7 +264,7 @@ mod tests {
     }
 
     #[test]
-    fn characters_and_keys() {
+    fn characters_show_and_announce() {
         let mut hints = ParameterHints::new();
         hints.set_characters(vec![b'(' as u16], vec![b')' as u16]);
         assert!(hints.typed(b'(' as u16) && !hints.typed(b')' as u16));
@@ -305,10 +272,6 @@ mod tests {
         assert!(hints.typed(b')' as u16));
         assert_eq!(hints.changed(true), Change::Show);
         assert!(hints.announces("a") && !hints.announces("a"));
-        let key = |k| hints.key(k, k, false, false, false, false, false, true, 2);
-        assert_eq!(key("ArrowUp"), Some("showPrevParameterHint"));
-        assert_eq!(key("Escape"), Some("closeParameterHints"));
-        assert_eq!(key("a"), None);
     }
 
     #[test]

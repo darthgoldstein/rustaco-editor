@@ -1,0 +1,63 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Default key conformance page</title>
+<style>body{margin:0}</style>
+<div id="host" style="width:600px;height:300px"></div>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script type="module">
+  // Each default keybinding of the pinned Monaco, pressed in Monaco and in Ferroedit.
+  import { ready, monaco as ferroedit } from '../../web/ferroedit.js';
+  const loaded = new Promise((resolve) => {
+    require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+    require(['vs/editor/editor.main'], () => resolve(window.monaco));
+  });
+  // A language's rules load when its first model asks: wait for them before the first key.
+  window.ready = Promise.all([ready(), loaded]).then(async () => {
+    const warm = [window.monaco, ferroedit].map((api) => api.editor.createModel('', 'typescript'));
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    warm.forEach((model) => model.dispose());
+  });
+
+  const LINES = [
+    'const alphaBeta = gamma_delta + 1; // trailing   ',
+    'function outer(first, second) {',
+    '    if (first) {',
+    '        return second;',
+    '    }',
+    '}',
+    '',
+    ...Array.from({ length: 40 }, (_, i) => `let value${i} = [${i}, "text ${i}"];`),
+  ];
+  // Where the cursors are before the key.
+  const STATES = {
+    'in a word': [[3, 10, 3, 10]],
+    'a selection over lines': [[2, 10, 4, 12]],
+    'two cursors': [[1, 7, 1, 12], [4, 9, 4, 9]],
+    'scrolled down': [[30, 5, 30, 5]],
+  };
+  window.stateNames = Object.keys(STATES);
+
+  let editor;
+  let model;
+  window.open = async (side, state) => {
+    const api = side === 'monaco' ? window.monaco : ferroedit;
+    editor?.dispose();
+    model?.dispose();
+    document.getElementById('host').textContent = '';
+    model = api.editor.createModel(LINES.join('\n'), 'typescript');
+    editor = api.editor.create(document.getElementById('host'), {
+      model, minimap: { enabled: false }, wordBasedSuggestions: 'off', stickyScroll: { enabled: false },
+      ...(side === 'monaco' ? { editContext: false } : {}),
+    });
+    editor.setSelections(STATES[state].map(([a, b, c, d]) => new api.Selection(a, b, c, d)));
+    if (state === 'scrolled down') editor.setScrollTop(400);
+    editor.focus();
+  };
+
+  window.state = () => ({
+    value: model.getValue(),
+    selections: editor.getSelections().map(String),
+    scroll: [Math.round(editor.getScrollTop()), Math.round(editor.getScrollLeft())],
+    focus: editor.hasTextFocus(),
+  });
+</script>

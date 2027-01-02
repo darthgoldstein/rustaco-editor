@@ -470,6 +470,16 @@ impl Walk {
         usize::try_from(self.at).ok().and_then(|at| self.groups.get(at))
     }
 
+    /// Whether a tabstop follows the current one (`hasNextTabstop`).
+    pub fn has_next(&self) -> bool {
+        self.at + 1 < self.groups.len() as i64
+    }
+
+    /// Whether a tabstop precedes the current one (`hasPrevTabstop`).
+    pub fn has_prev(&self) -> bool {
+        self.at > 0
+    }
+
     pub fn step(&mut self, delta: i64) -> Move {
         let index = self.at + delta;
         match usize::try_from(index).ok().and_then(|i| self.groups.get(i).map(|g| (i, g.index))) {

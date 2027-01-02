@@ -4,7 +4,7 @@
 
 use ferroedit_core::goto;
 use ferroedit_core::goto_session::{
-    self as core, Act, Frame, KeyAct, KeyState, Open, Peek, Press, Preview, Reference,
+    Act, Frame, Open, Peek, Preview, Reference,
 };
 use js_sys::{Function, Reflect};
 use serde_json::{json, Value};
@@ -200,35 +200,3 @@ impl PeekSession {
     }
 }
 
-/// The command a go-to key runs, `cancelSymbolNav`, `closeMessage`,
-/// or null. `supported(kind)` answers whether there is a provider.
-#[wasm_bindgen(js_name = gotoKeyCommand)]
-#[allow(clippy::too_many_arguments)]
-pub fn key_command(
-    code: &str,
-    key: &str,
-    ctrl: bool,
-    meta: bool,
-    alt: bool,
-    shift: bool,
-    mac: bool,
-    linux: bool,
-    peek_open: bool,
-    stable_peek: bool,
-    symbol_nav: bool,
-    message: bool,
-    supported: &Function,
-) -> Option<String> {
-    let press = Press { code, key, ctrl, meta, alt, shift };
-    let state = KeyState { mac, linux, peek_open, stable_peek, symbol_nav, message };
-    let has = |kind: &str| {
-        let answer = supported.call1(&JsValue::NULL, &JsValue::from_str(kind));
-        answer.is_ok_and(|answer| answer.is_truthy())
-    };
-    match core::key_command(press, state, &has) {
-        KeyAct::Command(command) => Some(command.to_string()),
-        KeyAct::CancelSymbolNav => Some("cancelSymbolNav".to_string()),
-        KeyAct::CloseMessage => Some("closeMessage".to_string()),
-        KeyAct::Nothing => None,
-    }
-}

@@ -641,54 +641,16 @@ impl SuggestSession {
         self.inner.wheel(delta, lines);
     }
 
+    /// Whether Enter on `line` at `column` takes the focused item.
+    #[wasm_bindgen(js_name = enterAccepts)]
+    pub fn enter_accepts(&self, line: &js_sys::JsString, column: u32) -> bool {
+        let line: Vec<u16> = line.iter().collect();
+        self.inner.enter_accepts(&line, column as usize)
+    }
+
     #[wasm_bindgen(js_name = setDetailsLoading)]
     pub fn set_details_loading(&mut self, loading: bool) {
         self.inner.details_loading = loading;
-    }
-
-    /// The action of a suggest keybinding: "" when the key is not one here. `event` holds the
-    /// key and modifiers, `mac`, `readOnly`, `hasAlternatives`, `tabCompletes`, `line` and
-    /// `column`.
-    pub fn key(&self, event: &JsValue) -> String {
-        let key = string(event, "key");
-        let line = units(&field(event, "line")).unwrap_or_default();
-        let mac = flag(event, "mac");
-        let (ctrl, meta) = (flag(event, "ctrl"), flag(event, "meta"));
-        let action = self.inner.key(&core::Key {
-            key: &key,
-            primary: if mac { meta } else { ctrl },
-            secondary: mac && ctrl && !meta,
-            alt: flag(event, "alt"),
-            shift: flag(event, "shift"),
-            ctrl,
-            meta,
-            mac,
-            read_only: flag(event, "readOnly"),
-            has_alternatives: flag(event, "hasAlternatives"),
-            tab_completes: flag(event, "tabCompletes"),
-            line: &line,
-            column: number(event, "column") as usize,
-        });
-        match action {
-            core::KeyAction::Pass => "",
-            core::KeyAction::Consume => "consume",
-            core::KeyAction::Trigger => "trigger",
-            core::KeyAction::FocusRemembered => "focus",
-            core::KeyAction::ToggleDetails => "toggleDetails",
-            core::KeyAction::ToggleFocus => "toggleFocus",
-            core::KeyAction::ToggleExplain => "toggleExplain",
-            core::KeyAction::Alternative(-1) => "previousAlternative",
-            core::KeyAction::Alternative(_) => "nextAlternative",
-            core::KeyAction::InsertBest => "insertBest",
-            core::KeyAction::Escape => "escape",
-            core::KeyAction::Select(-1) => "selectPrevious",
-            core::KeyAction::Select(_) => "selectNext",
-            core::KeyAction::SelectPage(-1) => "previousPage",
-            core::KeyAction::SelectPage(_) => "nextPage",
-            core::KeyAction::Accept { alternative: true } => "acceptAlternative",
-            core::KeyAction::Accept { alternative: false } => "accept",
-        }
-        .to_string()
     }
 
     /// `makesTextEdit` of the focused item.

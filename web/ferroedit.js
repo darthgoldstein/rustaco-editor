@@ -15,7 +15,7 @@ import { KeyCode, KeyMod } from './keys.js';
 import { flatSelections, FindMatch, modelApi, modelService, TextModelResolvedOptions, whenIdle } from './model.js';
 import { localizeString } from './nls.js';
 import { CursorEvent, OutgoingEvent, OutgoingEvents } from './outgoing.js';
-import init, { FerroeditEditor as Core, FerroeditView, languageOfMimeType, detectLanguage, monarchTokenize, monacoCss, SuggestSession, PeekSession, gotoKeyCommand, FindSession, findWidgetHeight, foldingArgsValid, codeLensReconcile, codeLensKept, codeLensMenuLabel, LinkGesture, linkKey, linkFragmentSelection, ColorSession, colorHoverWanted, colorAnchorHits, QuickInput, CommandHistory, showMenu, contextMenuItems, unicodeBannerMessage, showUnicodeBanner, unicodeExcludeOptions, postEditButton, postEditSelector, StickyScroll, stickyFocusTarget, stickyFoldScrollTop, SnippetSession, snippetCursorInside, snippetChoiceKeys, Keybindings, foldKey, postEditKey, functionKey, defaultKey, mousePress, mouseTarget, contentWidgetPlace, overlayWidgetPlaces, glyphWidgetWinners, mouseNearestColumn, mouseDragsColumns, mouseZonePosition, viewEventRoute, zoomedFontSize, mouseDragSelection, mouseDragScroll, mouseOutside, mouseDropped, messageNode, placeholderNode, LayoutComputer, ParameterHintsSession, RenameSession, LinkedSession, linkedMirrorsChange, inlayKeptLengths, inlayHintsVisible, inlayHintsGesture, inlayHintsMenu, suggestShouldAutoTrigger, suggestAcceptOverwrites, expandSnippet, hoverValidateOptions, hoverShouldShow, hoverTriggerModifier, hoverMarkdown, hoverMarkdownText, hoverFilterLineDecorations, hoverMarkerOrder, hoverComputePositions, codeActionProvidersToAsk, codeActionFilterActions, codeActionSort,
+import init, { FerroeditEditor as Core, FerroeditView, languageOfMimeType, detectLanguage, monarchTokenize, monacoCss, SuggestSession, PeekSession, FindSession, findWidgetHeight, findRevealScrolls, foldingArgsValid, codeLensReconcile, codeLensKept, codeLensMenuLabel, LinkGesture, linkKey, linkFragmentSelection, ColorSession, colorHoverWanted, colorAnchorHits, QuickInput, CommandHistory, showMenu, contextMenuItems, unicodeBannerMessage, showUnicodeBanner, unicodeExcludeOptions, postEditButton, postEditSelector, StickyScroll, stickyFocusTarget, stickyFoldScrollTop, SnippetSession, snippetCursorInside, snippetChoiceKeys, Keybindings, editorScrollPlan, revealLineTarget, cursorIntoView, mousePress, mouseTarget, contentWidgetPlace, overlayWidgetPlaces, glyphWidgetWinners, mouseNearestColumn, mouseDragsColumns, mouseZonePosition, viewEventRoute, zoomedFontSize, mouseDragSelection, mouseDragScroll, mouseOutside, mouseDropped, messageNode, placeholderNode, LayoutComputer, ParameterHintsSession, RenameSession, LinkedSession, linkedMirrorsChange, inlayKeptLengths, inlayHintsVisible, inlayHintsGesture, inlayHintsMenu, suggestShouldAutoTrigger, suggestAcceptOverwrites, expandSnippet, hoverValidateOptions, hoverShouldShow, hoverTriggerModifier, hoverMarkdown, hoverMarkdownText, hoverFilterLineDecorations, hoverMarkerOrder, hoverComputePositions, codeActionProvidersToAsk, codeActionFilterActions, codeActionSort,
   codeActionSetFlags, codeActionDocumentation, codeActionValidateLightbulb,
   codeActionOracleShouldTrigger, codeActionRangesTouch, CodeActionSession,
   codeActionNearbyWanted, codeActionHasQuickFix, codeActionNearbyMerge,
@@ -2575,6 +2575,8 @@ export class StandaloneEditor {
   #findApplying = false;
   #findForceSync = false;
   #findViewZone = null;
+  #findViewZoneMade = false;
+  #findOpenedFrom = null;
   #findWidgetCreated = false;
   // Folding: the hidden ranges as [start, end] pairs, the debounced
   // recomputation, and the mouse-down half of a folding click.
@@ -3108,20 +3110,66 @@ export class StandaloneEditor {
     if (this.#viewportStart) this.#viewportStart.isValid = false;
   }
 
+  /** The first and last view lines wholly in view at scroll position `top`. */
+  #completeViewLines(top) {
+    const bottom = top + this.#scroller.clientHeight;
+    let first = this.#firstViewLineBelow(top);
+    if (this.#viewLineTop(first) < top) first++;
+    let last = this.#lastViewLineBefore(bottom);
+    if (last >= first && this.#viewLineTop(last) + this.#lineHeight() > bottom) last--;
+    return [first, Math.max(first, last)];
+  }
+
+  /** The `editorScroll` command and those that are one. */
+  #scrollCommand(args) {
+    const scroller = this.#scroller;
+    const lineHeight = this.#lineHeight();
+    const plan = editorScrollPlan(args, scroller.clientHeight, lineHeight);
+    if (!plan) return undefined;
+    if (plan.kind === 'columns') {
+      const { typicalHalfwidthCharacterWidth } = this.getOption(EditorOption.fontInfo);
+      scroller.scrollLeft += plan.by * typicalHalfwidthCharacterWidth;
+      return undefined;
+    }
+    let top = 0;
+    if (plan.kind === 'lines') {
+      top = scroller.scrollTop + plan.by * lineHeight;
+    } else if (plan.kind === 'fromTopLine') {
+      const first = this.getVisibleRanges()[0]?.startLineNumber ?? 1;
+      const line = Math.max(1, Math.min(this.#model.getLineCount(), first + plan.by));
+      top = this.getTopForLineNumber(line);
+    } else if (plan.kind === 'bottom') {
+      top = this.#viewLineTop(Math.max(1, this.#model.getLineCount() - plan.by));
+    }
+    if (plan.revealCursor) this.#moveCursorIntoView(top, plan.select);
+    this.#scrollTo(Math.max(0, top));
+    return undefined;
+  }
+
+  /** The primary cursor alone, moved to the lines in view at scroll position `top`. */
+  #moveCursorIntoView(top, select) {
+    const [first, last] = this.#completeViewLines(top);
+    const { positionLineNumber, positionColumn } = this.getSelection();
+    const viewLine = this.#wrapped
+      ? this.#core.viewPosition(positionLineNumber, positionColumn)[0]
+      : this.#modelToViewLine(positionLineNumber);
+    const sticky = this.#options.stickyScroll ?? {};
+    const surrounding = Math.max(this.getOption(EditorOption.cursorSurroundingLines),
+      sticky.enabled === false ? 0 : this.getOption(EditorOption.stickyScroll).maxLineCount);
+    const to = cursorIntoView(viewLine, first, last, surrounding);
+    this.setSelections([this.getSelection()], 'keyboard');
+    if (!to) return;
+    this.#act('keyboard', CursorChangeReason.Explicit, () => {
+      const id = to > viewLine ? 'cursorDown' : 'cursorUp';
+      for (let i = Math.abs(to - viewLine); i > 0; i--) this.#core.runCursorCommand(id, select);
+    });
+    this.#renderSelections();
+  }
+
   #visibleRange() {
     // Monaco's `getVisibleRanges` is the completely visible range:
     // a partially cut line at either edge is not in it.
-    const top = this.#scroller.scrollTop;
-    const bottom = top + this.#scroller.clientHeight;
-    const lh = this.#lineHeight();
-    let viewFirst = this.#firstViewLineBelow(top);
-    if (this.#viewLineTop(viewFirst) < top) viewFirst++;
-    let viewLast = this.#lastViewLineBefore(bottom);
-    if (viewLast >= viewFirst
-      && this.#viewLineTop(viewLast) + lh > bottom) {
-      viewLast--;
-    }
-    if (viewLast < viewFirst) viewLast = viewFirst;
+    const [viewFirst, viewLast] = this.#completeViewLines(this.#scroller.scrollTop);
     // With wrapping, a range can start and end within a line.
     const columns = this.#wrapped
       ? [this.#core.viewSegment(viewFirst)[2] + 1, this.#core.viewSegment(viewLast)[3] + 1]
@@ -3384,8 +3432,31 @@ export class StandaloneEditor {
       }
       case 'tab':
       case 'outdent':
-        this.#keyAct(handlerId);
+        this.#indent(handlerId);
         return undefined;
+      case 'scrollLineUp':
+        return this.#scrollCommand({ to: 'up', by: 'wrappedLine' });
+      case 'scrollLineDown':
+        return this.#scrollCommand({ to: 'down', by: 'wrappedLine' });
+      case 'scrollPageUp':
+        return this.#scrollCommand({ to: 'up', by: 'page' });
+      case 'scrollPageDown':
+        return this.#scrollCommand({ to: 'down', by: 'page' });
+      case 'scrollEditorTop':
+        return this.#scrollCommand({ to: 'up', by: 'editor' });
+      case 'scrollEditorBottom':
+        return this.#scrollCommand({ to: 'down', by: 'editor' });
+      case 'scrollLeft':
+        return this.#scrollCommand({ to: 'left', by: 'column', value: 2 });
+      case 'scrollRight':
+        return this.#scrollCommand({ to: 'right', by: 'column', value: 2 });
+      case 'editorScroll':
+        return this.#scrollCommand(payload);
+      case 'revealLine': {
+        const [line, type] = revealLineTarget(payload, this.#model.getLineCount());
+        this.#revealRange(new Range(line, 1, line, this.#model.getLineMaxColumn(line)), type, false);
+        return undefined;
+      }
       case 'lineBreakInsert':
         if (!this.#options.readOnly) {
           this.#run(() => this.#core.lineBreakInsert(), source);
@@ -6162,7 +6233,11 @@ export class StandaloneEditor {
     });
     this.#findApplying = false;
     if (!ran || !outcome) return undefined;
+    // Monaco shows the widget before the action moves the selection. The selection-match actions
+    // set the search string before that, so Monaco measures the field late and scrolls.
+    this.#findOpenedFrom = /SelectionMatchFindAction/.test(id) ? null : oldSelections?.[0] ?? null;
     this.#findOutcome(outcome, source);
+    this.#findOpenedFrom = null;
     return true;
   }
 
@@ -6304,6 +6379,13 @@ export class StandaloneEditor {
     const paddingTop = this.#options.padding?.top ?? 0;
     const zoneHeight = height - paddingTop;
     if (zoneHeight <= 0) return;
+    // Monaco keeps the text under the new space only on the widget's first showing, and only when
+    // the search field has its text from the start: a field measured later moves the text.
+    const stays = !this.#findViewZoneMade && !!state.searchString && !!this.#findOpenedFrom
+      && !this.#findRevealScrolls();
+    this.#findViewZoneMade = true;
+    // The replace field's part comes after, and always scrolls.
+    const first = findWidgetHeight(state.searchString ?? '', '', false) - paddingTop;
     const domNode = document.createElement('div');
     domNode.className = 'dock-find-viewzone';
     const zone = {
@@ -6315,7 +6397,19 @@ export class StandaloneEditor {
     let id = null;
     this.changeViewZones((accessor) => { id = accessor.addZone(zone); });
     this.#findViewZone = { id, zone, height: zoneHeight, widgetHeight: height };
-    this.setScrollTop(this.getScrollTop() + zoneHeight);
+    this.setScrollTop(this.getScrollTop() + zoneHeight - (stays ? first : 0));
+  }
+
+  /** Whether the text stays put under the find widget's new space. */
+  #findRevealScrolls() {
+    const selection = this.#findOpenedFrom;
+    const widget = this.#root.querySelector('.find-widget');
+    if (this.#findOptions().seedSearchStringFromSelection === 'never' || !widget) return true;
+    const start = this.getScrolledVisiblePosition(selection.getStartPosition());
+    const end = this.getScrolledVisiblePosition(selection.getEndPosition());
+    return findRevealScrolls(start?.top ?? 0, start?.left ?? 0, end?.left ?? 0,
+      widget.getBoundingClientRect().left - this.#root.getBoundingClientRect().left,
+      selection.endLineNumber > selection.startLineNumber);
   }
 
   #highlightFindOptions(state) {
@@ -6536,15 +6630,6 @@ export class StandaloneEditor {
     this.#findChange(replace
       ? { replaceString: next } : { searchString: next, moveCursor: true });
     this.#rustView.focusFindInput(replace ? 'replace' : 'find', false);
-  }
-
-  /** Editor keybindings for find (weight 100/105), before the defaults. */
-  #findEditorKey(e) {
-    const id = this.#findSession.editorKey(e.key, e.code ?? '', !!e.ctrl, !!e.meta, !!e.alt,
-      !!e.shift, !!this.#findState?.isRevealed);
-    if (id === undefined) return false;
-    this.#runFindAction(id, {}, 'keyboard');
-    return true;
   }
 
   dispose() {
@@ -7033,6 +7118,8 @@ export class StandaloneEditor {
       return;
     }
     if (s.state === 'idle') {
+      // Only typing asks for quick suggestions, not a cursor key (`Explicit`).
+      if (e.reason !== 0) return;
       const old = e.oldSelections?.[0];
       const movedRight = !old || old.containsPosition(selection.getPosition())
         || old.getEndPosition().isBeforeOrEqual(selection.getPosition());
@@ -7501,6 +7588,7 @@ export class StandaloneEditor {
     snippet.moving = true;
     this.setSelections(ranges.length ? ranges : [this.getSelection()], 'api');
     snippet.moving = false;
+    snippet.inChoice = !!move.choice;
     if (move.choice) this.#snippetChoice(move.choice, ranges[0]);
     // The final tabstop ends the session once reached by moving.
     if (move.finish) this.#snippetCancel(true);
@@ -7650,56 +7738,6 @@ export class StandaloneEditor {
     }
   }
 
-  /** Suggest keybindings, with Monaco's preconditions. True when handled. */
-  #suggestKey(e, inDetails = false) {
-    const s = this.#suggest;
-    if (this.#disposed) return false;
-    const position = this.getPosition();
-    let tabCompletes = false;
-    if (e.key === 'Tab' && this.#model && !this.#snippet
-      && this.#suggestScalar('tabCompletion', 'off') === 'on') {
-      const word = this.#model.getWordAtPosition(position);
-      tabCompletes = !!word && position.column === word.endColumn;
-    }
-    const action = this.#suggestSession().key({
-      key: e.key, ctrl: e.ctrl, meta: e.meta, alt: e.alt, shift: e.shift, mac: IS_MAC,
-      readOnly: !this.#model || !!this.#options.readOnly,
-      hasAlternatives: !!s.alternatives,
-      tabCompletes,
-      line: e.key === 'Enter' && this.#model ? this.#model.getLineContent(position.lineNumber) : '',
-      column: position?.column ?? 1,
-    });
-    switch (action) {
-      case '': return false;
-      case 'trigger': this.#suggestTrigger({ auto: false }); break;
-      case 'focus': this.#suggestFocus(); break;
-      case 'toggleDetails': this.#suggestToggleDetails(); break;
-      case 'toggleFocus': this.#suggestToggleFocus(); break;
-      case 'toggleExplain':
-        s.session.toggleExplain();
-        if (s.session.explain && !s.session.detailsVisible) this.#suggestToggleDetails();
-        else this.#syncSuggestWidget();
-        break;
-      case 'previousAlternative': this.#suggestAlternative(-1); break;
-      case 'nextAlternative': this.#suggestAlternative(1); break;
-      case 'insertBest': this.#suggestInsertBest(); break;
-      case 'escape':
-        this.#suggestCancel(false);
-        this.#suggestClear();
-        if (inDetails) this.focus();
-        if (this.#inline?.active) this.#inlineTriggerAutomatic();
-        break;
-      case 'selectPrevious': this.#suggestSelect(-1); break;
-      case 'selectNext': this.#suggestSelect(1); break;
-      case 'previousPage': this.#suggestSelectPage(-1); break;
-      case 'nextPage': this.#suggestSelectPage(1); break;
-      case 'accept': this.#suggestAccept(false, 1); break;
-      case 'acceptAlternative': this.#suggestAccept(true, 1); break;
-      default: break; // consumed
-    }
-    return true;
-  }
-
   /** Runs a suggest or snippet command by id (`trigger`). */
   #runSuggestCommand(id, payload) {
     const s = this.#suggest;
@@ -7718,6 +7756,7 @@ export class StandaloneEditor {
       case 'hideSuggestWidget':
         this.#suggestCancel(false);
         this.#suggestClear();
+        if (this.#inline?.active) this.#inlineTriggerAutomatic();
         return true;
       case 'selectNextSuggestion': this.#suggestSelect(1); return true;
       case 'selectPrevSuggestion': this.#suggestSelect(-1); return true;
@@ -9105,62 +9144,6 @@ export class StandaloneEditor {
     }
   }
 
-  /** Keybindings of the small contribs, before the generic handlers. */
-  #miscKey(e) {
-    const mod = IS_MAC ? e.meta : e.ctrl;
-    if (e.code === 'F8' && !mod) {
-      if (e.alt && e.shift) this.trigger('keyboard', 'editor.action.marker.prev');
-      else if (e.alt) this.trigger('keyboard', 'editor.action.marker.next');
-      else if (e.shift) this.trigger('keyboard', 'editor.action.marker.prevInFiles');
-      else this.trigger('keyboard', 'editor.action.marker.nextInFiles');
-      return true;
-    }
-    if (mod && e.shift && !e.alt && e.code === 'Backslash') {
-      this.trigger('keyboard', 'editor.action.jumpToBracket');
-      return true;
-    }
-    if (mod && e.alt && !e.shift && e.code === 'Backspace') {
-      this.trigger('keyboard', 'editor.action.removeBrackets');
-      return true;
-    }
-    if (e.alt && e.shift && !mod
-      && (e.code === 'ArrowRight' || e.code === 'ArrowLeft')) {
-      this.trigger('keyboard', e.code === 'ArrowRight'
-        ? 'editor.action.smartSelect.expand'
-        : 'editor.action.smartSelect.shrink');
-      return true;
-    }
-    if (mod && e.shift && !e.alt && e.code === 'Comma') {
-      this.trigger('keyboard', 'editor.action.inPlaceReplace.up');
-      return true;
-    }
-    if (mod && e.shift && !e.alt && e.code === 'Period') {
-      this.trigger('keyboard', 'editor.action.inPlaceReplace.down');
-      return true;
-    }
-    if (!IS_LINUX && e.alt && e.shift && !mod && e.code === 'KeyA') {
-      this.trigger('keyboard', 'editor.action.blockComment');
-      return true;
-    }
-    if (IS_LINUX && mod && e.shift && !e.alt && e.code === 'KeyA') {
-      this.trigger('keyboard', 'editor.action.blockComment');
-      return true;
-    }
-    if (mod && !e.shift && !e.alt && e.code === 'KeyM' && !IS_MAC) {
-      this.trigger('keyboard', 'editor.action.toggleTabFocusMode');
-      return true;
-    }
-    if (this.#misc.messageWidget && e.key === 'Escape' && !mod && !e.alt) {
-      this.#closeMessage();
-      return true;
-    }
-    if (this.#misc.markerWidget && e.key === 'Escape' && !mod && !e.alt) {
-      this.#markerClose();
-      return true;
-    }
-    return false;
-  }
-
 
   #registerInline() {
     const session = new InlineSession();
@@ -10065,60 +10048,6 @@ export class StandaloneEditor {
           kind: 2, acceptedLength: alreadyAccepted + suggestEdit.text.length,
         });
     } catch { /* provider errors are reported, not thrown */ }
-  }
-
-  /** Inline keybindings, with Monaco's preconditions. */
-  #inlineKey(e) {
-    const state = this.#inline;
-    if (!state?.ghost && !state?.editItem) return false;
-    const mod = IS_MAC ? e.meta : e.ctrl;
-    if (!state.ghost && state.editItem) {
-      if (e.key === 'Escape' && !mod && !e.alt) {
-        this.#inlineStop('explicitCancel');
-        return true;
-      }
-      if (e.key === 'Tab' && !e.ctrl && !e.meta && !e.alt && !e.shift
-        && !this.#options.tabFocusMode && !this.#suggestVisible()) {
-        const action = state.session.planTabAction;
-        if (state.editItem.jumpToPosition || action === 'jump') {
-          return this.#inlineJump();
-        }
-        if (action === 'accept') {
-          return this.#inlineAcceptEdit(false);
-        }
-        // Hint-only: Tab is consumed without an edit.
-        if (state.editItem.hintOnly) return true;
-      }
-      return false;
-    }
-    if (e.alt && !mod && !e.shift
-      && (e.code === 'BracketRight' || e.code === 'BracketLeft')) {
-      void this.#inlineDelta(e.code === 'BracketRight' ? 1 : -1);
-      return true;
-    }
-    if (this.#suggestVisible()) return false;
-    if (e.key === 'Tab' && !e.ctrl && !e.meta && !e.alt && !e.shift) {
-      if (this.#options.tabFocusMode) return false;
-      const selection = this.getSelection();
-      if (selection && !selection.isEmpty()) return false;
-      // Monaco only binds Tab when the indentation info applies
-      // (a suggest item is selected); without one it always accepts.
-      if (!state.session.tabAccepts(this.#core, this.#model.getOptions().tabSize)) return false;
-      return this.#inlineAccept(false, 'keyboard');
-    }
-    if (e.key === 'Escape' && !mod && !e.alt) {
-      this.#inlineStop('explicitCancel');
-      return true;
-    }
-    if (mod && !e.alt && !e.shift && e.key === 'ArrowRight') {
-      const position = this.getPosition();
-      const firstPart = state.ghost.parts[0];
-      if (position.lineNumber === state.ghost.line
-        && position.column === firstPart?.column) {
-        return this.#inlineAcceptNext('word');
-      }
-    }
-    return false;
   }
 
   /** Runs an inline completion command by id (`trigger`). */
@@ -13795,7 +13724,8 @@ export class StandaloneEditor {
             openInPeek: false, side: false, muteMessage: false,
           });
         } else {
-          this.#openPeek(model, anchor, true);
+          this.#openPeek(model, anchor, true,
+            new Range(anchor.lineNumber, anchor.column, anchor.lineNumber, anchor.column));
         }
         return true;
       }
@@ -14233,7 +14163,7 @@ export class StandaloneEditor {
    * widget that is there; asking again over the same line only
    * closes it. The selection, the tree and its keys are the
    * session's (`goto_session.rs`). */
-  #openPeek(references, anchor, peekMode) {
+  #openPeek(references, anchor, peekMode, at) {
     const existing = this.#goto.peek;
     if (existing) {
       const sameLine = existing.session.anchorLine === anchor.lineNumber;
@@ -14263,9 +14193,12 @@ export class StandaloneEditor {
       showFrame: false, showArrow: true, isResizeable: true,
       isAccessible: true, keepEditorSelection: true,
     }, () => this.#gotoSyncWidget());
+    // Without a range of its own, Monaco shows the peek view at the selection it was asked from.
+    const here = this.getPosition();
     peek.zoneWidget.show(
-      new Range(anchor.lineNumber, anchor.column,
-        anchor.lineNumber, anchor.column),
+      at ?? (here && here.lineNumber === anchor.lineNumber && here.column === anchor.column
+        ? this.getSelection()
+        : new Range(anchor.lineNumber, anchor.column, anchor.lineNumber, anchor.column)),
       peekLayout.height);
     this.#gotoSyncWidget();
     if (references.references.length) {
@@ -15028,7 +14961,8 @@ export class StandaloneEditor {
     const how = activation === 'activeIndex' || activation === 'enclosing'
       ? 'at' : activation;
     state.nav.activate(how, at, this.#editorHeight());
-    this.#quickInputReveal(state, false);
+    // The outline shows the symbol that becomes active, as on any change of it.
+    this.#quickInputReveal(state, activation !== 'keep');
   }
 
   /** The last outline row whose symbol range contains the cursor
@@ -16252,17 +16186,6 @@ export class StandaloneEditor {
     if (this.#parameterHints.session.isTriggered) {
       this.#parameterHintsTrigger({ triggerKind: 3 });
     }
-  }
-
-  /** The parameter hints keybindings. */
-  #parameterHintsKey(e) {
-    const state = this.#parameterHints;
-    const command = state.session.key(e.code ?? '', e.key ?? '', !!e.ctrl, !!e.meta, !!e.alt,
-      !!e.shift, IS_MAC, !!this.#model && signatureHelpProviders.has(this.#model),
-      state.hints?.signatures.length ?? 0);
-    if (command === undefined) return false;
-    this.trigger('keyboard', command);
-    return true;
   }
 
   async #executeSignatureHelpProvider(payload) {
@@ -20197,126 +20120,65 @@ export class StandaloneEditor {
     return result;
   }
 
-  /** The code-action keybindings (`codeActionCommands.js`). */
-  #codeActionKey(e) {
-    const ctrlCmd = IS_MAC ? e.meta && !e.ctrl : e.ctrl && !e.meta;
-    if (e.code === 'Period' && ctrlCmd && !e.shift && !e.alt) {
-      return this.#runCodeActionCommand('editor.action.quickFix');
-    }
-    if (e.code === 'Period' && e.alt && !e.ctrl
-      && (IS_MAC ? e.meta && !e.shift : e.shift && !e.meta)) {
-      return this.#runCodeActionCommand('editor.action.autoFix');
-    }
-    if (e.code === 'KeyR' && e.shift && !e.alt
-      && (IS_MAC ? e.ctrl && !e.meta : ctrlCmd)) {
-      return this.#runCodeActionCommand('editor.action.refactor');
-    }
-    if (e.code === 'KeyO' && e.shift && e.alt && !e.ctrl && !e.meta) {
-      return this.#runCodeActionCommand('editor.action.organizeImports');
-    }
-    return false;
-  }
-
-  /** The go-to keybindings (`goToCommands.js`,
-   * `referencesController.js`, the quick outline). A command whose
-   * provider precondition fails does not run and the key falls
-   * through, as Monaco's keybinding service leaves it. */
-  #gotoKey(e) {
-    // Reference navigation while the peek widget is open also comes
-    // from the preview editor, whose keys reach its own handler.
-    const action = gotoKeyCommand(e.code ?? '', e.key ?? '', !!e.ctrl, !!e.meta, !!e.alt,
-      !!e.shift, IS_MAC, IS_LINUX, !!(this.#goto.peek ?? this.#previewOf?.#goto.peek),
-      !!this.getOption('stablePeek'), !!this.#goto.symbolNav,
-      !!this.#goto.message && !this.#goto.message.sticky,
-      (kind) => (kind === 'symbols'
-        ? !!this.#model && documentSymbolProviders.has(this.#model)
-        : this.#gotoSupported(kind)));
-    if (action === undefined) return false;
-    if (action === 'cancelSymbolNav') this.#symbolNavCancel();
-    else if (action === 'closeMessage') this.#closeGotoMessage();
-    else this.trigger('keyboard', action);
-    return true;
-  }
-
   #onKeyDown(e) {
     this.#formatContributionsReady();
     if (e.composing) return false;
-    const key = e.key;
-    const code = e.code ?? '';
-    const mods = (e.ctrl ? 1 : 0) | (e.meta ? 2 : 0) | (e.alt ? 4 : 0) | (e.shift ? 8 : 0);
-    if (this.#pasteDrop.postPaste || this.#pasteDrop.postDrop) {
-      const typeId = this.#pasteDrop.postPaste ? 'pasteIntoEditor' : 'dropIntoEditor';
-      const act = postEditKey(key, code, mods);
-      if (act === 'showPostEdit') {
-        this.#showPostEditSelector(typeId);
-        return true;
-      }
-      if (act === 'clearPostEdit') {
-        this.#clearPostEditWidget(typeId);
-        return true;
-      }
-    }
     if (this.#codeActions?.session.hasMenu && this.#codeActionMenuKey(e)) return true;
-    const mod = e.ctrl || e.meta;
-    const shift = e.shift;
-    // The page's rules and every pair of keys.
-    const bound = this.#boundKey(e);
-    if (bound !== undefined) return bound;
-    const fold = foldKey(key, code, mods, IS_MAC, IS_LINUX);
-    if (fold) return this.#keyAct(fold);
-    if (this.#codeActionKey(e)) return true;
-    if (this.#gotoKey(e)) return true;
-    const functionAct = functionKey(
-      key, code, mods, !!this.#wordHighlight.decorationIds.length);
-    if (functionAct) return this.#keyAct(functionAct);
-    if (this.#miscKey(e)) return true;
-    if (this.#parameterHintsKey(e)) return true;
-    if (this.#inlineKey(e)) return true;
-    if (this.#suggestKey(e)) return true;
-    if (this.#snippet && !mod && !e.alt) {
-      if (e.key === 'Tab' && shift && this.#suggest.widgetState === 'details') {
-        if (this.#snippetMove(-1)) return true;
-      }
-      if (e.key === 'Tab' && !shift && this.#suggest.widgetState === 'hidden') {
-        if (this.#snippetMove(1)) return true;
-      }
-      if (e.key === 'Escape' && this.#suggest.widgetState === 'hidden') {
-        this.#snippetCancel(false);
-        return true;
-      }
-    }
-    if (this.#findEditorKey(e)) return true;
-    return this.#keyAct(defaultKey(key, code, mods, IS_MAC, IS_LINUX));
-  }
-
-  /** Runs what the keybinding service says a key does; `undefined` leaves a single
-   * default key to the handlers below. */
-  #boundKey(e) {
     const mods = (e.ctrl ? 0x100 : 0) | (e.shift ? 0x200 : 0) | (e.alt ? 0x400 : 0)
       | (e.meta ? 0x800 : 0);
     const found = keybindings().dispatch(
-      e.composing ? 114 : extractKeyCode(e), mods, Date.now(), (name) => this.#contextValue(name));
+      extractKeyCode(e), mods, Date.now(), (name) => this.#contextValue(name));
     switch (found?.kind) {
       case 'wait':
         watchChord();
         return true;
       case 'spent':
         return true;
-      case 'none':
-        return found.removed ? false : undefined;
-      case 'run': {
-        if (found.default) {
-          if (!found.paired) return undefined;
-          this.trigger('keyboard', found.command);
-          return true;
-        }
+      case 'run':
         if (!found.command) return false;
-        this.trigger('keyboard', found.command, keybindingArgs.get(found.id));
+        this.#runKeyCommand(found.command, found.default ? undefined : keybindingArgs.get(found.id));
         return true;
-      }
       default:
-        return undefined;
+        break;
     }
+    // What the text area does on its own, which Monaco reads back from it: Ctrl+Shift+Backspace
+    // deletes to the start of the line, as far at every cursor as at the first.
+    if (e.code === 'Backspace' && e.ctrl && e.shift && !e.alt && !e.meta && !IS_MAC) {
+      const selection = this.getSelection();
+      if (selection?.isEmpty() && selection.positionColumn > 1) {
+        this.trigger('keyboard', 'replacePreviousChar', { text: '', replaceCharCnt: selection.positionColumn - 1 });
+      }
+      return true;
+    }
+    // The text area's Enter has no rule: it is typed.
+    if (e.key === 'Enter' && !e.ctrl && !e.meta && !e.alt) {
+      this.#run(() => this.#core.typeKeyboard('\n'), 'keyboard');
+      this.#formatTyped('\n');
+      return true;
+    }
+    return false;
+  }
+
+  /** Runs the command a key is bound to. */
+  #runKeyCommand(command, args) {
+    switch (command) {
+      case 'tab':
+        // Tab on a mere hint of an edit types nothing.
+        if (this.#inline?.editItem?.hintOnly && !this.#inline.ghost && !this.#suggestVisible()) return;
+        break;
+      case 'leaveEditorMessage':
+        // Monaco has one message controller for what are three messages here.
+        if (this.#misc.messageWidget) this.#closeMessage();
+        if (this.#goto.message && !this.#goto.message.sticky) this.#closeGotoMessage();
+        if (this.#codeActions?.session.hasMessage) this.#closeCodeActionMessage();
+        return;
+      case 'closeMarkersNavigation':
+        this.#markerClose();
+        return;
+      default:
+        break;
+    }
+    this.trigger('keyboard', command, args);
   }
 
   /** A context key's value, for the `when` of a keybinding. */
@@ -20349,14 +20211,67 @@ export class StandaloneEditor {
       case 'editorHasCodeActionsProvider': return has(codeActionProviders);
       case 'foldingEnabled': return this.#options.folding !== false;
       case 'selectionAnchorSet': return this.#goto.anchorSet;
-      case 'referenceSearchVisible': return !!this.#goto.peek;
+      case 'referenceSearchVisible': return !!(this.#goto.peek ?? this.#previewOf?.#goto.peek);
       case 'inReferenceSearchEditor': return !!this.#previewOf;
       case 'isInEmbeddedEditor': return !!this.#previewOf;
       case 'findWidgetVisible': return !!this.#findState?.isRevealed;
+      case 'inputFocus': return true;
+      case 'editorColumnSelection': return !!this.#options.columnSelection;
       case 'renameInputVisible': return !!this.#rename?.visible;
       case 'suggestWidgetVisible': return (this.#suggest.widgetState ?? 'hidden') !== 'hidden';
       case 'inSnippetMode': return !!this.#snippet;
-      case 'isWeb': return true;
+      case 'inSnippetChoice': return !!this.#snippet?.inChoice;
+      case 'hasNextTabstop': return !!this.#snippet?.session.hasNext;
+      case 'hasPrevTabstop': return !!this.#snippet?.session.hasPrev;
+      case 'suggestWidgetHasFocusedSuggestion': return this.#suggestVisible() && this.#suggest.session.focusedId >= 0;
+      case 'suggestWidgetMultipleSuggestions': return this.#suggestVisible() && this.#suggest.session.filteredCount > 1;
+      case 'suggestWidgetDetailsFocused': return !!this.#suggest.session.detailsFocused;
+      case 'acceptSuggestionOnEnter': return this.#suggestScalar('acceptSuggestionOnEnter', 'on') !== 'off';
+      case 'suggestionMakesTextEdit': {
+        const position = this.getPosition();
+        return !!position && this.#suggestVisible() && this.#suggestSession().enterAccepts(
+          this.#model.getLineContent(position.lineNumber), position.column);
+      }
+      case 'hasOtherSuggestions': return !!this.#suggest.alternatives;
+      case 'atEndOfWord': {
+        const selection = this.getSelection();
+        if (!selection?.isEmpty() || this.#suggestScalar('tabCompletion', 'off') !== 'on') return false;
+        const position = selection.getPosition();
+        return this.#model.getWordAtPosition(position)?.endColumn === position.column;
+      }
+      case 'parameterHintsVisible': return !!this.#parameterHints.visible;
+      case 'parameterHintsMultipleSignatures': return (this.#parameterHints.hints?.signatures.length ?? 0) > 1;
+      case 'inlineSuggestionVisible': return !!this.#inline?.ghost;
+      case 'inlineEditIsVisible': return !!(this.#inline?.editItem && !this.#inline.ghost);
+      case 'inlineSuggestionHasIndentationLessThanTabSize':
+        return !this.#inline?.ghost || this.#inline.session.tabAccepts(this.#core, model.getOptions().tabSize);
+      case 'cursorBeforeGhostText': {
+        const position = this.getPosition();
+        const ghost = this.#inline?.ghost;
+        return !!ghost && position?.lineNumber === ghost.line && position.column === ghost.parts[0]?.column;
+      }
+      case 'tabShouldAcceptInlineEdit':
+        return !!this.#inline?.editItem && !this.#inline.ghost && !this.#inline.editItem.jumpToPosition
+          && this.#inline.session.planTabAction === 'accept';
+      case 'tabShouldJumpToInlineEdit':
+        return !!this.#inline?.editItem && !this.#inline.ghost
+          && !!(this.#inline.editItem.jumpToPosition || this.#inline.session.planTabAction === 'jump');
+      case 'codeActionMenuVisible': return !!this.#codeActions?.session.hasMenu;
+      case 'supportedCodeAction': return this.#codeActions?.session.supported ?? '';
+      case 'messageVisible':
+        return !!(this.#misc.messageWidget || this.#codeActions?.session.hasMessage
+          || (this.#goto.message && !this.#goto.message.sticky));
+      case 'markersNavigationVisible': return !!this.#misc.markerWidget;
+      case 'hasSymbols': return !!this.#goto.symbolNav;
+      case 'hasWordHighlights': return !!this.#wordHighlight.decorationIds.length;
+      case 'standaloneColorPickerVisible': return !!this.#color.standalone;
+      case 'standaloneColorPickerFocused': return !!this.#color.standalone?.focused;
+      case 'editorHoverFocused': return !!this.#hover?.hoverFocused;
+      case 'dropWidgetVisible': return !!this.#pasteDrop.postDrop;
+      case 'pasteWidgetVisible': return !!this.#pasteDrop.postPaste;
+      case 'LinkedEditingInputVisible': return !!this.#linked.visible;
+      // Monaco's rules name this key's object, which standalone Monaco never sets.
+      case 'isWeb': return false;
       case 'isMac': return IS_MAC;
       case 'isLinux': return IS_LINUX;
       case 'isWindows': return !IS_MAC && !IS_LINUX;
@@ -20366,61 +20281,11 @@ export class StandaloneEditor {
     }
   }
 
-  /** Carries out what the keymap says a key does. */
-  #keyAct(act) {
-    const [kind, id] = act.split(':');
-    switch (kind) {
-      case 'taken':
-        return true;
-      case 'trigger':
-        this.trigger('keyboard', id);
-        return true;
-      case 'move':
-      case 'select':
-        this.#move(id, kind === 'select', 'keyboard');
-        return true;
-      case 'format':
-        if (!this.#formatSupported('editor.action.formatDocument')) return false;
-        this.trigger('keyboard', 'editor.action.formatDocument');
-        return true;
-      case 'undo':
-        this.undo();
-        return true;
-      case 'redo':
-        this.redo();
-        return true;
-      case 'enter':
-        this.#run(() => this.#core.typeKeyboard('\n'), 'keyboard');
-        this.#formatTyped('\n');
-        return true;
-      case 'tab':
-      case 'outdent':
-        if (!this.#options.readOnly) {
-          this.#run(
-            () => (kind === 'outdent' ? this.#core.outdent() : this.#core.tab()), kind);
-          this.#inlineTriggerAutomatic();
-        }
-        return true;
-      case 'deleteLeft':
-        this.#run(() => this.#core.deleteLeft(), 'deleteLeft');
-        return true;
-      case 'deleteRight':
-        this.#run(() => this.#core.deleteRight(), 'deleteRight');
-        return true;
-      case 'escape':
-        if (this.#linked.visible) {
-          this.#linkedClearRanges();
-          return true;
-        }
-        if (this.#codeActions?.session.hasMessage) {
-          this.#closeCodeActionMessage();
-          return true;
-        }
-        this.trigger('keyboard', 'cancelSelection');
-        return true;
-      default:
-        return false;
-    }
+  /** The `tab` and `outdent` commands. */
+  #indent(id) {
+    if (this.#options.readOnly) return;
+    this.#run(() => (id === 'outdent' ? this.#core.outdent() : this.#core.tab()), id);
+    this.#inlineTriggerAutomatic();
   }
 
   #onInput(text) {

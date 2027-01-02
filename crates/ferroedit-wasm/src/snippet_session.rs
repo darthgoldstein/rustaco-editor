@@ -182,6 +182,16 @@ impl SnippetSession {
         self.tabstops
     }
 
+    #[wasm_bindgen(getter, js_name = hasNext)]
+    pub fn has_next(&self) -> bool {
+        self.walk.has_next()
+    }
+
+    #[wasm_bindgen(getter, js_name = hasPrev)]
+    pub fn has_prev(&self) -> bool {
+        self.walk.has_prev()
+    }
+
     /// Starts the walk over the inserted text, at model `version`.
     #[wasm_bindgen(js_name = startAt)]
     pub fn start_at(&mut self, version: f64) {

@@ -113,24 +113,6 @@ impl ParameterHintsSession {
         self.session.typed(last)
     }
 
-    /// The command a key runs, or nothing.
-    #[allow(clippy::too_many_arguments)]
-    pub fn key(
-        &self,
-        code: &str,
-        key: &str,
-        ctrl: bool,
-        meta: bool,
-        alt: bool,
-        shift: bool,
-        mac: bool,
-        has_provider: bool,
-        signatures: u32,
-    ) -> Option<String> {
-        self.session
-            .key(code, key, ctrl, meta, alt, shift, mac, has_provider, signatures as usize)
-            .map(str::to_string)
-    }
 }
 
 impl Default for ParameterHintsSession {

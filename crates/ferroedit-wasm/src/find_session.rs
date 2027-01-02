@@ -157,23 +157,6 @@ impl FindSession {
         entries(replace, |entries| history.show(entries, value, back))
     }
 
-    /// The action a key of the editor runs, or nothing.
-    #[wasm_bindgen(js_name = editorKey)]
-    #[allow(clippy::too_many_arguments)]
-    pub fn editor_key(
-        &self,
-        key: &str,
-        code: &str,
-        ctrl: bool,
-        meta: bool,
-        alt: bool,
-        shift: bool,
-        revealed: bool,
-    ) -> Option<String> {
-        let press = Press { key, code, ctrl, meta, alt, shift };
-        core::editor_key(press, revealed, self.mac).map(str::to_string)
-    }
-
     /// What a key of the widget does, as `{act, ...}`, or nothing.
     #[wasm_bindgen(js_name = widgetKey)]
     #[allow(clippy::too_many_arguments)]
@@ -217,6 +200,11 @@ impl FindSession {
 }
 
 /// How tall the widget is for these inputs.
+#[wasm_bindgen(js_name = findRevealScrolls)]
+pub fn reveal_scrolls(start_top: f64, start_left: f64, end_left: f64, widget_left: f64, multiline: bool) -> bool {
+    core::reveal_scrolls(start_top, start_left, end_left, widget_left, multiline)
+}
+
 #[wasm_bindgen(js_name = findWidgetHeight)]
 pub fn widget_height(search: &str, replace: &str, replacing: bool) -> f64 {
     core::widget_height(search, replace, replacing)

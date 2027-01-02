@@ -38,7 +38,7 @@ pub mod interval_tree;
 pub mod js_regex;
 mod json_tokens;
 pub mod keybindings;
-pub mod keymap;
+pub mod scroll_command;
 pub mod layout;
 pub mod line_breaks;
 pub mod mouse_session;

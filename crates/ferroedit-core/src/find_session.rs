@@ -134,42 +134,6 @@ fn next_selection_match(shift: bool) -> &'static str {
     }
 }
 
-/// The find keys of the editor itself.
-pub fn editor_key(press: Press, revealed: bool, mac: bool) -> Option<&'static str> {
-    let Press { key, code, ctrl, meta, alt, shift } = press;
-    let modifier = ctrl || meta;
-    let lower = key.to_lowercase();
-    if key == "Escape" && revealed && !modifier && !alt {
-        return Some("closeFindWidget");
-    }
-    if modifier && alt && key == "Enter" && revealed {
-        return Some(REPLACE_ALL);
-    }
-    if modifier && !alt {
-        return match lower.as_str() {
-            "f" => Some("actions.find"),
-            "h" if !mac => Some(START_REPLACE),
-            _ if key == "F3" => Some(next_selection_match(shift)),
-            _ if shift && code == "Digit1" && revealed => Some(REPLACE_ONE),
-            "e" if mac => Some("actions.findWithSelection"),
-            "g" if mac => Some(next_match(shift)),
-            _ => None,
-        };
-    }
-    if alt && !modifier {
-        // macOS uses Cmd+Alt.
-        return match toggle(&lower) {
-            _ if mac => None,
-            Some(id) => Some(id),
-            None => (key == "Enter" && revealed).then_some(SELECT_ALL),
-        };
-    }
-    if mac && meta && alt {
-        return toggle(&lower).or((lower == "f").then_some(START_REPLACE));
-    }
-    (key == "F3").then(|| next_match(shift))
-}
-
 /// `value` with a line break over the selection, in UTF-16 offsets.
 fn broken(value: &str, start: Option<usize>, end: Option<usize>) -> String {
     let units: Vec<u16> = value.encode_utf16().collect();
@@ -293,6 +257,14 @@ pub fn widget_height(search: &str, replace: &str, replacing: bool) -> f64 {
     let input = |text: &str| 23.0 + 19.0 * (text.split('\n').count().min(5) as f64 - 1.0);
     let replace = if replacing { 4.0 + input(replace) + 2.0 } else { 0.0 };
     4.0 + input(search) + 2.0 + replace + 4.0
+}
+
+/// Whether the view scrolls down with the extra space when the widget is revealed
+/// (`FindWidget._reveal`): it stays where the widget would cover the selection that the search is
+/// seeded from. The places are from the editor's top left.
+pub fn reveal_scrolls(start_top: f64, start_left: f64, end_left: f64, widget_left: f64, multiline: bool) -> bool {
+    // Monaco compares with the height of a zone that holds the search field alone.
+    start_top >= 33.0 || !(multiline || start_left > widget_left || end_left > widget_left)
 }
 
 /// A search string that a "find next selection" left unshown.
@@ -458,8 +430,6 @@ mod tests {
         left.alt = true;
         assert_eq!(key(left, "wholeWord"), Some(Act::Element("matchCase")));
         assert_eq!(key(left, "matchCase"), Some(Act::Input { replace: false, select: true }));
-        assert_eq!(editor_key(press("F3"), false, false), Some("editor.action.nextMatchFindAction"));
-        assert_eq!(editor_key(press("Escape"), false, false), None);
     }
 
     #[test]

@@ -12,7 +12,7 @@ mod goto_session;
 mod find_session;
 mod hints_session;
 mod keybindings;
-mod keymap;
+mod scroll_command;
 mod layout;
 mod menu_widget;
 mod mouse_session;

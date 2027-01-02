@@ -80,6 +80,12 @@ impl CodeActionSession {
         self.session.set(i64::from(trigger));
     }
 
+    /// `supportedCodeAction`: the kinds the providers name.
+    #[wasm_bindgen(getter)]
+    pub fn supported(&self) -> String {
+        self.session.supported.clone()
+    }
+
     #[wasm_bindgen(setter)]
     pub fn set_supported(&mut self, kinds: String) {
         self.session.supported = kinds;
