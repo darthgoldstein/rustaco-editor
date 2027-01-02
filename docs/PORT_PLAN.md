@@ -151,7 +151,7 @@ compared with the current build. Items that repeat across features are listed on
 | G-8 | Context menu and pickers are a simplified shell menu, not Monaco's menu and quick-input widgets | 7 | Check |
 | G-9 | Notification, progress and dialog services: failures are silent | 7 | Check |
 | G-10 | No command service: internal `_execute*` commands and `trigger` of some actions differ | 7 | Check |
-| G-11 | No keybinding or context-key service: chords, chord timeout, some platform keys | 7 | Check |
+| G-11 | No keybinding or context-key service: chords, chord timeout, some platform keys | 7 | Partly closed 2027-01-02 (`keybindings-run.cjs`, 10 cases): Monaco's keybinding resolver in Rust (`keybindings`), with its default keybinding table for the three platforms, `when` expressions, key pairs and their 5 s timeout, and every rule a page adds (`addCommand`, `addKeybindingRule(s)`, `addAction`). Still open: the default single keys are read by the handlers of `ferroedit.js`, not from the table, and widgets' own inputs do not read the page's rules |
 | G-12 | Dynamic CSS rules are not garbage-collected | 7 | Check |
 | G-13 | Lists are not virtualised; no type-to-filter or drag-and-drop in the reference tree and quick input | 7 | Check |
 | G-14 | Breadcrumbs in the peek view; the peek preview is a full editor and does not track reference ranges | goto | Check |

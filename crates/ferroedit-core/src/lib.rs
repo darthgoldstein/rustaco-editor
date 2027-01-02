@@ -37,6 +37,7 @@ pub mod indentation;
 pub mod interval_tree;
 pub mod js_regex;
 mod json_tokens;
+pub mod keybindings;
 pub mod keymap;
 pub mod layout;
 pub mod line_breaks;

@@ -11,6 +11,7 @@ mod color_session;
 mod goto_session;
 mod find_session;
 mod hints_session;
+mod keybindings;
 mod keymap;
 mod layout;
 mod menu_widget;

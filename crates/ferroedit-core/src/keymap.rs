@@ -1,7 +1,6 @@
 //! The editor's own keybindings, around the ones the features and the
 //! registered commands take: the post-edit widget's, the folding
-//! shortcuts and `CtrlCmd+K` chords, and the defaults a key has when
-//! nothing else claimed it.
+//! shortcuts, and the defaults a key has when nothing else claimed it.
 
 /// A key press: `KeyboardEvent`'s fields.
 #[derive(Debug, Clone, Copy, Default)]
@@ -52,50 +51,10 @@ pub enum Act {
     ClearPostEdit,
 }
 
-/// The chord the editor may be in the middle of.
-#[derive(Debug, Default)]
-pub struct Keymap {
-    chord: bool,
-}
-
-/// The second key of a `CtrlCmd+K` chord.
-fn chord_command(code: &str, shift: bool) -> Option<&'static str> {
-    Some(match code {
-        "BracketLeft" => "editor.foldRecursively",
-        "BracketRight" => "editor.unfoldRecursively",
-        "KeyL" if shift => "editor.toggleFoldRecursively",
-        "KeyL" => "editor.toggleFold",
-        "KeyI" => "editor.action.showHover",
-        "KeyF" => "editor.action.formatSelection",
-        "F12" => "editor.action.revealDefinitionAside",
-        "F2" => "togglePeekWidgetFocus",
-        "Slash" => "editor.foldAllBlockComments",
-        "Digit8" => "editor.foldAllMarkerRegions",
-        "Digit9" => "editor.unfoldAllMarkerRegions",
-        "Minus" => "editor.foldAllExcept",
-        "Equal" => "editor.unfoldAllExcept",
-        "Digit0" => "editor.foldAll",
-        "KeyJ" => "editor.unfoldAll",
-        "Comma" => "editor.createFoldingRangeFromSelection",
-        "Period" => "editor.removeManualFoldingRanges",
-        "KeyC" => "editor.action.addCommentLine",
-        "KeyU" => "editor.action.removeCommentLine",
-        "Digit1" => "editor.foldLevel1",
-        "Digit2" => "editor.foldLevel2",
-        "Digit3" => "editor.foldLevel3",
-        "Digit4" => "editor.foldLevel4",
-        "Digit5" => "editor.foldLevel5",
-        "Digit6" => "editor.foldLevel6",
-        "Digit7" => "editor.foldLevel7",
-        _ => return None,
-    })
-}
+/// The keys the editor reads outside the keybinding service (`keybindings`).
+pub struct Keymap;
 
 impl Keymap {
-    pub fn chord_pending(&self) -> bool {
-        self.chord
-    }
-
     /// The post-paste or post-drop widget's keys, which come first.
     pub fn post_edit(key: Key<'_>) -> Act {
         if key.command() && !key.shift && !key.alt && key.code == "Period" {
@@ -107,36 +66,14 @@ impl Keymap {
         }
     }
 
-    /// The chords and the fold shortcuts, before any command binding.
-    /// A bare modifier leaves a chord pending and is passed on as
-    /// `None`, which ends the key's handling.
-    pub fn chord(&mut self, key: Key<'_>, platform: Platform) -> Option<Act> {
-        let command = key.command();
-        if self.chord {
-            if matches!(key.key, "Control" | "Meta" | "Shift" | "Alt") {
-                return None;
-            }
-            self.chord = false;
-            if command {
-                if let Some(id) = chord_command(key.code, key.shift) {
-                    return Some(Act::Trigger(id));
-                }
-            }
+    /// The fold shortcuts.
+    pub fn fold_keys(key: Key<'_>, platform: Platform) -> Act {
+        let modifiers = if platform.mac { key.alt && !key.shift } else { key.shift && !key.alt };
+        match key.code {
+            "BracketLeft" if key.command() && modifiers => Act::Trigger("editor.fold"),
+            "BracketRight" if key.command() && modifiers => Act::Trigger("editor.unfold"),
+            _ => Act::Pass,
         }
-        if command && !key.shift && !key.alt && key.code == "KeyK" {
-            self.chord = true;
-            return Some(Act::Taken);
-        }
-        let fold_modifiers =
-            if platform.mac { key.alt && !key.shift } else { key.shift && !key.alt };
-        if command && fold_modifiers {
-            match key.code {
-                "BracketLeft" => return Some(Act::Trigger("editor.fold")),
-                "BracketRight" => return Some(Act::Trigger("editor.unfold")),
-                _ => {}
-            }
-        }
-        Some(Act::Pass)
     }
 
     /// `F2` and `F7`, which come before the widgets' own keys.
@@ -228,21 +165,6 @@ mod tests {
 
     fn press<'a>(key: &'a str, code: &'a str, ctrl: bool, shift: bool) -> Key<'a> {
         Key { key, code, ctrl, shift, ..Default::default() }
-    }
-
-    #[test]
-    fn chords() {
-        let mut keys = Keymap::default();
-        let linux = Platform { mac: false, linux: true };
-        assert_eq!(keys.chord(press("k", "KeyK", true, false), linux), Some(Act::Taken));
-        assert_eq!(keys.chord(press("Shift", "ShiftLeft", true, true), linux), None);
-        assert!(keys.chord_pending());
-        assert_eq!(
-            keys.chord(press("l", "KeyL", true, true), linux),
-            Some(Act::Trigger("editor.toggleFoldRecursively")),
-        );
-        assert_eq!(keys.chord(press("[", "BracketLeft", true, true), linux), Some(Act::Trigger("editor.fold")));
-        assert_eq!(keys.chord(press("q", "KeyQ", false, false), linux), Some(Act::Pass));
     }
 
     #[test]

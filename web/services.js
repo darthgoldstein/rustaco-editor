@@ -279,11 +279,15 @@ export async function executeCommand(id, ...args) {
 
 // -- Keybinding rules -------------------------------------------------------
 // Dynamic rules (addKeybindingRule(s), addCommand, addAction) in
-// registration order; resolution prefers the last rule whose `when`
-// holds, as Monaco's resolver does for equal weights. A rule with
-// command '-id' removes bindings for that command.
+// registration order, for the keybinding service in Rust.
 
 const keybindingRules = [];
+let keybindingVersion = 0;
+
+/** The page's rules in registration order, and a number that changes with them. */
+export function addedKeybindings() {
+  return { version: keybindingVersion, rules: keybindingRules };
+}
 
 export function addKeybindingRule(rule) {
   return addKeybindingRules([rule]);
@@ -294,33 +298,19 @@ export function addKeybindingRules(rules) {
     keybinding: rule.keybinding,
     command: rule.command,
     commandArgs: rule.commandArgs,
-    when: parseWhen(rule.when),
-    whenText: rule.when,
+    when: rule.when,
   }));
   keybindingRules.push(...added);
+  keybindingVersion++;
   return {
     dispose() {
       for (const rule of added) {
         const index = keybindingRules.indexOf(rule);
         if (index >= 0) keybindingRules.splice(index, 1);
       }
+      keybindingVersion++;
     },
   };
-}
-
-/** The rule a keybinding resolves to now, or null. */
-export function resolveKeybinding(keybinding) {
-  let resolved = null;
-  for (const rule of keybindingRules) {
-    if (rule.keybinding !== keybinding) continue;
-    if (typeof rule.command === 'string' && rule.command.startsWith('-')) {
-      if (resolved && resolved.command === rule.command.slice(1)) resolved = null;
-      continue;
-    }
-    if (!evaluateWhen(rule.when)) continue;
-    resolved = rule;
-  }
-  return resolved;
 }
 
 // -- Service overrides (`IEditorOverrideServices`) --------------------------

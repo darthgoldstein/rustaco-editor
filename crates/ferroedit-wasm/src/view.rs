@@ -864,6 +864,7 @@ impl FerroeditView {
                 ("ctrl", b(e.ctrl_key())), ("meta", b(e.meta_key())),
                 ("shift", b(e.shift_key())), ("alt", b(e.alt_key())),
                 ("repeat", b(e.repeat())), ("composing", b(e.is_composing())),
+                ("keyCode", n(f64::from(e.key_code()))),
             ]));
             if handled.as_bool() == Some(true) { e.prevent_default(); }
         }));
@@ -886,6 +887,7 @@ impl FerroeditView {
                 ("ctrl", b(e.ctrl_key())), ("meta", b(e.meta_key())),
                 ("shift", b(e.shift_key())), ("alt", b(e.alt_key())),
                 ("repeat", b(e.repeat())), ("composing", b(e.is_composing())),
+                ("keyCode", n(f64::from(e.key_code()))),
             ]));
             if handled.as_bool() == Some(true) { e.prevent_default(); }
         }));

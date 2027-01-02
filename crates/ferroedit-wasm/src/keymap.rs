@@ -37,28 +37,9 @@ fn action(act: km::Act) -> String {
     }
 }
 
-#[wasm_bindgen(js_name = Keymap)]
-#[derive(Default)]
-pub struct Keymap(km::Keymap);
-
-#[wasm_bindgen(js_class = Keymap)]
-impl Keymap {
-    #[wasm_bindgen(constructor)]
-    pub fn new() -> Keymap {
-        Keymap::default()
-    }
-
-    #[wasm_bindgen(getter, js_name = chordPending)]
-    pub fn chord_pending(&self) -> bool {
-        self.0.chord_pending()
-    }
-
-    /// The chords and fold shortcuts; `undefined` ends the key's
-    /// handling.
-    #[allow(clippy::too_many_arguments)]
-    pub fn chord(&mut self, name: &str, code: &str, mods: u8, mac: bool, linux: bool) -> Option<String> {
-        self.0.chord(key(name, code, mods), km::Platform { mac, linux }).map(action)
-    }
+#[wasm_bindgen(js_name = foldKey)]
+pub fn fold_key(name: &str, code: &str, mods: u8, mac: bool, linux: bool) -> String {
+    action(km::Keymap::fold_keys(key(name, code, mods), km::Platform { mac, linux }))
 }
 
 #[wasm_bindgen(js_name = postEditKey)]

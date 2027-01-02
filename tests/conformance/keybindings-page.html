@@ -1,0 +1,108 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Keybinding conformance page</title>
+<style>body{margin:0}</style>
+<div id="monaco" style="width:600px;height:300px"></div>
+<div id="second" style="width:600px;height:100px"></div>
+<div id="ferroedit" style="width:600px;height:300px"></div>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script type="module">
+  // Which command a key runs (`abstractKeybindingService.js`, `keybindingResolver.js`),
+  // Monaco against Ferroedit: a page's rules, their `when`, and key pairs. Rules are the
+  // page's for good, so each case has a page of its own.
+  import { ready, monaco as ferroedit } from '../../web/ferroedit.js';
+  const loaded = new Promise((resolve) => {
+    require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
+    require(['vs/editor/editor.main'], () => resolve(window.monaco));
+  });
+  window.ready = Promise.all([ready(), loaded]);
+
+  const TEXT = 'let alpha = beta;\nfunction f() {\n  return alpha;\n}\n';
+  const calls = [];
+  let editor;
+  let model;
+
+  // Each sets up rules; `add(name, keys, when)` is a command that records its name.
+  const CASES = {
+    'function and arrow keys with modifiers': ({ add, KeyMod, KeyCode }) => {
+      add('f9', KeyCode.F9);
+      add('ctrl-up', KeyMod.CtrlCmd | KeyCode.UpArrow);
+      add('alt-enter', KeyMod.Alt | KeyCode.Enter);
+      add('shift-f8', KeyMod.Shift | KeyCode.F8);
+      add('winctrl-j', KeyMod.WinCtrl | KeyCode.KeyJ);
+      add('ctrl-shift-period', KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.Period);
+    },
+    'a pair of its own': ({ add, KeyMod, KeyCode }) => {
+      add('m-n', KeyMod.chord(KeyMod.CtrlCmd | KeyCode.KeyM, KeyMod.CtrlCmd | KeyCode.KeyN));
+      add('m-plain', KeyMod.chord(KeyMod.CtrlCmd | KeyCode.KeyM, KeyCode.KeyM));
+    },
+    'a pair that shares Ctrl+K': ({ add, KeyMod, KeyCode }) => {
+      add('k-o', KeyMod.chord(KeyMod.CtrlCmd | KeyCode.KeyK, KeyMod.CtrlCmd | KeyCode.KeyO));
+      add('k-c', KeyMod.chord(KeyMod.CtrlCmd | KeyCode.KeyK, KeyMod.CtrlCmd | KeyCode.KeyC), 'editorHasSelection');
+    },
+    'when expressions over context keys': ({ add, KeyCode }) => {
+      const mode = editor.createContextKey('myMode', 'a');
+      const flag = editor.createContextKey('myFlag', false);
+      add('any', KeyCode.F9);
+      add('mode-b', KeyCode.F9, "myMode == 'b'");
+      add('flag', KeyCode.F9, 'myFlag && !editorHasSelection');
+      add('regex', KeyCode.F9, 'myMode =~ /^C/i');
+      add('flip', KeyCode.F8);
+      editor.addCommand(KeyCode.F7, () => { mode.set('b'); calls.push('to-b'); });
+      editor.addCommand(KeyCode.F6, () => { flag.set(true); calls.push('flag-on'); });
+      editor.addCommand(KeyCode.F5, () => { mode.set('c'); flag.reset(); calls.push('to-c'); });
+    },
+    'built-in commands on new keys': ({ api, KeyMod, KeyCode }) => {
+      api.editor.addKeybindingRules([
+        { keybinding: KeyCode.F9, command: 'editor.action.commentLine' },
+        { keybinding: KeyMod.CtrlCmd | KeyCode.Slash, command: '-editor.action.commentLine' },
+        { keybinding: KeyCode.F8, command: 'cursorMove', commandArgs: { to: 'down', by: 'line', value: 2 } },
+        { keybinding: KeyMod.chord(KeyMod.CtrlCmd | KeyCode.KeyM, KeyCode.KeyD), command: 'editor.action.duplicateSelection' },
+      ]);
+    },
+    'a rule without a command disables a key': ({ api, KeyMod, KeyCode }) => {
+      api.editor.addKeybindingRule({ keybinding: KeyMod.CtrlCmd | KeyCode.Slash, command: null });
+      api.editor.addKeybindingRule({ keybinding: KeyMod.chord(KeyMod.CtrlCmd | KeyCode.KeyK, KeyMod.CtrlCmd | KeyCode.KeyC), command: null });
+    },
+    'an action with keys and a context': ({ KeyMod, KeyCode }) => {
+      editor.createContextKey('allowed', false);
+      editor.addCommand(KeyCode.F6, () => editor.createContextKey('allowed', true));
+      editor.addAction({
+        id: 'mine', label: 'Mine', keybindings: [KeyCode.F9, KeyMod.chord(KeyMod.CtrlCmd | KeyCode.KeyK, KeyMod.CtrlCmd | KeyCode.KeyY)],
+        keybindingContext: 'allowed', precondition: '!editorReadonly',
+        run: (target) => calls.push(`action on ${target === editor}`),
+      });
+    },
+    'another editor shares the rules': ({ api, KeyCode }) => {
+      const other = api.editor.create(document.getElementById('second'), { value: 'other', minimap: { enabled: false } });
+      other.addCommand(KeyCode.F9, () => calls.push('added on the other'));
+      other.addAction({ id: 'theirs', label: 'Theirs', keybindings: [KeyCode.F8], run: () => calls.push('their action') });
+    },
+    'the default pairs': () => {},
+    'what a pair swallows': () => {},
+  };
+  window.caseNames = Object.keys(CASES);
+
+  window.open = async (side, name) => {
+    const api = side === 'monaco' ? window.monaco : ferroedit;
+    for (const id of ['monaco', 'ferroedit']) {
+      document.getElementById(id).style.display = id === side ? '' : 'none';
+    }
+    model = api.editor.createModel(TEXT, 'javascript');
+    editor = api.editor.create(document.getElementById(side), {
+      model, minimap: { enabled: false }, wordBasedSuggestions: 'off', autoClosingBrackets: 'never',
+      ...(side === 'monaco' ? { editContext: false } : {}),
+    });
+    const add = (label, keybinding, when) => editor.addCommand(keybinding, () => calls.push(label), when);
+    CASES[name]({ api, add, KeyMod: api.KeyMod, KeyCode: api.KeyCode });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    editor.setSelection(new api.Selection(1, 5, 1, 5));
+    editor.focus();
+  };
+
+  window.state = () => ({
+    calls: calls.splice(0),
+    value: model.getValue(),
+    selections: editor.getSelections().map(String),
+  });
+</script>

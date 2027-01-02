@@ -12,7 +12,7 @@ const EVENT_KEY_CODE_MAP = {"8":1,"9":2,"12":131,"13":3,"16":4,"17":5,"18":6,"19
 
 const MODIFIER_KEY_CODES = new Set([4, 5, 6, 57]); // Shift, Ctrl, Alt, Meta
 
-function extractKeyCode(e) {
+export function extractKeyCode(e) {
   if (e.charCode) {
     const char = String.fromCharCode(e.charCode).toUpperCase();
     return /^[A-Z]$/.test(char) ? 31 + char.charCodeAt(0) - 65 : 0;

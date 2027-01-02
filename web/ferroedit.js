@@ -15,7 +15,7 @@ import { KeyCode, KeyMod } from './keys.js';
 import { flatSelections, FindMatch, modelApi, modelService, TextModelResolvedOptions, whenIdle } from './model.js';
 import { localizeString } from './nls.js';
 import { CursorEvent, OutgoingEvent, OutgoingEvents } from './outgoing.js';
-import init, { FerroeditEditor as Core, FerroeditView, languageOfMimeType, detectLanguage, monarchTokenize, monacoCss, SuggestSession, PeekSession, gotoKeyCommand, FindSession, findWidgetHeight, foldingArgsValid, codeLensReconcile, codeLensKept, codeLensMenuLabel, LinkGesture, linkKey, linkFragmentSelection, ColorSession, colorHoverWanted, colorAnchorHits, QuickInput, CommandHistory, showMenu, contextMenuItems, unicodeBannerMessage, showUnicodeBanner, unicodeExcludeOptions, postEditButton, postEditSelector, StickyScroll, stickyFocusTarget, stickyFoldScrollTop, SnippetSession, snippetCursorInside, snippetChoiceKeys, Keymap, postEditKey, functionKey, defaultKey, mousePress, mouseTarget, contentWidgetPlace, overlayWidgetPlaces, glyphWidgetWinners, mouseNearestColumn, mouseDragsColumns, mouseZonePosition, viewEventRoute, zoomedFontSize, mouseDragSelection, mouseDragScroll, mouseOutside, mouseDropped, messageNode, placeholderNode, LayoutComputer, ParameterHintsSession, RenameSession, LinkedSession, linkedMirrorsChange, inlayKeptLengths, inlayHintsVisible, inlayHintsGesture, inlayHintsMenu, suggestShouldAutoTrigger, suggestAcceptOverwrites, expandSnippet, hoverValidateOptions, hoverShouldShow, hoverTriggerModifier, hoverMarkdown, hoverMarkdownText, hoverFilterLineDecorations, hoverMarkerOrder, hoverComputePositions, codeActionProvidersToAsk, codeActionFilterActions, codeActionSort,
+import init, { FerroeditEditor as Core, FerroeditView, languageOfMimeType, detectLanguage, monarchTokenize, monacoCss, SuggestSession, PeekSession, gotoKeyCommand, FindSession, findWidgetHeight, foldingArgsValid, codeLensReconcile, codeLensKept, codeLensMenuLabel, LinkGesture, linkKey, linkFragmentSelection, ColorSession, colorHoverWanted, colorAnchorHits, QuickInput, CommandHistory, showMenu, contextMenuItems, unicodeBannerMessage, showUnicodeBanner, unicodeExcludeOptions, postEditButton, postEditSelector, StickyScroll, stickyFocusTarget, stickyFoldScrollTop, SnippetSession, snippetCursorInside, snippetChoiceKeys, Keybindings, foldKey, postEditKey, functionKey, defaultKey, mousePress, mouseTarget, contentWidgetPlace, overlayWidgetPlaces, glyphWidgetWinners, mouseNearestColumn, mouseDragsColumns, mouseZonePosition, viewEventRoute, zoomedFontSize, mouseDragSelection, mouseDragScroll, mouseOutside, mouseDropped, messageNode, placeholderNode, LayoutComputer, ParameterHintsSession, RenameSession, LinkedSession, linkedMirrorsChange, inlayKeptLengths, inlayHintsVisible, inlayHintsGesture, inlayHintsMenu, suggestShouldAutoTrigger, suggestAcceptOverwrites, expandSnippet, hoverValidateOptions, hoverShouldShow, hoverTriggerModifier, hoverMarkdown, hoverMarkdownText, hoverFilterLineDecorations, hoverMarkerOrder, hoverComputePositions, codeActionProvidersToAsk, codeActionFilterActions, codeActionSort,
   codeActionSetFlags, codeActionDocumentation, codeActionValidateLightbulb,
   codeActionOracleShouldTrigger, codeActionRangesTouch, CodeActionSession,
   codeActionNearbyWanted, codeActionHasQuickFix, codeActionNearbyMerge,
@@ -53,7 +53,7 @@ import init, { FerroeditEditor as Core, FerroeditView, languageOfMimeType, detec
 import { heightBeyondLastLine, RevealType, scrollTopToReveal } from './reveal.js';
 import { ApplyUpdateResult, ConfigurationChangedEvent, EditorOption, EditorOptions } from './editor-options.js';
 import { applyFontInfoTo, BareFontInfo, EDITOR_FONT_DEFAULTS, EditorZoom, FontInfo } from './font-info.js';
-import { EditorMouseEvent, StandardKeyboardEvent } from './input-events.js';
+import { EditorMouseEvent, StandardKeyboardEvent, extractKeyCode } from './input-events.js';
 import { trustedHtml } from './trusted-types.js';
 import { applyThemeOptions, colorize, colorizeElement, colorizeModelLine, currentThemeInfo, defineTheme, onDidChangeTheme, registerEditorContainer, setTheme, tokenizeToString } from './theme.js';
 import { ensureMarkdown, renderMarkdownHtml, renderMarkdownPlainText } from './markdown.js';
@@ -66,7 +66,7 @@ import {
   getCommand, hasCommand, parseWhen, setContextValue,
   getDialogService, initializeServices,
   registerCommand as registerCommandService,
-  resolveKeybinding,
+  addedKeybindings,
 } from './services.js';
 import {
   createDiffEditor, createMultiFileDiffEditor, getDiffEditors,
@@ -166,29 +166,41 @@ function singleLetterHash(n) {
 // by URI (`ignoreUnusualLineTerminators` in the code-editor service).
 const ignoreUnusualLineTerminators = new Set();
 let arrowDecorationCount = 0;
-const keybindings = new Map();
 const globalCommands = new Map();
 const globalActions = [];
 const linkOpeners = [];
 const editorOpeners = [];
 const escapeHtml = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-function keybindingFor(e) {
-  // Monaco keybinding encoding: KeyMod bits | KeyCode. Approximate mapping
-  // for the common chords; full keybinding service is recorded in PORT_PLAN.
-  const code = e.code || '';
-  let keyCode = 0;
-  if (/^Key[A-Z]$/.test(code)) keyCode = 31 + (code.charCodeAt(3) - 65);
-  else if (/^Digit[0-9]$/.test(code)) keyCode = 21 + Number(code[5]);
-  else if (code === 'Slash') keyCode = 85;
-  else if (code === 'Enter') keyCode = 3;
-  else if (code === 'Escape') keyCode = 9;
-  else if (code === 'Tab') keyCode = 2;
-  if (!keyCode) return null;
-  let binding = keyCode;
-  if (e.ctrl || e.meta) binding |= 2048;
-  if (e.shift) binding |= 1024;
-  if (e.alt) binding |= 512;
-  return resolveKeybinding(binding) ?? (keybindings.has(binding) ? { command: keybindings.get(binding) } : null);
+let keybindingService = null;
+let keybindingsRead = -1;
+/** The arguments of the page's rules, by the service's id for each. */
+const keybindingArgs = new Map();
+let chordTimer = 0;
+
+/** The keybinding service every editor reads its keys through, holding the page's rules. */
+function keybindings() {
+  keybindingService ??= new Keybindings(IS_MAC, IS_LINUX);
+  const { version, rules } = addedKeybindings();
+  if (version !== keybindingsRead) {
+    keybindingsRead = version;
+    keybindingService.clearAdded();
+    keybindingArgs.clear();
+    for (const rule of rules) {
+      const id = keybindingService.add(rule.keybinding, rule.command ?? '', rule.when);
+      if (rule.commandArgs !== undefined) keybindingArgs.set(id, rule.commandArgs);
+    }
+  }
+  return keybindingService;
+}
+
+/** Gives up a pair of keys after a while, or when the page loses the focus. */
+function watchChord() {
+  chordTimer ||= setInterval(() => {
+    keybindingService.expire(Date.now(), document.hasFocus());
+    if (keybindingService.chordPending) return;
+    clearInterval(chordTimer);
+    chordTimer = 0;
+  }, 500);
 }
 
 /** What the editor that copied `text` noted about it, or null. */
@@ -2470,7 +2482,6 @@ export class StandaloneEditor {
   #rustView = null;
   #themeInfo = null;
   #tabSize = 4;
-  #commands = new Map();
   #pasteDrop = { pasteAsContext: null, postPaste: null, postDrop: null, selector: null };
   #actions = new Map();
   #contributions = new Map();
@@ -2579,7 +2590,6 @@ export class StandaloneEditor {
   #foldingRequests = null;
   #foldingRevealTimer = 0;
   // The editor's own keybindings, with the chord under way.
-  #keymap = null;
   #suggest = null;
   #overtyping = { locked: false, last: [] };
   #hover = null;
@@ -3030,7 +3040,7 @@ export class StandaloneEditor {
       }
       this.#visibleLinesChanged();
       this.#scheduleFoldingUpdate();
-      this.#scheduleStickyOutline();
+      this.#scheduleStickyOutline(true);
       const codeActions = this.#codeActions;
       if (codeActions?.bulbSet && codeActions.session.bulbPlacement !== 'hidden' && this.#model
         && codeActions.bulbSet.position.lineNumber >= this.#model.getLineCount()) {
@@ -4465,7 +4475,7 @@ export class StandaloneEditor {
   }
   addCommand(keybinding, handler, context) {
     const id = `DYNAMIC_${++commandCount}`;
-    this.#commands.set(id, handler);
+    registerCommandService(id, handler);
     if (keybinding) {
       addKeybindingRuleService({ keybinding, command: id, when: context });
     }
@@ -4473,7 +4483,7 @@ export class StandaloneEditor {
   }
   createContextKey(key, defaultValue) {
     const serviceKey = createContextKeyService(key, defaultValue);
-    if (!this.#contextKeys.has(key)) this.#contextKeys.set(key, defaultValue);
+    this.#contextKeys.set(key, defaultValue);
     return {
       set: (value) => { this.#contextKeys.set(key, value); serviceKey.set(value); },
       reset: () => { this.#contextKeys.set(key, defaultValue); serviceKey.reset(); },
@@ -4495,11 +4505,21 @@ export class StandaloneEditor {
       run: (editor) => descriptor.run(editor ?? this),
     };
     this.#actions.set(descriptor.id, action);
-    const rules = addKeybindingRulesService(action.keybindings.map((kb) => ({
-      keybinding: kb, command: descriptor.id,
-      when: descriptor.keybindingContext ?? descriptor.precondition,
-    })));
-    return { dispose: () => { rules.dispose(); this.#actions.delete(descriptor.id); } };
+    // Monaco's command of this editor's own, which the keybindings run while it has the keys.
+    const command = `${this.getId()}:${descriptor.id}`;
+    const registered = registerCommandService(command,
+      (accessor, ...args) => Promise.resolve(descriptor.run(this, ...args)));
+    const when = [`editorId == '${this.getId()}'`, descriptor.precondition, descriptor.keybindingContext]
+      .filter(Boolean).map((part) => `(${part})`).join(' && ');
+    const rules = addKeybindingRulesService(
+      action.keybindings.map((keybinding) => ({ keybinding, command, when })));
+    return {
+      dispose: () => {
+        rules.dispose();
+        registered.dispose();
+        this.#actions.delete(descriptor.id);
+      },
+    };
   }
   // The public action shape carries no context-menu fields;
   // those live in Monaco's menu registry, not on the action.
@@ -5931,7 +5951,7 @@ export class StandaloneEditor {
     if (!this.#model || this.#disposed) return;
     if (!selectorMatches(entry.selector, this.#model)) return;
     this.#scheduleFoldingUpdate();
-    this.#scheduleStickyOutline();
+    this.#scheduleStickyOutline(true);
   }
 
   /** Waits for the pending recomputation, as a folding action does. */
@@ -11213,7 +11233,7 @@ export class StandaloneEditor {
     }
     if (['Control', 'Meta', 'Shift', 'Alt'].includes(e.key)) return;
     // A chord in progress, or the show-hover chord itself, keeps it.
-    if (this.#keymap?.chordPending) return;
+    if (keybindingService?.chordPending) return;
     if ((e.ctrl || e.meta) && !e.shift && !e.alt && e.code === 'KeyK') return;
     if (this.#hover.currentResult) this.#hideContentHover();
     if (this.#glyphHover.visible) this.#hideGlyphHover();
@@ -12243,7 +12263,6 @@ export class StandaloneEditor {
     if (CODE_ACTION_IDS.has(id)) return this.#runCodeActionCommand(id, args[0]);
     const action = this.#actions.get(id);
     if (action) return action.run(this, args.length <= 1 ? args[0] : args);
-    if (this.#commands?.has(id)) return this.#commands.get(id)(this, ...args);
     throw new Error(`command '${id}' not found`);
   }
 
@@ -14493,15 +14512,22 @@ export class StandaloneEditor {
 
   /** Builds the sticky lines' model (`StickyModelProvider`): the
    * document symbol providers are asked for an outline (bypassing the
-   * outline cache), and the folding providers when there is none. Runs
-   * on attach, on provider changes, and debounced after content
-   * changes; what they answer is kept for the sticky lines. */
-  #scheduleStickyOutline() {
+   * outline cache), and the folding providers when there is none. As
+   * Monaco does, it waits 300ms (the provider's `Delayer`), and 50ms
+   * before that for a content or folding provider change. */
+  #scheduleStickyOutline(soon = false) {
     if (this.#options.stickyScroll?.enabled === false) return;
+    clearTimeout(this.#sticky.soonTimer);
+    if (soon) {
+      this.#sticky.soonTimer = setTimeout(() => this.#scheduleStickyOutline(), 50);
+      return;
+    }
+    // What is still being asked for is out of date.
+    this.#sticky.request?.dispose(true);
     clearTimeout(this.#goto.stickyTimer);
     this.#goto.stickyTimer = setTimeout(() => {
       void this.#stickyOutline();
-    }, 50);
+    }, 300);
   }
 
   async #stickyOutline() {
@@ -15825,6 +15851,8 @@ export class StandaloneEditor {
     this.#goto.symbolNav = null;
     this.#goto.outlineCache = null;
     clearTimeout(this.#goto.stickyTimer);
+    clearTimeout(this.#sticky.soonTimer);
+    this.#sticky.request?.dispose(true);
   }
 
   // -- Parameter hints, inlay hints, code lens ------------------------------
@@ -20231,22 +20259,11 @@ export class StandaloneEditor {
     if (this.#codeActions?.session.hasMenu && this.#codeActionMenuKey(e)) return true;
     const mod = e.ctrl || e.meta;
     const shift = e.shift;
-    // Folding keybindings and the CtrlCmd+K chords.
-    this.#keymap ??= new Keymap();
-    const chord = this.#keymap.chord(key, code, mods, IS_MAC, IS_LINUX);
-    if (chord === undefined) return false;
-    if (chord) return this.#keyAct(chord);
-    // Registered commands / keybindings first.
-    const binding = keybindingFor(e);
-    if (binding && this.#commands?.has(binding.command)) {
-      this.#commands.get(binding.command)(this, ...(binding.commandArgs ? [binding.commandArgs] : []));
-      return true;
-    }
-    if (binding && (hasCommand(binding.command) || this.#actions.has(binding.command))) {
-      void this.#executeCommand(binding.command,
-        binding.commandArgs !== undefined ? [binding.commandArgs] : []);
-      return true;
-    }
+    // The page's rules and every pair of keys.
+    const bound = this.#boundKey(e);
+    if (bound !== undefined) return bound;
+    const fold = foldKey(key, code, mods, IS_MAC, IS_LINUX);
+    if (fold) return this.#keyAct(fold);
     if (this.#codeActionKey(e)) return true;
     if (this.#gotoKey(e)) return true;
     const functionAct = functionKey(
@@ -20270,6 +20287,83 @@ export class StandaloneEditor {
     }
     if (this.#findEditorKey(e)) return true;
     return this.#keyAct(defaultKey(key, code, mods, IS_MAC, IS_LINUX));
+  }
+
+  /** Runs what the keybinding service says a key does; `undefined` leaves a single
+   * default key to the handlers below. */
+  #boundKey(e) {
+    const mods = (e.ctrl ? 0x100 : 0) | (e.shift ? 0x200 : 0) | (e.alt ? 0x400 : 0)
+      | (e.meta ? 0x800 : 0);
+    const found = keybindings().dispatch(
+      e.composing ? 114 : extractKeyCode(e), mods, Date.now(), (name) => this.#contextValue(name));
+    switch (found?.kind) {
+      case 'wait':
+        watchChord();
+        return true;
+      case 'spent':
+        return true;
+      case 'none':
+        return found.removed ? false : undefined;
+      case 'run': {
+        if (found.default) {
+          if (!found.paired) return undefined;
+          this.trigger('keyboard', found.command);
+          return true;
+        }
+        if (!found.command) return false;
+        this.trigger('keyboard', found.command, keybindingArgs.get(found.id));
+        return true;
+      }
+      default:
+        return undefined;
+    }
+  }
+
+  /** A context key's value, for the `when` of a keybinding. */
+  #contextValue(name) {
+    const model = this.#model;
+    const has = (providers) => !!model && providers.has(model);
+    switch (name) {
+      case 'editorTextFocus':
+      case 'textInputFocus':
+        return this.hasTextFocus();
+      case 'editorFocus': return this.hasWidgetFocus();
+      case 'editorId': return this.getId();
+      case 'editorLangId': return model?.getLanguageId();
+      case 'editorReadonly': return !!this.#options.readOnly;
+      case 'editorTabMovesFocus': return !!this.#options.tabFocusMode;
+      case 'editorHasSelection':
+      case 'editor.hasSelection':
+        return (this.getSelections() ?? []).some((selection) => !selection.isEmpty());
+      case 'editorHasMultipleSelections': return (this.getSelections()?.length ?? 0) > 1;
+      case 'editorHasDefinitionProvider': return has(definitionProviders);
+      case 'editorHasImplementationProvider': return has(implementationProviders);
+      case 'editorHasReferenceProvider': return has(referenceProviders);
+      case 'editorHasRenameProvider': return has(renameProviders);
+      case 'editorHasDocumentSymbolProvider': return has(documentSymbolProviders);
+      case 'editorHasSignatureHelpProvider': return has(signatureHelpProviders);
+      case 'editorHasDocumentFormattingProvider': return has(documentFormattingProviders);
+      case 'editorHasDocumentSelectionFormattingProvider': return has(documentRangeFormattingProviders);
+      case 'editorHasCompletionItemProvider':
+        return !!model && this.#suggestProvidersFor(model).length > 0;
+      case 'editorHasCodeActionsProvider': return has(codeActionProviders);
+      case 'foldingEnabled': return this.#options.folding !== false;
+      case 'selectionAnchorSet': return this.#goto.anchorSet;
+      case 'referenceSearchVisible': return !!this.#goto.peek;
+      case 'inReferenceSearchEditor': return !!this.#previewOf;
+      case 'isInEmbeddedEditor': return !!this.#previewOf;
+      case 'findWidgetVisible': return !!this.#findState?.isRevealed;
+      case 'renameInputVisible': return !!this.#rename?.visible;
+      case 'suggestWidgetVisible': return (this.#suggest.widgetState ?? 'hidden') !== 'hidden';
+      case 'inSnippetMode': return !!this.#snippet;
+      case 'isWeb': return true;
+      case 'isMac': return IS_MAC;
+      case 'isLinux': return IS_LINUX;
+      case 'isWindows': return !IS_MAC && !IS_LINUX;
+      default:
+        if (name.startsWith('config.editor.')) return this.#options[name.slice('config.editor.'.length)];
+        return this.#contextKeys.get(name);
+    }
   }
 
   /** Carries out what the keymap says a key does. */
