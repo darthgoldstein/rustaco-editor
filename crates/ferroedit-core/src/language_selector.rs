@@ -196,8 +196,7 @@ fn trivial(pattern: &str) -> Option<Trivial> {
         if is_trivial_word(rest) {
             return Some(Trivial::Basename(rest.to_string()));
         }
-        // T4: ^\*\*((/[-\w.]+)+)/?$
-        let rest = rest.strip_suffix('/').unwrap_or(rest);
+        // T4: ^\*\*((/[-\w.]+)+)/?$, with the one slash at the end that is already off.
         if rest.split('/').all(is_trivial_word) {
             return Some(Trivial::PathEnds(rest.to_string()));
         }
@@ -218,8 +217,13 @@ fn trivial_matches(trivial: &Trivial, path: &str, ignore_case: bool) -> bool {
             a == b
         }
     };
+    // By bytes: the cut may fall inside a character of the path.
     let ends = |a: &str, b: &str| {
-        a.len() >= b.len() && eq(&a[a.len() - b.len()..], b)
+        let (a, b) = (a.as_bytes(), b.as_bytes());
+        a.len() >= b.len() && {
+            let tail = &a[a.len() - b.len()..];
+            if ignore_case { tail.eq_ignore_ascii_case(b) } else { tail == b }
+        }
     };
     match trivial {
         Trivial::EndsWith(suffix) => ends(path, suffix),
@@ -238,12 +242,14 @@ fn glob_pattern_matches(pattern: &str, path: &str, ignore_case: bool) -> bool {
         return false;
     }
     // T3: {**/*.txt,**/*.png} and friends.
-    if pattern.starts_with('{') && pattern.ends_with('}') {
+    if pattern.starts_with('{') && pattern.ends_with('}') && pattern.len() > 1 {
         let inner = &pattern[1..pattern.len() - 1];
         let parts: Vec<&str> = inner.split(',').collect();
         if parts.iter().all(|part| {
-            part.strip_prefix("**/")
-                .is_some_and(|rest| is_trivial_word(rest.strip_prefix('*').unwrap_or(rest)))
+            part.strip_prefix("**/").is_some_and(|rest| {
+                let rest = rest.strip_suffix('/').unwrap_or(rest);
+                is_trivial_word(rest.strip_prefix('*').unwrap_or(rest))
+            })
         }) {
             return parts
                 .iter()
@@ -267,6 +273,7 @@ pub fn normalize_path(path: &str) -> String {
         return ".".to_string();
     }
     let absolute = path.starts_with('/');
+    let trailing = path.ends_with('/');
     let mut parts: Vec<&str> = Vec::new();
     for part in path.split('/') {
         match part {
@@ -281,11 +288,21 @@ pub fn normalize_path(path: &str) -> String {
             _ => parts.push(part),
         }
     }
-    let joined = parts.join("/");
+    let mut joined = parts.join("/");
+    if joined.is_empty() {
+        return match (absolute, trailing) {
+            (true, _) => "/",
+            (false, true) => "./",
+            (false, false) => ".",
+        }
+        .to_string();
+    }
+    // A slash at the end stays.
+    if trailing {
+        joined.push('/');
+    }
     if absolute {
         format!("/{joined}")
-    } else if joined.is_empty() {
-        ".".to_string()
     } else {
         joined
     }
@@ -311,13 +328,14 @@ fn is_equal_or_parent(base: &str, parent_candidate: &str, ignore_case: bool) -> 
     if parent_candidate.len() > base.len() {
         return false;
     }
-    let begins = if ignore_case {
-        base.len() >= parent_candidate.len()
-            && base[..parent_candidate.len()].eq_ignore_ascii_case(parent_candidate)
-    } else {
-        base.starts_with(parent_candidate)
-    };
-    if !begins {
+    if !ignore_case {
+        // The candidate as a directory: equal paths do not count once they are normalized.
+        return match parent_candidate.strip_suffix('/') {
+            Some(_) => base.starts_with(parent_candidate),
+            None => base.strip_prefix(parent_candidate).is_some_and(|rest| rest.starts_with('/')),
+        };
+    }
+    if !base.as_bytes()[..parent_candidate.len()].eq_ignore_ascii_case(parent_candidate.as_bytes()) {
         return false;
     }
     if parent_candidate.len() == base.len() {
@@ -348,7 +366,7 @@ pub fn glob_matches(pattern: &Value, path: &str, ignore_case: bool, is_linux: bo
             if !is_equal_or_parent(path, base, !is_linux) {
                 return false;
             }
-            let rest = &path[base.len().min(path.len())..];
+            let rest = path.get(base.len().min(path.len())..).unwrap_or_default();
             let rest = rest.trim_start_matches('/');
             glob_pattern_matches(inner, rest, ignore_case)
         }

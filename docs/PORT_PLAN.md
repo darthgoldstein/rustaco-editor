@@ -159,13 +159,13 @@ compared with the current build. Items that repeat across features are listed on
 | G-16 | Suggest: snippet variables, nested snippet merging, overtyping capturer, word definition for locality, too-large models | suggest | Partly closed 2027-01-02 (`variables-run.cjs`, 23 cases): every snippet variable, whitespace of the template apart from its variables' values, and tabstops at every cursor, of which only the current ones grow. Still open: nested snippet merging, overtyping capturer, word definition for locality, too-large models, placeholder transforms on leaving a tabstop |
 | G-17 | Code actions: bulk-edit preview, file and workspace edits, snippet edits, version conflicts, fix-all special case | code actions | Check |
 | G-18 | Rename and word highlight: adaptive debounce, multi-editor highlight state, too-large exclusion | rename | Check |
-| G-19 | Formatting: glob matching is a subset, surrogate adjustment of invalid ranges, stable scroll | format | Check |
+| G-19 | Formatting: glob matching is a subset, surrogate adjustment of invalid ranges, stable scroll | format | Partly closed 2027-01-02 (`glob-run.cjs`, 60,000 generated patterns and paths): selector patterns match as Monaco's `glob.js` does; a path with a non-ASCII letter threw, now fixed. Still open: surrogate adjustment, stable scroll |
 | G-20 | Inline completions: `fontFamily` on the inline text, provider options, partial-accept word definitions, summary fields | inline | Check |
 | G-21 | Semantic tokens: pending edits reschedule instead of adjusting; span edit adjustment is an outline | semantic | Check |
 | G-22 | Sticky scroll context menu and modifier-click on sticky text; zone-widget marker, `setCssClass`, smooth reveal | sticky | Check |
 | G-23 | Copy with syntax highlighting, `globalFindClipboard`, `editor.remeasureFonts` | 4, 5, find | Closed 2027-01-02 (`copy-run.cjs`, 19 cases; `find-run.cjs`, 6 cases; `fonts-run.cjs`, 5 cases) |
 | G-24 | Tokenization: lazy loading order, refused function actions, `getLanguages` copies, theme data read leniently | 3, 5 | Check |
-| G-25 | Layout info's minimap width differs; `setBanner` reserves no height; service overrides are not honoured | 9 | Check |
+| G-25 | Layout info's minimap width differs; `setBanner` reserves no height; service overrides are not honoured | 9 | Closed in milestone 9 (the row was out of date): layout info is Monaco's computer ported whole, `setBanner` reserves its height, and service overrides are honoured (`services-run.cjs`, `api-run.cjs`) |
 | G-26 | Diff editor: breadcrumbs, structural diff, worker offload, moved-block compare, syntax tokens in deleted lines, word wrap | 8 | Moves to milestone 14 |
 | G-27 | Workers: provider registration beyond diagnostics, some computations run in the core | 8, 9 | Check |
 | G-28 | Pixel parity is not gated for any widget | most of 7 | Check |
@@ -231,6 +231,7 @@ seed and count (see the head of each file).
 | `diff-run.cjs` | diff editor: DOM structure/classes/geometry, line changes, decorations, view zones, gutter/overview/sash, hide-unchanged regions with outline breadcrumbs, structural-diff command, accessible diff viewer, events and view state in separate Monaco/Ferroedit pages, plus the multi-file wrapper surface (Monaco's standalone wrapper cannot set models) | 28 of 28 cases |
 | `gaps-run.cjs` | workspace edits, EditDeltaInfo, doc comments, language defaults and the other remaining-gap surfaces, compared by trace | 20 of 20 cases |
 | `languages-run.cjs` | language registration/configuration, selector scoring, custom tokens providers and factories, compared by trace | 16 of 16 cases |
+| `glob-run.cjs` | `languages.score` with generated glob patterns, plain and relative, and paths | 60,000 of 60,000 |
 | `view-run.cjs` | view: DOM snapshot, pixel screenshot and event trace against the Monaco oracle, plus JavaScript code-action supported state/order and aggregate/locale entry points | 14 of 14 cases, pixel-exact 11 of 11 (enforced) |
 | `snapshot-run.cjs` | snapshots and `getNearestChunk` | 614 of 614 steps |
 | `tokens-run.cjs` | `monaco.editor.tokenize` | 2024 of 2024 tokenizations |
